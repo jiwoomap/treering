@@ -1,0 +1,14 @@
+{
+  "name": "jiwoomap-treering",
+  "owner": { "name": "jiwoomap" },
+  "metadata": {
+    "description": "TreeRing: a tamper-evident record of what your coding agent did."
+  },
+  "plugins": [
+    {
+      "name": "treering",
+      "source": "./",
+      "description": "Record every tool call in a tamper-evident log and read back what the agent did."
+    }
+  ]
+}

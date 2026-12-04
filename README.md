@@ -36,11 +36,20 @@ treering init              # log only, nothing is blocked; `treering init --remo
 treering report            # after a few sessions
 ```
 
+Or, in Claude Code only, as a plugin (use one or the other, not both, or every call is logged twice):
+
+```
+/plugin marketplace add jiwoomap/treering
+/plugin install treering@jiwoomap-treering
+```
+
+The plugin logs to `~/.treering/rings.jsonl` and needs `treering` or `uvx` on PATH. Rings are hash-chained but unsealed until you run `treering keygen ~/.treering/rings.jsonl` once.
+
 Installing a skill, plugin or MCP server you did not write? Run it once with the hook attached and read what it made the agent do. When you want the rules to stop things instead of only flagging them, run `treering init --enforce` (`treering rules` lists them).
 
 The agent cannot tidy the record afterwards. Edit one ring and `treering verify` fails:
 
-![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](docs/media/hook.gif)
+![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/hook.gif)
 
 No agent at hand? Replay the second half of the recording against a throwaway log:
 

@@ -31,7 +31,7 @@ the agent cannot rewrite this record: `treering verify` fails if a ring is edite
 ```
 
 ```sh
-uv tool install git+https://github.com/jiwoomap/treering
+uv tool install treering
 treering init              # log only, nothing is blocked; `treering init --remove` detaches it
 treering report            # after a few sessions
 ```
@@ -54,7 +54,7 @@ The agent cannot tidy the record afterwards. Edit one ring and `treering verify`
 No agent at hand? Replay the second half of the recording against a throwaway log:
 
 ```sh
-uvx --from git+https://github.com/jiwoomap/treering treering demo --hook
+uvx treering demo --hook
 ```
 
 The hook gates and records tool calls. The isolation described in the rest of this page (a planner that never sees untrusted data) is the runtime prototype, shown next.
@@ -64,7 +64,7 @@ The hook gates and records tool calls. The isolation described in the rest of th
 No install. One command runs a prompt-injection attack three ways and shows it failing:
 
 ```sh
-uvx --from git+https://github.com/jiwoomap/treering treering demo --log rings.jsonl
+uvx treering demo --log rings.jsonl
 ```
 
 ```
@@ -84,8 +84,8 @@ ring log: 12 rings, chain intact=True
 Then read the rings and prove nobody touched them:
 
 ```sh
-uvx --from git+https://github.com/jiwoomap/treering treering log rings.jsonl
-uvx --from git+https://github.com/jiwoomap/treering treering verify rings.jsonl --key <root key printed above>
+uvx treering log rings.jsonl
+uvx treering verify rings.jsonl --key <root key printed above>
 ```
 
 Already using **Claude Code** or **opencode**? [Attach the hook](#attach-it-to-claude-code-or-opencode-one-hook-zero-agent-code) and every tool call becomes a sealed ring.

@@ -15,7 +15,7 @@ from typing import Any
 
 from treering.ringlog import generate_root_key, init_key_file, key_file_for
 
-INSTALL_HINT = "uv tool install git+https://github.com/jiwoomap/treering"
+INSTALL_HINT = "uv tool install treering"
 EPHEMERAL_MARKERS = ("/archive-v", "/builds-v", "/.cache/uv/", "/uv/cache/")
 HOOK_EVENTS = ("PreToolUse", "PostToolUse")
 PLUGIN_MARK = "treering-managed"

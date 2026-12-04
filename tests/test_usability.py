@@ -52,3 +52,9 @@ def test_detect_agents_follows_relocated_config_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-cfg"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     assert init.detect_agents(home) == ["claude", "opencode"]
+
+
+def test_keygen_creates_the_log_directory(tmp_path, capsys):
+    log_path = tmp_path / "missing" / "dir" / "rings.jsonl"
+    assert cli.main(["keygen", str(log_path)]) == 0
+    assert (log_path.parent / "rings.jsonl.key").exists()

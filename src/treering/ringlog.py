@@ -50,6 +50,7 @@ def key_file_for(log_path: str | Path) -> Path:
 
 
 def _write_key_file(path: Path, seq: int, key: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:

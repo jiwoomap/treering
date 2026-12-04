@@ -11,6 +11,25 @@
 
 **Status**: early prototype (v0.0.1, 2026-09) · **License**: [Apache-2.0](LICENSE) · **Keywords**: AI agent security, LLM security, prompt injection defense, information flow control, capability-based security, provenance, audit log, AI safety, MCP
 
+## See it in 15 seconds
+
+![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](docs/media/hook.gif)
+
+A flight recorder for coding agents. One command attaches it to **Claude Code** and **opencode**; every tool call becomes a sealed ring, a small rule pack stops the obviously dangerous ones, and `treering verify` fails if anyone rewrites the record afterwards.
+
+```sh
+uv tool install git+https://github.com/jiwoomap/treering
+treering init              # `treering init --remove` detaches it again
+```
+
+No agent at hand? Replay the second half of the recording against a throwaway log:
+
+```sh
+uvx --from git+https://github.com/jiwoomap/treering treering demo --hook
+```
+
+The hook gates and records tool calls. The isolation described in the rest of this page (a planner that never sees untrusted data) is the runtime prototype, shown next.
+
 ## 60-second quick start
 
 No install. One command runs a prompt-injection attack three ways and shows it failing:
@@ -201,7 +220,9 @@ uv tool install .                                   # puts `treering` on PATH
 treering keygen ~/.treering/rings.jsonl             # once; keep the printed root key away from the agent
 ```
 
-`~/.claude/settings.json` (all projects) or `.claude/settings.json` (this project):
+**Shortcut:** `treering init` does all of this in one step. It creates the key, writes the hooks below into Claude Code's settings and a plugin into opencode's, and turns on the default rule pack (`treering rules` lists it). `treering init --observe` logs what the rules would do without blocking anything, `--scope project` limits it to this repository, and `treering init --remove` detaches it. In opencode a rule that wants to ask a human blocks the call instead, because a plugin cannot open a prompt.
+
+To wire it by hand: `~/.claude/settings.json` (all projects) or `.claude/settings.json` (this project):
 
 ```json
 {
@@ -227,7 +248,7 @@ The hook is deterministic and never consults a model (principle 4). It also neve
 
 ### opencode
 
-Same hook, called from a plugin. Copy [`integrations/opencode/treering.ts`](integrations/opencode/treering.ts) to `~/.config/opencode/plugin/treering.ts` (all projects) or `.opencode/plugin/treering.ts` (this project). It forwards `tool.execute.before` / `tool.execute.after` to `treering hook` and throws when the hook says `deny`. Configure through the environment:
+Same hook, called from a plugin. `treering init --agent opencode` writes it for you; to do it by hand, copy [`integrations/opencode/treering.ts`](integrations/opencode/treering.ts) to `~/.config/opencode/plugin/treering.ts` (all projects) or `.opencode/plugin/treering.ts` (this project). It forwards `tool.execute.before` / `tool.execute.after` to `treering hook` and throws when the hook says `deny`. Configure through the environment:
 
 ```sh
 export TREERING_LOG=~/.treering/rings.jsonl        # same log as Claude Code, or a separate one

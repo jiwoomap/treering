@@ -101,11 +101,32 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--deny", action="append", default=[], help="regex; matching calls are denied")
     h.add_argument("--ask", action="append", default=[], help="regex; matching calls ask a human")
     h.add_argument("--module", default="claude-code", help="writer name recorded in each ring")
+    h.add_argument("--policy", choices=["none", "default"], default="none", help="rule pack")
+    h.add_argument("--disable", action="append", default=[], help="rule id to switch off")
+    h.add_argument("--observe", action="store_true", help="log what rules would do; block nothing")
+
+    i = sub.add_parser("init", help="attach the hook to Claude Code and opencode")
+    i.add_argument("--agent", choices=["auto", "claude", "opencode", "all"], default="auto")
+    i.add_argument("--scope", choices=["user", "project"], default="user")
+    i.add_argument("--log", default=None, help=f"ring log path (default: {DEFAULT_LOG})")
+    i.add_argument("--observe", action="store_true", help="log what rules would do; block nothing")
+    i.add_argument("--disable", action="append", default=[], help="rule id to switch off")
+    i.add_argument("--remove", action="store_true", help="detach the hook again")
+
+    sub.add_parser("rules", help="list the default policy pack")
 
     d = sub.add_parser("demo", help="run the meeting-notes demo")
     d.add_argument("--log", help="persist rings here (.jsonl); creates a sealing key if missing")
+    d.add_argument("--hook", action="store_true", help="show the coding-agent hook instead")
+    d.add_argument("--pace", type=float, default=0.0, help="seconds between steps of --hook")
 
     args = parser.parse_args(argv)
+    if args.cmd == "demo" and args.hook:
+        if args.log:
+            parser.error("demo --hook uses a throwaway log; drop --log")
+        from treering.hookdemo import main as hook_demo
+
+        return hook_demo(pace=args.pace)
 
     if args.cmd == "validate":
         try:
@@ -119,11 +140,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "keygen":
         return _keygen(args.path)
     if args.cmd == "hook":
-        from treering.hook import main_from_stdin
+        return _hook(args)
+    if args.cmd == "init":
+        return _init(args)
+    if args.cmd == "rules":
+        from treering.policy import DEFAULT_RULES
 
-        return main_from_stdin(
-            Path(args.log) if args.log else DEFAULT_LOG, args.deny, args.ask, args.module
-        )
+        for rule in DEFAULT_RULES:
+            print(f"{rule.id:<18} {rule.decision:<5} {rule.why}")
+        return 0
 
     try:
         if args.cmd == "verify":
@@ -145,6 +170,47 @@ def main(argv: list[str] | None = None) -> int:
     if args.log and not key_file_for(args.log).exists():
         _keygen(args.log)
     demo(log_path=args.log)
+    return 0
+
+
+def _hook(args: argparse.Namespace) -> int:
+    from treering.hook import main_from_stdin
+    from treering.policy import select_rules
+
+    log_path = Path(args.log) if args.log else DEFAULT_LOG
+    try:
+        rules = select_rules(args.disable) if args.policy == "default" else ()
+    except ValueError as e:
+        print(f"treering hook: {e}", file=sys.stderr)
+        return 1
+    return main_from_stdin(log_path, args.deny, args.ask, args.module, rules, args.observe)
+
+
+def _init(args: argparse.Namespace) -> int:
+    from treering import init
+    from treering.policy import select_rules
+
+    home = Path.home()
+    plan = init.Plan(
+        home=home,
+        cwd=Path.cwd(),
+        scope=args.scope,
+        log=Path(args.log).expanduser().resolve() if args.log else None,
+        observe=args.observe,
+        disable=args.disable,
+    )
+    agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode"]}.get(
+        args.agent, [args.agent]
+    )
+    try:
+        select_rules(args.disable)
+        if not agents:
+            raise init.InitError("found neither Claude Code nor opencode; pass --agent")
+        lines = init.run(plan, agents, remove=args.remove)
+    except (init.InitError, ValueError) as e:
+        print(f"treering init: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
     return 0
 
 

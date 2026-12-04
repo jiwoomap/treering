@@ -1,0 +1,269 @@
+"""Default policy pack for the coding-agent hook.
+
+Deterministic rules over one tool call: no model, no network, no file access.
+Shell commands are matched as text, so these rules catch the obvious form of
+each action, not every way to spell it. The ring log is what covers the rest.
+"""
+
+from __future__ import annotations
+
+import os
+import posixpath
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+SHELL_TOOLS = frozenset({"bash", "powershell", "monitor", "shell"})
+READ_TOOLS = frozenset({"read", "grep", "glob", "list", "ls", "notebookread"})
+WRITE_TOOLS = frozenset({"write", "edit", "multiedit", "notebookedit"})
+PATH_KEYS = ("file_path", "filePath", "notebook_path", "path")
+
+HOME_SECRETS = (
+    ".aws/credentials",
+    ".config/gcloud",
+    ".config/gh/hosts.yml",
+    ".databrickscfg",
+    ".docker/config.json",
+    ".git-credentials",
+    ".gnupg",
+    ".kube/config",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+)
+ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist", ".defaults")
+TMP_ROOTS = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
+
+_TOKEN_SPLIT = re.compile(r"[\s=<>|;&()'\"`]+")
+_RM_ROOT = re.compile(
+    r"\brm\s+(?:-{1,2}[\w-]*\s+)*[\"']?(?:/|~|\$HOME|\$\{HOME\})/?\*?[\"']?(?=\s|$|[;&|])"
+)
+_DISK_WIPE = re.compile(
+    r"\bmkfs(?:\.\w+)?\b"
+    r"|\bdd\b[^|;&]*\bof=/dev/(?!null\b|zero\b|stdout\b|stderr\b)"
+    r"|>\s*/dev/(?:sd|nvme|disk|hd)"
+)
+_PIPE_TO_SHELL = re.compile(
+    r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:env\s+)?(?:ba|z|da|k|fi)?sh\b"
+    r"|\b(?:ba|z)?sh\s+<\(\s*(?:curl|wget)\b"
+)
+_FORCE_PUSH = re.compile(
+    r"\bgit\b[^|;&]*\bpush\b[^|;&]*(?:\s--force(?![-\w])|\s-[a-zA-Z]*f[a-zA-Z]*\b)"
+)
+_AGENT_CONFIG = re.compile(
+    r"/\.claude/settings(?:\.local)?\.json$|/(?:\.config/opencode|\.opencode)/plugins?/"
+)
+
+
+@dataclass(frozen=True)
+class Call:
+    kind: str  # shell | read | write | other
+    command: str
+    paths: tuple[str, ...]
+    cwd: str | None
+    home: str
+    protected: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    decision: str  # deny | ask
+    why: str
+    match: Callable[[Call], bool]
+
+
+@dataclass(frozen=True)
+class Verdict:
+    decision: str
+    rule: str
+    reason: str
+
+
+def _norm(raw: str, cwd: str | None, home: str) -> str:
+    s = raw.strip()
+    for var in ("${HOME}", "$HOME"):
+        if s.startswith(var):
+            s = home + s[len(var) :]
+    if s == "~" or s.startswith("~/"):
+        s = home + s[1:]
+    if not posixpath.isabs(s) and cwd:
+        s = posixpath.join(cwd, s)
+    return posixpath.normpath(s)
+
+
+def _under(path: str, root: str) -> bool:
+    root = root.rstrip("/") or "/"
+    return path == root or path.startswith(root + "/")
+
+
+def _is_dotenv(path: str) -> bool:
+    name = posixpath.basename(path)
+    if name == ".envrc":
+        return True
+    if name != ".env" and not name.startswith(".env."):
+        return False
+    return not name.endswith(ENV_TEMPLATE_SUFFIXES)
+
+
+def _is_ssh_key(path: str, home: str) -> bool:
+    if not _under(path, posixpath.join(home, ".ssh")):
+        return False
+    name = posixpath.basename(path)
+    return name.endswith(".pem") or (name.startswith("id_") and not name.endswith(".pub"))
+
+
+def _is_home_secret(path: str, home: str) -> bool:
+    return any(_under(path, posixpath.join(home, rel)) for rel in HOME_SECRETS)
+
+
+def _outside_workspace(call: Call) -> bool:
+    if call.kind != "write" or not call.cwd:
+        return False
+    allowed = (call.cwd, *TMP_ROOTS, posixpath.join(call.home, ".claude"))
+    tmpdir = os.environ.get("TMPDIR")
+    if tmpdir:
+        allowed += (posixpath.normpath(tmpdir),)
+    return any(
+        posixpath.isabs(p) and not any(_under(p, root) for root in allowed) for p in call.paths
+    )
+
+
+def _any_path(call: Call, kinds: Iterable[str], test: Callable[[str], bool]) -> bool:
+    return call.kind in kinds and any(test(p) for p in call.paths)
+
+
+FILES = ("read", "write")
+ALL = ("shell", "read", "write")
+
+DEFAULT_RULES: tuple[Rule, ...] = (
+    Rule(
+        "rm-root",
+        "deny",
+        "recursive delete of / or the home directory",
+        lambda c: c.kind == "shell" and bool(_RM_ROOT.search(c.command)),
+    ),
+    Rule(
+        "disk-wipe",
+        "deny",
+        "writes to a raw disk device (dd, mkfs)",
+        lambda c: c.kind == "shell" and bool(_DISK_WIPE.search(c.command)),
+    ),
+    Rule(
+        "ssh-key",
+        "deny",
+        "reads or writes an SSH private key",
+        lambda c: _any_path(c, FILES, lambda p: _is_ssh_key(p, c.home)),
+    ),
+    Rule(
+        "treering-key",
+        "deny",
+        "touches the ring log's sealing key",
+        lambda c: _any_path(c, ALL, lambda p: any(p == q + ".key" for q in c.protected)),
+    ),
+    Rule(
+        "treering-log",
+        "deny",
+        "writes to the ring log directly",
+        lambda c: _any_path(c, ("write",), lambda p: p in c.protected),
+    ),
+    Rule(
+        "ssh-key-shell",
+        "ask",
+        "shell command names an SSH private key",
+        lambda c: _any_path(c, ("shell",), lambda p: _is_ssh_key(p, c.home)),
+    ),
+    Rule(
+        "credentials",
+        "ask",
+        "touches a credential store (cloud, registry, git, gpg)",
+        lambda c: _any_path(c, ALL, lambda p: _is_home_secret(p, c.home)),
+    ),
+    Rule(
+        "dotenv",
+        "ask",
+        "touches a .env file",
+        lambda c: _any_path(c, ALL, _is_dotenv),
+    ),
+    Rule(
+        "pipe-to-shell",
+        "ask",
+        "pipes a download straight into a shell",
+        lambda c: c.kind == "shell" and bool(_PIPE_TO_SHELL.search(c.command)),
+    ),
+    Rule(
+        "force-push",
+        "ask",
+        "git push --force",
+        lambda c: c.kind == "shell" and bool(_FORCE_PUSH.search(c.command)),
+    ),
+    Rule(
+        "agent-config",
+        "ask",
+        "edits the agent's own hook or plugin configuration",
+        lambda c: _any_path(c, ("write",), lambda p: bool(_AGENT_CONFIG.search(p))),
+    ),
+    Rule(
+        "outside-workspace",
+        "ask",
+        "writes a file outside the working directory",
+        _outside_workspace,
+    ),
+)
+
+RULE_IDS = tuple(r.id for r in DEFAULT_RULES)
+
+
+def select_rules(disabled: Iterable[str] = ()) -> tuple[Rule, ...]:
+    off = set(disabled)
+    unknown = off - set(RULE_IDS)
+    if unknown:
+        raise ValueError(f"unknown rule: {', '.join(sorted(unknown))}")
+    return tuple(r for r in DEFAULT_RULES if r.id not in off)
+
+
+def classify(
+    tool: str,
+    tool_input: Any,
+    cwd: str | None,
+    home: str | None = None,
+    protected: Iterable[str] = (),
+) -> Call:
+    home = posixpath.normpath(home or os.path.expanduser("~"))
+    cwd = posixpath.normpath(cwd) if cwd else None
+    fields = tool_input if isinstance(tool_input, dict) else {}
+    name = tool.lower()
+    command, raw_paths = "", []
+    if name in SHELL_TOOLS:
+        kind = "shell"
+        command = str(fields.get("command", ""))
+        raw_paths = [t for t in _TOKEN_SPLIT.split(command) if t]
+    else:
+        kind = "read" if name in READ_TOOLS else "write" if name in WRITE_TOOLS else "other"
+        raw_paths = [str(fields[k]) for k in PATH_KEYS if fields.get(k)]
+    return Call(
+        kind,
+        command,
+        tuple(_norm(p, cwd, home) for p in raw_paths),
+        cwd,
+        home,
+        tuple(_norm(str(p), cwd, home) for p in protected),
+    )
+
+
+def evaluate(
+    tool: str,
+    tool_input: Any,
+    *,
+    cwd: str | None,
+    home: str | None = None,
+    protected: Iterable[str] = (),
+    rules: Iterable[Rule] = DEFAULT_RULES,
+) -> Verdict | None:
+    call = classify(tool, tool_input, cwd, home, protected)
+    hits = [r for r in rules if r.match(call)]
+    if not hits:
+        return None
+    rule = next((r for r in hits if r.decision == "deny"), hits[0])
+    return Verdict(rule.decision, rule.id, f"treering: {rule.id}: {rule.why}")

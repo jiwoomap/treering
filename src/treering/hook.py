@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
 
 DEFAULT_LOG = Path(os.environ.get("TREERING_LOG", Path.home() / ".treering" / "rings.jsonl"))
@@ -65,12 +66,27 @@ def _decide(summary: str, deny: list[str], ask: list[str]) -> tuple[str, str | N
     return "allow", None
 
 
+def _permission(decision: str, reason: str) -> str:
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": decision,
+                "permissionDecisionReason": reason,
+            }
+        }
+    )
+
+
 def run_hook(
     event: dict[str, Any],
     log_path: Path = DEFAULT_LOG,
     deny: list[str] | None = None,
     ask: list[str] | None = None,
     module: str = "claude-code",
+    rules: tuple[Rule, ...] = (),
+    observe: bool = False,
+    home: str | None = None,
 ) -> HookResult:
     name = str(event.get("hook_event_name", ""))
     tool = str(event.get("tool_name", "?"))
@@ -88,18 +104,27 @@ def run_hook(
     stdout = None
     if name == "PreToolUse":
         decision, reason = _decide(summary, deny or [], ask or [])
-        payload |= {"action": f"tool:{tool}", "decision": decision}
+        payload["action"] = f"tool:{tool}"
+        if decision != "deny" and rules:
+            verdict = evaluate(
+                tool,
+                tool_input,
+                cwd=event.get("cwd"),
+                home=home,
+                protected=[str(log_path)],
+                rules=rules,
+            )
+            if verdict and (decision == "allow" or verdict.decision == "deny"):
+                decision, reason = verdict.decision, verdict.reason
+                payload["rule"] = verdict.rule
         if reason:
             payload["reason"] = reason
-            stdout = json.dumps(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": decision,
-                        "permissionDecisionReason": reason,
-                    }
-                }
-            )
+        if observe and decision != "allow":
+            payload |= {"decision": "allow", "would": decision}
+        else:
+            payload["decision"] = decision
+            if reason:
+                stdout = _permission(decision, reason)
     elif name == "PostToolUse":
         payload |= {"action": f"result:{tool}", "output_hash": _sha(event.get("tool_response"))}
     else:
@@ -110,10 +135,17 @@ def run_hook(
     return HookResult(stdout, 0)
 
 
-def main_from_stdin(log_path: Path, deny: list[str], ask: list[str], module: str) -> int:
+def main_from_stdin(
+    log_path: Path,
+    deny: list[str],
+    ask: list[str],
+    module: str,
+    rules: tuple[Rule, ...] = (),
+    observe: bool = False,
+) -> int:
     try:
         event = json.load(sys.stdin)
-        result = run_hook(event, log_path, deny, ask, module)
+        result = run_hook(event, log_path, deny, ask, module, rules, observe)
     except Exception as e:
         print(f"treering hook: {e}", file=sys.stderr)
         return 1

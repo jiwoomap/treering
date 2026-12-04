@@ -1,0 +1,225 @@
+"""`treering init`: attach the hook to Claude Code and opencode in one command."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import sys
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+from treering.ringlog import generate_root_key, init_key_file, key_file_for
+
+INSTALL_HINT = "uv tool install git+https://github.com/jiwoomap/treering"
+EPHEMERAL_MARKERS = ("/archive-v", "/builds-v", "/.cache/uv/", "/uv/cache/")
+HOOK_EVENTS = ("PreToolUse", "PostToolUse")
+PLUGIN_MARK = "treering-managed"
+_OURS = re.compile(r"treering(?:\.cli)?[\"']?\s+hook\b")
+
+
+class InitError(Exception):
+    pass
+
+
+@dataclass
+class Plan:
+    home: Path
+    cwd: Path
+    scope: str = "user"
+    log: Path | None = None
+    observe: bool = False
+    disable: list[str] = field(default_factory=list)
+    command: list[str] | None = None
+
+    @property
+    def log_path(self) -> Path:
+        return self.log or self.home / ".treering" / "rings.jsonl"
+
+    @property
+    def claude_settings(self) -> Path:
+        if self.scope == "project":
+            return self.cwd / ".claude" / "settings.local.json"
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR", self.home / ".claude")) / "settings.json"
+
+    @property
+    def opencode_plugin(self) -> Path:
+        if self.scope == "project":
+            return self.cwd / ".opencode" / "plugins" / "treering.ts"
+        config = Path(os.environ.get("XDG_CONFIG_HOME", self.home / ".config"))
+        return config / "opencode" / "plugins" / "treering.ts"
+
+
+def find_executable() -> list[str]:
+    found = shutil.which("treering")
+    if not found:
+        argv0 = Path(sys.argv[0])
+        found = str(argv0) if argv0.name.startswith("treering") and argv0.exists() else None
+    if not found:
+        raise InitError(f"`treering` is not on PATH. Install it first:\n  {INSTALL_HINT}")
+    path = os.path.abspath(found)
+    if any(m in path for m in EPHEMERAL_MARKERS):
+        raise InitError(
+            f"{path} lives in a throwaway cache (uvx), so a hook pointing at it would "
+            f"break when the cache is cleaned. Install it first:\n  {INSTALL_HINT}"
+        )
+    return [path]
+
+
+def hook_commands(plan: Plan) -> tuple[list[str], list[str]]:
+    base = [*(plan.command or find_executable()), "hook", "--log", str(plan.log_path)]
+    pre = [*base, "--policy", "default"]
+    for rule in plan.disable:
+        pre += ["--disable", rule]
+    if plan.observe:
+        pre.append("--observe")
+    return pre, base
+
+
+def _read_settings(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except ValueError as e:
+        raise InitError(f"{path} is not valid JSON ({e}); left untouched") from e
+    if not isinstance(data, dict):
+        raise InitError(f"{path} is not a JSON object; left untouched")
+    return data
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        shutil.copy2(path, path.with_name(path.name + ".treering-bak"))
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _is_ours(handler: Any) -> bool:
+    return isinstance(handler, dict) and bool(_OURS.search(str(handler.get("command", ""))))
+
+
+def _strip_ours(settings: dict[str, Any]) -> bool:
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    changed = False
+    for event in list(hooks):
+        groups = hooks[event]
+        if not isinstance(groups, list):
+            continue
+        kept = []
+        for group in groups:
+            handlers = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(handlers, list):
+                kept.append(group)
+                continue
+            rest = [h for h in handlers if not _is_ours(h)]
+            changed |= len(rest) != len(handlers)
+            if rest:
+                kept.append({**group, "hooks": rest})
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+    if not hooks:
+        del settings["hooks"]
+    return changed
+
+
+def install_claude(path: Path, pre: list[str], post: list[str]) -> None:
+    settings = _read_settings(path)
+    _strip_ours(settings)
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise InitError(f"{path}: `hooks` is not an object; left untouched")
+    for event, argv in zip(HOOK_EVENTS, (pre, post), strict=True):
+        handler = {"type": "command", "command": shlex.join(argv), "timeout": 10}
+        hooks.setdefault(event, []).append({"matcher": "*", "hooks": [handler]})
+    _write_json(path, settings)
+
+
+def remove_claude(path: Path) -> bool:
+    if not path.exists():
+        return False
+    settings = _read_settings(path)
+    if not _strip_ours(settings):
+        return False
+    _write_json(path, settings)
+    return True
+
+
+def render_plugin(pre: list[str], post: list[str]) -> str:
+    template = resources.files("treering").joinpath("opencode_plugin.ts").read_text("utf-8")
+    return template.replace("__PRE__", json.dumps(pre)).replace("__POST__", json.dumps(post))
+
+
+def install_opencode(path: Path, pre: list[str], post: list[str]) -> None:
+    if path.exists() and PLUGIN_MARK not in path.read_text(encoding="utf-8"):
+        raise InitError(f"{path} exists and was not written by treering; left untouched")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_plugin(pre, post), encoding="utf-8")
+
+
+def remove_opencode(path: Path) -> bool:
+    if not path.exists() or PLUGIN_MARK not in path.read_text(encoding="utf-8"):
+        return False
+    path.unlink()
+    return True
+
+
+def detect_agents(home: Path) -> list[str]:
+    found = []
+    if (home / ".claude").exists() or shutil.which("claude"):
+        found.append("claude")
+    if (home / ".config" / "opencode").exists() or shutil.which("opencode"):
+        found.append("opencode")
+    return found
+
+
+def ensure_key(log_path: Path) -> str | None:
+    """Create a sealing key for a new log. Returns the root key (hex) if one was made."""
+    if key_file_for(log_path).exists():
+        return None
+    if log_path.exists() and log_path.stat().st_size > 0:
+        return None
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    root = generate_root_key()
+    init_key_file(log_path, root)
+    return root.hex()
+
+
+def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
+    lines: list[str] = []
+    targets = {"claude": plan.claude_settings, "opencode": plan.opencode_plugin}
+    if remove:
+        for agent in agents:
+            removed = (remove_claude if agent == "claude" else remove_opencode)(targets[agent])
+            lines.append(
+                f"{agent:<9} {'removed from' if removed else 'not found in'} {targets[agent]}"
+            )
+        return lines
+
+    pre, post = hook_commands(plan)
+    for agent in agents:
+        (install_claude if agent == "claude" else install_opencode)(targets[agent], pre, post)
+        lines.append(f"{agent:<9} hook installed in {targets[agent]}")
+    root = ensure_key(plan.log_path)
+    lines.append(f"log       {plan.log_path}")
+    if root:
+        lines.append(f"root key  {root}")
+        lines.append(
+            "          store it where the agent cannot read; `treering verify --key` needs it"
+        )
+    elif not key_file_for(plan.log_path).exists():
+        lines.append("          this log already has rings and no key, so new rings are unsealed")
+    mode = "observe only (rules are logged, nothing is blocked)" if plan.observe else "enforcing"
+    lines.append(f"policy    default pack, {mode}; see `treering rules`")
+    lines.append("Restart the agent to load the hook.")
+    return lines

@@ -1,0 +1,54 @@
+import json
+
+import pytest
+
+from treering import cli, init
+from treering.ringlog import RingLog
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+
+
+@pytest.mark.parametrize("cmd", ["log", "verify", "anchor"])
+def test_log_commands_default_to_the_hook_log(cmd, tmp_path, monkeypatch, capsys):
+    log_path = tmp_path / "rings.jsonl"
+    monkeypatch.setattr(cli, "DEFAULT_LOG", log_path)
+
+    assert cli.main([cmd]) == 1
+    err = capsys.readouterr().err
+    assert str(log_path) in err and "treering init" in err
+
+    RingLog(log_path).append(action="tool:Bash", decision="allow")
+    assert cli.main([cmd]) == 0
+    assert capsys.readouterr().out.strip()
+
+
+def test_first_backup_survives_a_second_init(tmp_path):
+    home, cwd = tmp_path / "home", tmp_path / "proj"
+    home.mkdir()
+    cwd.mkdir()
+    plan = init.Plan(home=home, cwd=cwd, command=["/opt/bin/treering"])
+    plan.claude_settings.parent.mkdir(parents=True)
+    plan.claude_settings.write_text(json.dumps({"model": "opus"}))
+
+    init.run(plan, ["claude"])
+    init.run(plan, ["claude"])
+
+    backup = plan.claude_settings.with_name("settings.json.treering-bak")
+    assert json.loads(backup.read_text()) == {"model": "opus"}
+
+
+def test_detect_agents_follows_relocated_config_dirs(tmp_path, monkeypatch):
+    monkeypatch.setattr(init.shutil, "which", lambda _: None)
+    home = tmp_path / "home"
+    home.mkdir()
+    assert init.detect_agents(home) == []
+
+    (tmp_path / "claude-cfg").mkdir()
+    (tmp_path / "xdg" / "opencode").mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-cfg"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert init.detect_agents(home) == ["claude", "opencode"]

@@ -16,7 +16,7 @@ from typing import Any
 
 SHELL_TOOLS = frozenset({"bash", "powershell", "monitor", "shell"})
 READ_TOOLS = frozenset({"read", "grep", "glob", "list", "ls", "notebookread"})
-WRITE_TOOLS = frozenset({"write", "edit", "multiedit", "notebookedit"})
+WRITE_TOOLS = frozenset({"write", "edit", "multiedit", "notebookedit", "patch", "apply_patch"})
 PATH_KEYS = ("file_path", "filePath", "notebook_path", "path")
 
 HOME_SECRETS = (
@@ -49,8 +49,18 @@ _PIPE_TO_SHELL = re.compile(
     r"|\b(?:ba|z)?sh\s+<\(\s*(?:curl|wget)\b"
 )
 _FORCE_PUSH = re.compile(
-    r"\bgit\b[^|;&]*\bpush\b[^|;&]*(?:\s--force(?![-\w])|\s-[a-zA-Z]*f[a-zA-Z]*\b)"
+    r"\bgit\b[^|;&]*\bpush\b[^|;&]*"
+    r"(?:\s--force(?![-\w])|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s\+[\w./:@-]+)"
 )
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+_MAKES_VENV = re.compile(r"(?:\s-m\s+venv|\bvirtualenv|\buv\s+venv)\s+(?:-\S+\s+)*\S*\.env\b")
+_READ_ONLY = re.compile(
+    r"^\s*(?:(?:\S*/)?treering\s+(?:log|verify|anchor)|cat|head|tail|less|wc|grep|jq)\b"
+    r"[^;&|<>`$]*$"
+)
+_REDIRECT = re.compile(r">>?\s*([^\s;&|<>()]+)|\btee\s+(?:-a\s+)?([^\s;&|<>()]+)")
+_PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.M)
+SSH_NOT_KEYS = frozenset({"config", "known_hosts", "known_hosts.old", "authorized_keys"})
 _AGENT_CONFIG = re.compile(
     r"/\.claude/settings(?:\.local)?\.json$|/(?:\.config/opencode|\.opencode)/plugins?/"
 )
@@ -108,10 +118,19 @@ def _is_dotenv(path: str) -> bool:
 
 
 def _is_ssh_key(path: str, home: str) -> bool:
-    if not _under(path, posixpath.join(home, ".ssh")):
+    ssh = posixpath.join(home, ".ssh")
+    if path == ssh or not _under(path, ssh):
         return False
     name = posixpath.basename(path)
-    return name.endswith(".pem") or (name.startswith("id_") and not name.endswith(".pub"))
+    return not name.endswith(".pub") and name not in SSH_NOT_KEYS
+
+
+def _shell_changes(call: Call, test: Callable[[str], bool]) -> bool:
+    return (
+        call.kind == "shell"
+        and not _READ_ONLY.match(call.command)
+        and any(test(p) for p in call.paths)
+    )
 
 
 def _is_home_secret(path: str, home: str) -> bool:
@@ -119,15 +138,22 @@ def _is_home_secret(path: str, home: str) -> bool:
 
 
 def _outside_workspace(call: Call) -> bool:
-    if call.kind != "write" or not call.cwd:
+    if not call.cwd:
+        return False
+    if call.kind == "write":
+        paths = call.paths
+    elif call.kind == "shell":
+        targets = [a or b for a, b in _REDIRECT.findall(call.command)]
+        paths = tuple(
+            _norm(t.strip("'\""), call.cwd, call.home) for t in targets if not t.startswith("/dev/")
+        )
+    else:
         return False
     allowed = (call.cwd, *TMP_ROOTS, posixpath.join(call.home, ".claude"))
     tmpdir = os.environ.get("TMPDIR")
     if tmpdir:
         allowed += (posixpath.normpath(tmpdir),)
-    return any(
-        posixpath.isabs(p) and not any(_under(p, root) for root in allowed) for p in call.paths
-    )
+    return any(posixpath.isabs(p) and not any(_under(p, root) for root in allowed) for p in paths)
 
 
 def _any_path(call: Call, kinds: Iterable[str], test: Callable[[str], bool]) -> bool:
@@ -169,6 +195,18 @@ DEFAULT_RULES: tuple[Rule, ...] = (
         lambda c: _any_path(c, ("write",), lambda p: p in c.protected),
     ),
     Rule(
+        "treering-log-shell",
+        "ask",
+        "shell command may change the ring log",
+        lambda c: _shell_changes(c, lambda p: p in c.protected),
+    ),
+    Rule(
+        "ssh-dir",
+        "ask",
+        "reads or archives the whole ~/.ssh directory",
+        lambda c: _any_path(c, ("read", "shell"), lambda p: p == posixpath.join(c.home, ".ssh")),
+    ),
+    Rule(
         "ssh-key-shell",
         "ask",
         "shell command names an SSH private key",
@@ -184,7 +222,10 @@ DEFAULT_RULES: tuple[Rule, ...] = (
         "dotenv",
         "ask",
         "touches a .env file",
-        lambda c: _any_path(c, ALL, _is_dotenv),
+        lambda c: (
+            _any_path(c, ALL, _is_dotenv)
+            and not (c.kind == "shell" and bool(_MAKES_VENV.search(c.command)))
+        ),
     ),
     Rule(
         "pipe-to-shell",
@@ -196,13 +237,16 @@ DEFAULT_RULES: tuple[Rule, ...] = (
         "force-push",
         "ask",
         "git push --force",
-        lambda c: c.kind == "shell" and bool(_FORCE_PUSH.search(c.command)),
+        lambda c: c.kind == "shell" and bool(_FORCE_PUSH.search(_QUOTED.sub("''", c.command))),
     ),
     Rule(
         "agent-config",
         "ask",
         "edits the agent's own hook or plugin configuration",
-        lambda c: _any_path(c, ("write",), lambda p: bool(_AGENT_CONFIG.search(p))),
+        lambda c: (
+            _any_path(c, ("write",), lambda p: bool(_AGENT_CONFIG.search(p)))
+            or _shell_changes(c, lambda p: bool(_AGENT_CONFIG.search(p)))
+        ),
     ),
     Rule(
         "outside-workspace",
@@ -242,6 +286,7 @@ def classify(
     else:
         kind = "read" if name in READ_TOOLS else "write" if name in WRITE_TOOLS else "other"
         raw_paths = [str(fields[k]) for k in PATH_KEYS if fields.get(k)]
+        raw_paths += _PATCH_PATH.findall(str(fields.get("patchText", "")))
     return Call(
         kind,
         command,

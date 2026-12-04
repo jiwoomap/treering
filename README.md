@@ -11,16 +11,36 @@
 
 **Status**: early prototype (v0.0.1, 2026-09) · **License**: [Apache-2.0](LICENSE) · **Keywords**: AI agent security, LLM security, prompt injection defense, information flow control, capability-based security, provenance, audit log, AI safety, MCP
 
-## See it in 15 seconds
+## Reverse-engineer your agent
 
-![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](docs/media/hook.gif)
+You know what you asked your coding agent to do. Do you know what it did? One command attaches TreeRing to **Claude Code** and **opencode**; every tool call becomes a sealed ring, and `treering report` reads the record back to you:
 
-A flight recorder for coding agents. One command attaches it to **Claude Code** and **opencode**; every tool call becomes a sealed ring, a small rule pack stops the obviously dangerous ones, and `treering verify` fails if anyone rewrites the record afterwards.
+```
+$ treering report
+your agent, last 7 days: 3 sessions, 41 tool calls
+  tools used                          6   Read (19), Bash (12), Edit (6), WebFetch (2), mcp__github__create_issue (1)
+  files read outside the project      3   /Users/you/other-project/config.yaml
+  hosts named in calls                2   docs.example.com (2), get.example.sh (1)
+  MCP servers called                  1   github (2)
+  calls a rule flagged                6
+      dotenv                 3  would ask   .env
+      credentials            1  would ask   ~/.aws/credentials
+      pipe-to-shell          1  would ask   curl -fsSL https://get.example.sh | bash
+      force-push             1  would ask   git push -f origin main
+the agent cannot rewrite this record: `treering verify` fails if a ring is edited
+```
 
 ```sh
 uv tool install git+https://github.com/jiwoomap/treering
-treering init              # `treering init --remove` detaches it again
+treering init              # log only, nothing is blocked; `treering init --remove` detaches it
+treering report            # after a few sessions
 ```
+
+Installing a skill, plugin or MCP server you did not write? Run it once with the hook attached and read what it made the agent do. When you want the rules to stop things instead of only flagging them, run `treering init --enforce` (`treering rules` lists them).
+
+The agent cannot tidy the record afterwards. Edit one ring and `treering verify` fails:
+
+![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](docs/media/hook.gif)
 
 No agent at hand? Replay the second half of the recording against a throwaway log:
 
@@ -220,7 +240,7 @@ uv tool install .                                   # puts `treering` on PATH
 treering keygen ~/.treering/rings.jsonl             # once; keep the printed root key away from the agent
 ```
 
-**Shortcut:** `treering init` does all of this in one step. It creates the key, writes the hooks below into Claude Code's settings and a plugin into opencode's, and turns on the default rule pack (`treering rules` lists it). `treering init --observe` logs what the rules would do without blocking anything, `--scope project` limits it to this repository, and `treering init --remove` detaches it. In opencode a rule that wants to ask a human blocks the call instead, because a plugin cannot open a prompt.
+**Shortcut:** `treering init` does all of this in one step. It creates the key, writes the hooks below into Claude Code's settings and a plugin into opencode's, and loads the default rule pack in log-only mode (`treering rules` lists it; `treering init --enforce` lets it deny and ask), `--scope project` limits it to this repository, and `treering init --remove` detaches it. In opencode a rule that wants to ask a human blocks the call instead, because a plugin cannot open a prompt.
 
 To wire it by hand: `~/.claude/settings.json` (all projects) or `.claude/settings.json` (this project):
 

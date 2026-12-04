@@ -94,8 +94,9 @@ def _read_settings(path: Path) -> dict[str, Any]:
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        shutil.copy2(path, path.with_name(path.name + ".treering-bak"))
+    backup = path.with_name(path.name + ".treering-bak")
+    if path.exists() and not backup.exists():
+        shutil.copy2(path, backup)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
@@ -176,9 +177,11 @@ def remove_opencode(path: Path) -> bool:
 
 def detect_agents(home: Path) -> list[str]:
     found = []
-    if (home / ".claude").exists() or shutil.which("claude"):
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
+    config = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+    if claude.exists() or shutil.which("claude"):
         found.append("claude")
-    if (home / ".config" / "opencode").exists() or shutil.which("opencode"):
+    if (config / "opencode").exists() or shutil.which("opencode"):
         found.append("opencode")
     return found
 
@@ -219,7 +222,9 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
         )
     elif not key_file_for(plan.log_path).exists():
         lines.append("          this log already has rings and no key, so new rings are unsealed")
-    mode = "observe only (rules are logged, nothing is blocked)" if plan.observe else "enforcing"
+    mode = "log only (nothing is blocked)" if plan.observe else "enforcing"
     lines.append(f"policy    default pack, {mode}; see `treering rules`")
-    lines.append("Restart the agent to load the hook.")
+    lines.append(
+        "Restart the agent to load the hook, then run `treering report` to see what it did."
+    )
     return lines

@@ -80,17 +80,17 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("path", help="ring log path; the key file goes next to it")
 
     a = sub.add_parser("anchor", help="print the head of the log as an anchor")
-    a.add_argument("path")
+    a.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
     a.add_argument("--to", help="also append the anchor to this file")
 
     r = sub.add_parser("verify", help="verify chain, seals and anchors of a ring log")
-    r.add_argument("path")
+    r.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
     r.add_argument("--key", help="root key (hex) from 'treering keygen'")
     r.add_argument("--key-file", help="file containing the root key (hex)")
     r.add_argument("--anchors", help="anchors file written by 'treering anchor --to'")
 
     lg = sub.add_parser("log", help="show the ring log as a timeline")
-    lg.add_argument("path")
+    lg.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
     lg.add_argument("-n", "--last", type=int, default=20, help="rings to show (0 = all)")
     lg.add_argument("--run", help="only rings of this run (prefix match)")
     lg.add_argument("--runs", action="store_true", help="list runs instead of rings")
@@ -106,14 +106,32 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--observe", action="store_true", help="log what rules would do; block nothing")
 
     i = sub.add_parser("init", help="attach the hook to Claude Code and opencode")
-    i.add_argument("--agent", choices=["auto", "claude", "opencode", "all"], default="auto")
-    i.add_argument("--scope", choices=["user", "project"], default="user")
-    i.add_argument("--log", default=None, help=f"ring log path (default: {DEFAULT_LOG})")
-    i.add_argument("--observe", action="store_true", help="log what rules would do; block nothing")
+    i.add_argument(
+        "--agent",
+        choices=["auto", "claude", "opencode", "all"],
+        default="auto",
+        help="which agent to attach to (default: every one found on this machine)",
+    )
+    i.add_argument(
+        "--scope",
+        choices=["user", "project"],
+        default="user",
+        help="user: all projects; project: only the current directory",
+    )
+    i.add_argument("--log", default=None, help="ring log path (default: ~/.treering/rings.jsonl)")
+    i.add_argument(
+        "--enforce", action="store_true", help="let rules deny and ask (default: log only)"
+    )
+    i.add_argument("--observe", action="store_true", help=argparse.SUPPRESS)
     i.add_argument("--disable", action="append", default=[], help="rule id to switch off")
     i.add_argument("--remove", action="store_true", help="detach the hook again")
 
     sub.add_parser("rules", help="list the default policy pack")
+
+    rp = sub.add_parser("report", help="what the agent did: outside reads, rule hits, hosts, MCP")
+    rp.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    rp.add_argument("--days", type=int, default=7, help="look back this far (0: the whole log)")
+    rp.add_argument("--run", help="only this session id")
 
     d = sub.add_parser("demo", help="run the meeting-notes demo")
     d.add_argument("--log", help="persist rings here (.jsonl); creates a sealing key if missing")
@@ -121,6 +139,14 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--pace", type=float, default=0.0, help="seconds between steps of --hook")
 
     args = parser.parse_args(argv)
+    if args.cmd in ("log", "verify", "anchor", "report") and args.path is None:
+        if not DEFAULT_LOG.exists():
+            print(
+                f"treering {args.cmd}: no ring log at {DEFAULT_LOG}; run `treering init` first",
+                file=sys.stderr,
+            )
+            return 1
+        args.path = str(DEFAULT_LOG)
     if args.cmd == "demo" and args.hook:
         if args.log:
             parser.error("demo --hook uses a throwaway log; drop --log")
@@ -161,6 +187,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "log":
             return _show_log(args)
+        if args.cmd == "report":
+            from treering.report import render_report
+
+            print(render_report(RingLog(args.path).rings(), args.days, args.run))
+            return 0
     except ValueError as e:
         print(f"CORRUPT: {e}", file=sys.stderr)
         return 1
@@ -196,7 +227,7 @@ def _init(args: argparse.Namespace) -> int:
         cwd=Path.cwd(),
         scope=args.scope,
         log=Path(args.log).expanduser().resolve() if args.log else None,
-        observe=args.observe,
+        observe=not args.enforce,
         disable=args.disable,
     )
     agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode"]}.get(

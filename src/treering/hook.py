@@ -14,7 +14,7 @@ from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
 
 DEFAULT_LOG = Path(os.environ.get("TREERING_LOG", Path.home() / ".treering" / "rings.jsonl"))
-SUMMARY_KEYS = ("command", "file_path", "path", "pattern", "url", "query", "prompt")
+SUMMARY_KEYS = ("command", "file_path", "filePath", "path", "pattern", "url", "query", "prompt")
 SUMMARY_LIMIT = 200
 
 

@@ -1,10 +1,19 @@
 {
   "name": "treering",
+  "displayName": "TreeRing",
   "version": "0.0.4",
   "description": "Reverse-engineer what your coding agent did: every tool call becomes a ring in a tamper-evident log, and `treering report` reads it back.",
-  "author": { "name": "jiwoomap" },
+  "author": {
+    "name": "jiwoomap"
+  },
   "homepage": "https://github.com/jiwoomap/treering",
   "repository": "https://github.com/jiwoomap/treering",
   "license": "Apache-2.0",
-  "keywords": ["audit", "security", "observability", "hooks"]
+  "keywords": [
+    "audit",
+    "security",
+    "observability",
+    "hooks"
+  ],
+  "logo": "assets/logo.svg"
 }

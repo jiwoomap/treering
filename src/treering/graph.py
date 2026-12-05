@@ -1,0 +1,183 @@
+"""`treering graph`: each session as a git-style tree of requests, calls and trouble spots."""
+
+from __future__ import annotations
+
+from collections import defaultdict, deque
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from treering.policy import DEFAULT_RULES, SHELL_TOOLS
+from treering.ringlog import Ring
+from treering.summary import NO_PROMPT, _clock, _result_key
+
+WIDTH = 52
+STYLES = {"prompt": "1;36", "ask": "1;33", "deny": "1;31", "fail": "31", "ok": "32", "dim": "2"}
+MAIN = "│ "
+BRANCH = "│ │ "
+Node = dict[str, Any]
+_WHY = {rule.id: rule.why for rule in DEFAULT_RULES}
+
+
+def _paint(text: str, style: str, color: bool) -> str:
+    return f"\033[{STYLES[style]}m{text}\033[0m" if color else text
+
+
+def _clip(text: str, width: int) -> str:
+    text = text.replace("\n", " ")
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def _label(ring: Ring) -> str:
+    summary = str(ring.payload.get("summary", ""))
+    return "" if summary == "{}" else summary
+
+
+def _ring_fields(ring: Ring) -> Node:
+    return {"seq": ring.seq, "sealed": bool(ring.seal), "hash": ring.hash[:12]}
+
+
+def _call_node(ring: Ring, ok: bool | None, lane: int) -> Node:
+    p = ring.payload
+    tool = ring.action.removeprefix("tool:")
+    would = p.get("would")
+    outcome = f"would {would}" if would else str(p.get("decision"))
+    level = None
+    if p.get("rule"):
+        level = "deny" if "deny" in outcome else "ask"
+    return {
+        "kind": "call",
+        **_ring_fields(ring),
+        "lane": lane,
+        "time": _clock(ring.ts),
+        "tool": tool,
+        "text": _label(ring),
+        "rule": p.get("rule"),
+        "why": _WHY.get(str(p.get("rule")), ""),
+        "outcome": outcome,
+        "level": level,
+        "blocked": p.get("decision") == "deny",
+        "ok": ok,
+        "shell": tool.lower() in SHELL_TOOLS,
+    }
+
+
+def session_nodes(
+    rings: list[Ring], results: dict[tuple[Any, ...], deque[bool | None]]
+) -> list[Node]:
+    nodes: list[Node] = []
+    open_subagents = 0
+
+    def open_branch(name: str) -> None:
+        nonlocal open_subagents
+        open_subagents += 1
+        kind = "open" if open_subagents == 1 else "more"
+        nodes.append({"kind": kind, "lane": 1, "text": f"subagent {name}".rstrip()})
+
+    for ring in rings:
+        if ring.action == "prompt":
+            request = {"kind": "request", "lane": 0, "time": _clock(ring.ts), "text": _label(ring)}
+            nodes.append(request | _ring_fields(ring))
+            continue
+        if not nodes:
+            nodes.append({"kind": "request", "lane": 0, "time": "", "text": ""})
+        if ring.action == "event:SubagentStart":
+            open_branch(_label(ring))
+        elif ring.action == "event:SubagentStop":
+            if open_subagents:
+                open_subagents -= 1
+                if not open_subagents:
+                    nodes.append({"kind": "close", "lane": 1, "text": ""})
+        elif ring.action.startswith("tool:"):
+            in_subagent = bool(ring.payload.get("agent_id"))
+            if in_subagent and not open_subagents:
+                open_branch(str(ring.payload.get("agent_type", "")))
+            pending = results.get(_result_key(ring))
+            ok = pending.popleft() if pending else None
+            nodes.append(_call_node(ring, ok, 1 if in_subagent else 0))
+    if open_subagents:
+        nodes.append({"kind": "close", "lane": 1, "text": ""})
+    return nodes
+
+
+def graph_data(
+    rings: list[Ring],
+    days: int = 7,
+    run: str | None = None,
+    last: int = 2,
+    integrity: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
+    rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
+    results: dict[tuple[Any, ...], deque[bool | None]] = defaultdict(deque)
+    sessions: dict[str | None, list[Ring]] = {}
+    for ring in rings:
+        if ring.action.startswith("result:"):
+            results[_result_key(ring)].append(ring.payload.get("ok"))
+        sessions.setdefault(ring.run_id, []).append(ring)
+    ordered = sorted(sessions.values(), key=lambda session: session[-1].ts)
+    return [
+        {
+            "agent": s[0].module,
+            "run": s[0].run_id,
+            "start": s[0].ts,
+            "end": s[-1].ts,
+            "sealed": all(bool(r.seal) for r in s),
+            "integrity": integrity or {},
+            "nodes": session_nodes(s, results),
+        }
+        for s in (ordered[-last:] if last else ordered)
+    ]
+
+
+def seal_label(session: dict[str, Any]) -> str:
+    integrity = session.get("integrity") or {}
+    if integrity.get("chain_ok") is False:
+        return f"⚠ TAMPERED at ring {integrity.get('tampered_at')}"
+    return "🔒 sealed" if session.get("sealed") else "🔓 unsealed"
+
+
+def _node_line(node: Node, color: bool) -> str:
+    kind = node["kind"]
+    if kind == "request":
+        quoted = f'{node["time"]}  "{_clip(node["text"], WIDTH + 12)}"'
+        return f"{_paint('●', 'prompt', color)} {quoted if node['time'] else NO_PROMPT}"
+    if kind == "open":
+        return f"{MAIN}├─╮ {node['text']}"
+    if kind == "more":
+        return f"{BRANCH}+ {node['text']}"
+    if kind == "close":
+        return f"{MAIN}├─╯"
+    notes = []
+    glyph, style = "○", "dim"
+    if node["level"]:
+        style = node["level"]
+        glyph = "✖" if node["blocked"] else "●"
+        notes.append(_paint(f"⚠ {node['rule']} ({node['outcome']})", style, color))
+    if node["ok"] is False:
+        notes.append(_paint("✗ failed", "fail", color))
+    elif node["ok"] and node["shell"]:
+        notes.append(_paint("✓", "ok", color))
+    body = f"{node['tool']:<8} {_clip(node['text'], WIDTH)}"
+    if notes:
+        body = f"{body:<{WIDTH + 9}}  {'  '.join(notes)}"
+    return f"{BRANCH if node['lane'] else MAIN}{_paint(glyph, style, color)} {body}"
+
+
+def render_graph(
+    rings: list[Ring],
+    days: int = 7,
+    run: str | None = None,
+    last: int = 2,
+    color: bool = False,
+    integrity: dict[str, Any] | None = None,
+) -> str:
+    sessions = graph_data(rings, days, run, last, integrity)
+    if not sessions:
+        return "no sessions recorded in this window"
+    blocks = []
+    for session in sessions:
+        span = f"{_clock(session['start'])}-{_clock(session['end'])}"
+        lines = [f"{session['agent']} session {session['run']}  ({span})  {seal_label(session)}"]
+        lines += [_node_line(node, color) for node in session["nodes"]]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)

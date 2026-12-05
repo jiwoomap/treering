@@ -17,8 +17,16 @@ from treering.ringlog import generate_root_key, init_key_file, key_file_for
 
 INSTALL_HINT = "uv tool install treering"
 EPHEMERAL_MARKERS = ("/archive-v", "/builds-v", "/.cache/uv/", "/uv/cache/")
-HOOK_EVENTS = ("PreToolUse", "PostToolUse")
-CURSOR_HOOK_EVENTS = ("preToolUse", "postToolUse")
+TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
+HOOK_EVENTS = (*TOOL_EVENTS, "UserPromptSubmit", "SubagentStart", "SubagentStop")
+CURSOR_HOOK_EVENTS = (
+    "preToolUse",
+    "postToolUse",
+    "postToolUseFailure",
+    "beforeSubmitPrompt",
+    "subagentStart",
+    "subagentStop",
+)
 PLUGIN_MARK = "treering-managed"
 _OURS = re.compile(r"treering(?:\.cli)?[\"']?\s+hook\b")
 
@@ -146,9 +154,14 @@ def install_claude(path: Path, pre: list[str], post: list[str]) -> None:
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise InitError(f"{path}: `hooks` is not an object; left untouched")
-    for event, argv in zip(HOOK_EVENTS, (pre, post), strict=True):
-        handler = {"type": "command", "command": shlex.join(argv), "timeout": 10}
-        hooks.setdefault(event, []).append({"matcher": "*", "hooks": [handler]})
+    for event in HOOK_EVENTS:
+        argv = pre if event == "PreToolUse" else post
+        group: dict[str, Any] = {
+            "hooks": [{"type": "command", "command": shlex.join(argv), "timeout": 10}]
+        }
+        if event in TOOL_EVENTS:
+            group = {"matcher": "*", **group}
+        hooks.setdefault(event, []).append(group)
     _write_json(path, settings)
 
 
@@ -206,7 +219,8 @@ def install_cursor(path: Path, pre: list[str], post: list[str]) -> None:
     hooks = config.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise InitError(f"{path}: `hooks` is not an object; left untouched")
-    for event, argv in zip(CURSOR_HOOK_EVENTS, (pre, post), strict=True):
+    for event in CURSOR_HOOK_EVENTS:
+        argv = pre if event == "preToolUse" else post
         hooks.setdefault(event, []).append({"command": shlex.join(argv)})
     _write_json(path, config)
 

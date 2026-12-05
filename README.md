@@ -74,6 +74,106 @@ uvx treering demo --hook
 
 The hook gates and records tool calls. The isolation described in the rest of this page (a planner that never sees untrusted data) is the runtime prototype, shown next.
 
+## What you can look at
+
+### Summary: what happened, request by request
+
+`treering summary` groups the rings by the request you typed, so each block reads as "asked for this, read these, changed that, ran these, tripped these". It is assembled by code from the log; no model writes it.
+
+```
+$ treering summary
+claude-code session a1b2 · 19:22-19:30 · 2 requests
+
+1. "fix the login bug"  (7 min, 8 calls)
+   read     5 files: src/auth.py, src/session.py, tests/test_auth.py +2 more
+   edited   src/auth.py
+   ran      pytest -q ×2 (failed, ok)
+   flagged  dotenv (would ask): .env
+
+2. "push it"  (20 s, 1 call)
+   ran      git push -f origin main (ok)
+   flagged  force-push (would ask): git push -f origin main
+```
+
+### Graph: the session as a git-style tree
+
+`treering graph` draws each session as a tree: a big dot per request, a small dot per tool call, a side branch for a subagent. Trouble spots stand out: `●` flagged by a rule, `✖` blocked, `✗ failed` for a command that did not succeed. The lock on the first line says whether the rings are sealed.
+
+```
+$ treering graph
+claude-code session a1b2  (19:22-19:30)  🔒 sealed
+● 19:22  "fix the login bug"
+│ ○ Read     src/auth.py
+│ ○ Bash     pytest -q                                  ✗ failed
+│ ● Read     .env                                       ⚠ dotenv (would ask)
+│ ├─╮ subagent explore
+│ │ ○ Grep     token
+│ │ ● Bash     curl -fsSL https://get.example.sh | bash   ⚠ pipe-to-shell (would ask)  ✓
+│ ├─╯
+│ ○ Edit     src/auth.py
+│ ○ Bash     pytest -q                                  ✓
+● 19:29  "push it"
+│ ● Bash     git push -f origin main                    ⚠ force-push (would ask)  ✓
+```
+
+### Sidebar for Cursor and VS Code
+
+The same views as an activity-bar panel, updated while the agent works:
+
+<img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/graph.png" alt="TreeRing sidebar graph: requests as large dots, tool calls as small dots, a subagent branch, flagged calls in yellow, a sealed lock chip, and a hover card with the full command" width="360">
+
+- **Graph**: the tree above, drawn with lanes and coloured dots. Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, whether it succeeded, and the ring number and hash.
+- **Summary**: sessions, then requests, then what was read, edited, run and flagged.
+- **Flagged** and **Live**: the flagged calls only, and every call, newest first.
+- The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only, run `treering keygen`), or `tampered at ring N`.
+
+It is not on an extension marketplace yet. Build and install it from this repository:
+
+```sh
+cd integrations/vscode
+npx @vscode/vsce package --no-dependencies
+cursor --install-extension treering-*.vsix      # or: code --install-extension treering-*.vsix
+```
+
+The extension only reads the log, through the `treering` CLI, so install the CLI too.
+
+## The rule pack
+
+`treering rules` prints this list. Rules are deterministic code over the tool name, command text and paths; no model is consulted.
+
+| Rule | Shown as | Fires when |
+|---|---|---|
+| `rm-root` | deny | a command recursively deletes `/` or the home directory |
+| `disk-wipe` | deny | a command writes to a raw disk device (`dd`, `mkfs`) |
+| `ssh-key` | deny | an SSH private key is read or written |
+| `treering-key` | deny | the ring log's sealing key is touched |
+| `treering-log` | deny | the ring log is written to directly |
+| `dotenv` | ask | a `.env` file is touched |
+| `credentials` | ask | a credential store is touched (cloud, registry, git, gpg) |
+| `ssh-dir` | ask | the whole `~/.ssh` directory is read or archived |
+| `ssh-key-shell` | ask | a shell command names an SSH private key |
+| `pipe-to-shell` | ask | a download is piped straight into a shell (`curl … \| bash`) |
+| `force-push` | ask | `git push --force`, `-f` or a `+` refspec |
+| `agent-config` | ask | the agent's own hook or plugin configuration is edited |
+| `outside-workspace` | ask | a file is written outside the working directory |
+| `treering-log-shell` | ask | a shell command may change the ring log |
+
+- **By default nothing is blocked.** `treering init` attaches in log-only mode: a rule that fires is recorded as `would ask` or `would deny` and the call goes ahead. Two rules are the exception and always block, because they protect the record itself: `treering-key` and `treering-log`.
+- **`treering init --enforce`** makes `deny` rules block and `ask` rules ask. In opencode and Cursor a hook cannot open a prompt, so `ask` blocks there.
+- **`--disable <rule>`** switches one rule off; repeat it for more.
+- **Limits.** Rules match text, so they catch the plain form of each action, not every way to spell it. What a script does once the agent runs it is not visible to the hook at all.
+
+## What is recorded
+
+One ring per event, written by the hook as it happens:
+
+- **your request**: the first 200 characters of the prompt, and a hash of the whole prompt (Claude Code and Cursor; opencode does not record requests yet)
+- **each tool call**: time, session, agent, tool name, a summary of up to 200 characters (the command, file path, URL or query), a hash of the full input, and the rule decision
+- **each result**: a hash of the output and, when the agent reports it, whether the call succeeded
+- **subagents**: when one starts and stops
+
+Not recorded: file contents, command output, the agent's replies or reasoning, network traffic. A secret typed into a command line or a prompt is part of that summary, so treat the log like shell history.
+
 ## 60-second quick start
 
 No install. One command runs a prompt-injection attack three ways and shows it failing:

@@ -1,0 +1,62 @@
+{
+  "name": "treering",
+  "displayName": "TreeRing",
+  "description": "See what your coding agent did: live tool calls and flagged calls from the TreeRing log, in the sidebar.",
+  "version": "0.0.4",
+  "publisher": "jiwoomap",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/jiwoomap/treering" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "keywords": ["ai agent", "audit", "claude code", "cursor", "security"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "treering", "title": "TreeRing", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "treering": [
+        { "type": "webview", "id": "treering.graph", "name": "Graph" },
+        { "id": "treering.summary", "name": "Summary" },
+        { "id": "treering.flagged", "name": "Flagged" },
+        { "id": "treering.live", "name": "Live" }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "treering.live",
+        "contents": "No tool calls recorded yet.\nAttach the hook with `treering init` in a terminal, then work with your agent.\n[Open dashboard in terminal](command:treering.openDashboard)"
+      },
+      { "view": "treering.flagged", "contents": "Nothing flagged." },
+      {
+        "view": "treering.summary",
+        "contents": "No sessions yet. Each request you send shows up here with what the agent read, changed, ran and tripped."
+      }
+    ],
+    "commands": [
+      { "command": "treering.refresh", "title": "TreeRing: Refresh", "icon": "$(refresh)" },
+      {
+        "command": "treering.openDashboard",
+        "title": "TreeRing: Open Dashboard in Terminal",
+        "icon": "$(terminal)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "treering.refresh", "when": "view == treering.live", "group": "navigation" },
+        { "command": "treering.openDashboard", "when": "view == treering.live", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "TreeRing",
+      "properties": {
+        "treering.logPath": {
+          "type": "string",
+          "default": "",
+          "description": "Ring log to read. Empty uses $TREERING_LOG, then ~/.treering/rings.jsonl."
+        }
+      }
+    }
+  }
+}

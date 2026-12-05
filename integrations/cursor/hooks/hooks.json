@@ -10,6 +10,26 @@
       {
         "command": "sh \"${CURSOR_PLUGIN_ROOT}/hooks/treering-hook.sh\""
       }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "sh \"${CURSOR_PLUGIN_ROOT}/hooks/treering-hook.sh\""
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "sh \"${CURSOR_PLUGIN_ROOT}/hooks/treering-hook.sh\""
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "sh \"${CURSOR_PLUGIN_ROOT}/hooks/treering-hook.sh\""
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "sh \"${CURSOR_PLUGIN_ROOT}/hooks/treering-hook.sh\""
+      }
     ]
   }
 }

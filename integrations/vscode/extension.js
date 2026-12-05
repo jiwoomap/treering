@@ -1,0 +1,411 @@
+const { execFile } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const vscode = require("vscode");
+const { readCalls } = require("./rings");
+
+const POLL_MS = 1000;
+
+function logPath() {
+  const configured = vscode.workspace.getConfiguration("treering").get("logPath");
+  return configured || process.env.TREERING_LOG || path.join(os.homedir(), ".treering", "rings.jsonl");
+}
+
+function clock(ts) {
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = [date.getHours(), date.getMinutes(), date.getSeconds()];
+  return parts.map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+class CallsProvider {
+  constructor(flaggedOnly) {
+    this.flaggedOnly = flaggedOnly;
+    this.calls = [];
+    this.emitter = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this.emitter.event;
+  }
+
+  update(calls) {
+    this.calls = this.flaggedOnly ? calls.filter((call) => call.rule) : calls;
+    this.emitter.fire();
+  }
+
+  getChildren() {
+    return this.calls;
+  }
+
+  getTreeItem(call) {
+    const item = new vscode.TreeItem(`${call.tool}  ${call.summary}`);
+    const when = clock(call.ts);
+    item.description = call.rule ? `${call.rule} (${call.outcome}) · ${when}` : `${when} · ${call.agent}`;
+    item.tooltip = [
+      `${call.tool}: ${call.summary}`,
+      `agent: ${call.agent}   session: ${call.session}`,
+      call.rule ? `rule: ${call.rule} (${call.outcome})` : `decision: ${call.outcome}`,
+      `ring #${call.seq}   ${call.ts}`,
+    ].join("\n");
+    if (!call.rule) {
+      item.iconPath = new vscode.ThemeIcon("circle-small");
+      return item;
+    }
+    const denied = call.outcome.includes("deny");
+    item.iconPath = new vscode.ThemeIcon(
+      denied ? "error" : "warning",
+      new vscode.ThemeColor(denied ? "list.errorForeground" : "list.warningForeground"),
+    );
+    return item;
+  }
+}
+
+const LINE_ICONS = { read: "eye", edited: "edit", ran: "terminal", spawned: "organization", flagged: "warning" };
+
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function treeringCommands() {
+  return [
+    ["treering", []],
+    [path.join(os.homedir(), ".local", "bin", "treering"), []],
+    ["uvx", ["treering"]],
+  ];
+}
+
+function loadSummary(file) {
+  return runTreering(["summary", file, "--json", "--last", "5"]);
+}
+
+function loadGraph(file) {
+  return runTreering(["graph", file, "--json", "--last", "3"]);
+}
+
+function runTreering(args) {
+  const attempt = (candidates) =>
+    new Promise((resolve) => {
+      if (!candidates.length) return resolve(null);
+      const [command, prefix] = candidates[0];
+      execFile(command, [...prefix, ...args], { timeout: 15000 }, (error, stdout) => {
+        if (error) return resolve(attempt(candidates.slice(1)));
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          resolve(attempt(candidates.slice(1)));
+        }
+      });
+    });
+  return attempt(treeringCommands());
+}
+
+const ROW = 24;
+const LANES = [12, 32];
+const LANE_COLORS = ["#4d9cff", "#c678dd"];
+const LEVEL_COLORS = { ask: "#e5c07b", deny: "#e06c75" };
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+}
+
+function rowSvg(node, first, last, branchThrough) {
+  const mid = ROW / 2;
+  const parts = [];
+  const line = (x, y1, y2, color) =>
+    parts.push(`<line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="${color}" stroke-width="2"/>`);
+  line(LANES[0], first ? mid : 0, last ? mid : ROW, LANE_COLORS[0]);
+  if (branchThrough) line(LANES[1], 0, ROW, LANE_COLORS[1]);
+  const curve = (d) => parts.push(`<path d="${d}" fill="none" stroke="${LANE_COLORS[1]}" stroke-width="2"/>`);
+  if (node.kind === "open") curve(`M${LANES[0]} 0 C${LANES[0]} ${mid + 4}, ${LANES[1]} ${mid - 4}, ${LANES[1]} ${ROW}`);
+  if (node.kind === "close") curve(`M${LANES[1]} 0 C${LANES[1]} ${mid + 4}, ${LANES[0]} ${mid - 4}, ${LANES[0]} ${ROW}`);
+  const x = LANES[node.lane || 0];
+  const bg = "var(--vscode-sideBar-background, #1e1e1e)";
+  if (node.kind === "request") {
+    parts.push(`<circle cx="${x}" cy="${mid}" r="6" fill="${LANE_COLORS[0]}" stroke="${bg}" stroke-width="2"/>`);
+  } else if (node.kind === "call") {
+    const lane = LANE_COLORS[node.lane || 0];
+    if (node.level) {
+      const color = LEVEL_COLORS[node.level];
+      parts.push(`<circle cx="${x}" cy="${mid}" r="5.5" fill="${color}" stroke="${bg}" stroke-width="1.5"/>`);
+      if (node.blocked) {
+        parts.push(
+          `<path d="M${x - 2.5} ${mid - 2.5} L${x + 2.5} ${mid + 2.5} M${x + 2.5} ${mid - 2.5} L${x - 2.5} ${mid + 2.5}" stroke="${bg}" stroke-width="1.8"/>`,
+        );
+      }
+    } else {
+      const stroke = node.ok === false ? LEVEL_COLORS.deny : lane;
+      parts.push(`<circle cx="${x}" cy="${mid}" r="3.5" fill="${bg}" stroke="${stroke}" stroke-width="2"/>`);
+    }
+  }
+  return `<svg width="46" height="${ROW}" viewBox="0 0 46 ${ROW}">${parts.join("")}</svg>`;
+}
+
+function rowText(node) {
+  if (node.kind === "request") {
+    const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(no request recorded)";
+    return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>`;
+  }
+  if (node.kind === "open" || node.kind === "more") return `<span class="sub">${escapeHtml(node.text)}</span>`;
+  if (node.kind === "close") return "";
+  const badges = [];
+  if (node.level) badges.push(`<span class="badge ${node.level}">⚠ ${escapeHtml(node.rule)}</span>`);
+  if (node.ok === false) badges.push('<span class="badge deny">✗ failed</span>');
+  else if (node.ok && node.shell) badges.push('<span class="ok">✓</span>');
+  return `<span class="tool">${escapeHtml(node.tool)}</span><span class="text">${escapeHtml(node.text)}</span>${badges.join("")}`;
+}
+
+const LOCK =
+  '<svg class="lock" width="11" height="12" viewBox="0 0 11 12"><rect x="1" y="5" width="9" height="6.5" rx="1.2" fill="currentColor"/><path d="M3 5V3.5a2.5 2.5 0 0 1 5 0V5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+const UNLOCK =
+  '<svg class="lock" width="11" height="12" viewBox="0 0 11 12"><rect x="1" y="5" width="9" height="6.5" rx="1.2" fill="currentColor"/><path d="M3 5V3.5a2.5 2.5 0 0 1 5 0" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+
+function sealChip(session) {
+  const integrity = session.integrity || {};
+  if (integrity.chain_ok === false) {
+    const tip = "The hash chain no longer matches: a ring was edited after it was written.";
+    return `<span class="seal broken" title="${tip}">⚠ tampered at ring ${escapeHtml(integrity.tampered_at)}</span>`;
+  }
+  if (session.sealed) {
+    const tip = "Every ring is hash-chained and sealed with a key that was destroyed afterwards. Edits show up in treering verify --key.";
+    return `<span class="seal sealed" title="${tip}">${LOCK} sealed</span>`;
+  }
+  const tip = "Hash-chained but not sealed. Run treering keygen to seal new rings.";
+  return `<span class="seal open" title="${tip}">${UNLOCK} unsealed</span>`;
+}
+
+function rowTip(node) {
+  const lines = [];
+  if (node.kind === "request") {
+    if (!node.time) return "";
+    lines.push(`<div class="muted">request · ${escapeHtml(node.time)}</div>`, `<div>${escapeHtml(node.text)}</div>`);
+  } else if (node.kind === "call") {
+    const where = node.lane ? " · in subagent" : "";
+    lines.push(`<div class="muted">${escapeHtml(node.tool)} · ${escapeHtml(node.time)}${where}</div>`);
+    if (node.text) lines.push(`<code>${escapeHtml(node.text)}</code>`);
+    if (node.level) {
+      lines.push(`<div class="${node.level}">⚠ ${escapeHtml(node.rule)} — ${escapeHtml(node.outcome)}</div>`);
+      if (node.why) lines.push(`<div class="muted">${escapeHtml(node.why)}</div>`);
+    }
+    if (node.ok === false) lines.push('<div class="deny">✗ failed</div>');
+    else if (node.ok) lines.push('<div class="okc">✓ succeeded</div>');
+  } else if (node.text) {
+    lines.push(`<div>${escapeHtml(node.text)}</div>`);
+  }
+  if (lines.length && node.seq !== undefined) {
+    const state = node.sealed ? `${LOCK} sealed ring` : `${UNLOCK} unsealed ring`;
+    lines.push(`<div class="muted ring">${state} #${node.seq} · ${escapeHtml(node.hash)}…</div>`);
+  }
+  return lines.length ? `<div class="tip">${lines.join("")}</div>` : "";
+}
+
+const LEGEND = `<div class="legend">
+<span><i class="dot req"></i>your request</span><span><i class="dot call"></i>tool call</span>
+<span><i class="dot ask"></i>flagged by a rule</span><span><i class="dot deny"></i>blocked or failed</span>
+<span><i class="dot sub"></i>subagent</span></div>`;
+
+function graphHtml(sessions) {
+  const blocks = [...sessions].reverse().map((session) => {
+    const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
+    let branch = false;
+    const rows = session.nodes.map((node, index) => {
+      const through = branch && node.kind !== "open";
+      if (node.kind === "open") branch = true;
+      if (node.kind === "close") branch = false;
+      const svg = rowSvg(node, index === 0, index === session.nodes.length - 1, through && node.kind !== "close");
+      const tint = node.kind === "call" && node.level ? ` flag-${node.level}` : "";
+      return `<div class="row ${node.kind}${tint}">${svg}<div class="cell">${rowText(node)}</div>${rowTip(node)}</div>`;
+    });
+    return `<div class="session"><span>${escapeHtml(session.agent)} · ${span}</span>${sealChip(session)}</div>${rows.join("")}`;
+  });
+  const body = blocks.length ? LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+<style>
+body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -apple-system, sans-serif);
+  font-size: var(--vscode-font-size, 13px); color: var(--vscode-foreground, #cccccc);
+  background: var(--vscode-sideBar-background, #1e1e1e); }
+.session { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px 4px; font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--vscode-descriptionForeground, #9d9d9d); }
+.row { position: relative; display: flex; align-items: center; height: ${ROW}px; white-space: nowrap; }
+.row svg { flex: none; }
+.cell { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; padding-right: 8px; }
+.flag-ask { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.ask}; background: rgba(229, 192, 123, 0.05); }
+.flag-deny { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.deny}; background: rgba(224, 108, 117, 0.07); }
+.time { flex: none; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.prompt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.tool { flex: none; font-weight: 600; }
+.text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+.sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: italic; color: ${LANE_COLORS[1]}; }
+.badge { flex: none; padding: 1px 6px; border-radius: 8px; font-size: 0.85em; }
+.badge.ask { color: ${LEVEL_COLORS.ask}; border: 1px solid ${LEVEL_COLORS.ask}; }
+.badge.deny { color: ${LEVEL_COLORS.deny}; border: 1px solid ${LEVEL_COLORS.deny}; }
+.ok { flex: none; color: #98c379; }
+.tip { display: none; position: absolute; left: 40px; right: 6px; top: ${ROW - 2}px; z-index: 10; padding: 6px 9px;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.45; font-size: 0.92em; border-radius: 4px;
+  color: var(--vscode-editorHoverWidget-foreground, #cccccc);
+  background: var(--vscode-editorHoverWidget-background, #252526);
+  border: 1px solid var(--vscode-editorHoverWidget-border, #454545); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+.row:hover .tip { display: block; }
+.tip code { display: block; margin: 3px 0; font-family: var(--vscode-editor-font-family, monospace); }
+.tip .muted { color: var(--vscode-descriptionForeground, #9d9d9d); }
+.tip .ask { color: ${LEVEL_COLORS.ask}; }
+.tip .deny { color: ${LEVEL_COLORS.deny}; }
+.tip .okc { color: #98c379; }
+.seal { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 8px;
+  text-transform: none; letter-spacing: 0; }
+.seal.sealed { color: #98c379; border: 1px solid #98c379; }
+.seal.open { color: var(--vscode-descriptionForeground, #9d9d9d); border: 1px dashed currentColor; }
+.seal.broken { color: #1e1e1e; background: ${LEVEL_COLORS.deny}; font-weight: 600; }
+.lock { vertical-align: -1px; }
+.tip .ring { margin-top: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px 2px; font-size: 0.82em;
+  color: var(--vscode-descriptionForeground, #9d9d9d); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
+.dot.req { background: ${LANE_COLORS[0]}; }
+.dot.call { border: 2px solid ${LANE_COLORS[0]}; }
+.dot.ask { background: ${LEVEL_COLORS.ask}; }
+.dot.deny { background: ${LEVEL_COLORS.deny}; }
+.dot.sub { border: 2px solid ${LANE_COLORS[1]}; }
+.empty { padding: 8px 12px; color: var(--vscode-descriptionForeground, #9d9d9d); }
+</style></head><body>${body}</body></html>`;
+}
+
+class GraphViewProvider {
+  constructor() {
+    this.sessions = [];
+    this.view = null;
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: false };
+    view.webview.html = graphHtml(this.sessions);
+  }
+
+  update(sessions) {
+    this.sessions = sessions;
+    if (this.view) this.view.webview.html = graphHtml(sessions);
+  }
+}
+
+class SummaryProvider {
+  constructor() {
+    this.sessions = [];
+    this.emitter = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this.emitter.event;
+  }
+
+  update(sessions) {
+    this.sessions = [...sessions].reverse();
+    this.emitter.fire();
+  }
+
+  getChildren(node) {
+    if (!node) return this.sessions.map((session, index) => ({ kind: "session", session, newest: index === 0 }));
+    if (node.kind === "session") {
+      return node.session.requests.map((request) => ({ kind: "request", request, open: node.newest }));
+    }
+    if (node.kind === "request") return node.request.lines.map(([label, text]) => ({ kind: "line", label, text }));
+    return [];
+  }
+
+  getTreeItem(node) {
+    const { Collapsed, Expanded } = vscode.TreeItemCollapsibleState;
+    if (node.kind === "session") {
+      const s = node.session;
+      const span = `${clock(s.start).slice(0, 5)}–${clock(s.end).slice(0, 5)}`;
+      const item = new vscode.TreeItem(`${s.agent} · ${span}`, node.newest ? Expanded : Collapsed);
+      item.description = plural(s.requests.length, "request");
+      item.iconPath = new vscode.ThemeIcon("history");
+      return item;
+    }
+    if (node.kind === "request") {
+      const r = node.request;
+      const flags = r.flagged.length;
+      const item = new vscode.TreeItem(r.prompt || "(no request recorded)", node.open || flags ? Expanded : Collapsed);
+      item.description = `${plural(r.calls, "call")}${flags ? ` · ${flags} flagged` : ""}`;
+      item.tooltip = r.prompt || "";
+      const denied = r.flagged.some((flag) => flag.outcome.includes("deny"));
+      item.iconPath = !flags
+        ? new vscode.ThemeIcon("comment")
+        : new vscode.ThemeIcon(
+            denied ? "error" : "warning",
+            new vscode.ThemeColor(denied ? "list.errorForeground" : "list.warningForeground"),
+          );
+      return item;
+    }
+    const item = new vscode.TreeItem(node.text);
+    item.description = node.label;
+    item.tooltip = node.text;
+    const failed = node.label === "ran" && node.text.includes("failed");
+    item.iconPath =
+      node.label === "flagged" || failed
+        ? new vscode.ThemeIcon(failed ? "error" : "warning", new vscode.ThemeColor("list.warningForeground"))
+        : new vscode.ThemeIcon(LINE_ICONS[node.label] || "circle-small");
+    return item;
+  }
+}
+
+function activate(context) {
+  const graph = new GraphViewProvider();
+  const graphRegistration = vscode.window.registerWebviewViewProvider("treering.graph", graph);
+  const summary = new SummaryProvider();
+  const summaryView = vscode.window.createTreeView("treering.summary", { treeDataProvider: summary });
+  let summaryLoading = false;
+  const refreshSummary = async (file) => {
+    if (summaryLoading) return;
+    summaryLoading = true;
+    try {
+      const sessions = await loadSummary(file);
+      summaryView.message = sessions === null ? "Install the CLI to see summaries: uv tool install treering" : undefined;
+      summary.update(sessions || []);
+      graph.update((await loadGraph(file)) || []);
+    } finally {
+      summaryLoading = false;
+    }
+  };
+  const live = new CallsProvider(false);
+  const flagged = new CallsProvider(true);
+  const liveView = vscode.window.createTreeView("treering.live", { treeDataProvider: live });
+  const flaggedView = vscode.window.createTreeView("treering.flagged", { treeDataProvider: flagged });
+
+  let lastStamp = null;
+  const refresh = (force = false) => {
+    const file = logPath();
+    let stamp = "missing";
+    try {
+      const stat = fs.statSync(file);
+      stamp = `${file}:${stat.size}:${stat.mtimeMs}`;
+    } catch {
+      stamp = `missing:${file}`;
+    }
+    if (!force && stamp === lastStamp) return;
+    lastStamp = stamp;
+    const calls = readCalls(file);
+    live.update(calls);
+    flagged.update(calls);
+    const count = calls.filter((call) => call.rule).length;
+    flaggedView.badge = count ? { value: count, tooltip: `${count} flagged calls` } : undefined;
+    refreshSummary(file);
+  };
+
+  refresh(true);
+  const timer = setInterval(refresh, POLL_MS);
+  context.subscriptions.push(
+    graphRegistration,
+    summaryView,
+    liveView,
+    flaggedView,
+    { dispose: () => clearInterval(timer) },
+    vscode.commands.registerCommand("treering.refresh", () => refresh(true)),
+    vscode.commands.registerCommand("treering.openDashboard", () => {
+      const terminal = vscode.window.createTerminal("TreeRing");
+      terminal.show();
+      terminal.sendText("treering ui");
+    }),
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate, SummaryProvider, CallsProvider, loadSummary, loadGraph, graphHtml };

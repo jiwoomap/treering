@@ -27,7 +27,15 @@ SUMMARY_KEYS = (
 )
 SUMMARY_LIMIT = 200
 ALWAYS_ENFORCED = frozenset({"treering-key", "treering-log"})
-CURSOR_EVENTS = {"preToolUse": "PreToolUse", "postToolUse": "PostToolUse"}
+CURSOR_EVENTS = {
+    "preToolUse": "PreToolUse",
+    "postToolUse": "PostToolUse",
+    "postToolUseFailure": "PostToolUseFailure",
+    "beforeSubmitPrompt": "UserPromptSubmit",
+    "subagentStart": "SubagentStart",
+    "subagentStop": "SubagentStop",
+}
+EXIT_CODE_KEYS = ("exitCode", "exit_code", "returncode")
 
 
 @dataclass(frozen=True)
@@ -102,7 +110,24 @@ def _from_cursor(event: dict[str, Any]) -> dict[str, Any]:
         "hook_event_name": CURSOR_EVENTS[event["hook_event_name"]],
         "session_id": event.get("conversation_id"),
         "tool_response": event.get("tool_output", event.get("tool_response")),
+        "error": event.get("error_message", event.get("error")),
     }
+
+
+def _succeeded(response: Any) -> bool | None:
+    if isinstance(response, str):
+        try:
+            response = json.loads(response)
+        except ValueError:
+            return None
+    if not isinstance(response, dict):
+        return None
+    for key in EXIT_CODE_KEYS:
+        if isinstance(response.get(key), int):
+            return response[key] == 0
+    if response.get("is_error") or response.get("interrupted"):
+        return False
+    return None
 
 
 def run_hook(
@@ -131,6 +156,10 @@ def run_hook(
         "input_hash": _sha(tool_input),
     }
 
+    for key in ("agent_id", "agent_type"):
+        if event.get(key):
+            payload[key] = str(event[key])
+
     stdout = None
     if name == "PreToolUse":
         decision, reason = _decide(summary, deny or [], ask or [])
@@ -157,8 +186,25 @@ def run_hook(
                 stdout = (_cursor_permission if cursor else _permission)(decision, reason)
     elif name == "PostToolUse":
         payload |= {"action": f"result:{tool}", "output_hash": _sha(event.get("tool_response"))}
+        ok = _succeeded(event.get("tool_response"))
+        if ok is not None:
+            payload["ok"] = ok
+    elif name == "PostToolUseFailure":
+        error = str(event.get("error") or "")[:SUMMARY_LIMIT]
+        payload |= {"action": f"result:{tool}", "ok": False, "error": error}
+    elif name == "UserPromptSubmit":
+        prompt = str(event.get("prompt", ""))
+        payload |= {
+            "action": "prompt",
+            "summary": prompt[:SUMMARY_LIMIT],
+            "input_hash": _sha(prompt),
+        }
+        if cursor:
+            stdout = json.dumps({"continue": True})
     else:
         payload |= {"action": f"event:{name or 'unknown'}"}
+        if event.get("agent_type"):
+            payload["summary"] = str(event["agent_type"])
 
     with _locked(log_path):
         RingLog(log_path).append(**payload)

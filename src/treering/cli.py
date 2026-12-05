@@ -21,6 +21,9 @@ from treering.timeline import render_jsonl, render_runs, render_timeline
 KEYGEN_HINT = "keep it somewhere the agent cannot read; you need it for 'treering verify --key'"
 
 
+LOG_READERS = ("log", "verify", "anchor", "report", "summary", "graph")
+
+
 def _keygen(log_path: str) -> int:
     try:
         init_key_file(log_path, root := generate_root_key())
@@ -133,6 +136,22 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--days", type=int, default=7, help="look back this far (0: the whole log)")
     rp.add_argument("--run", help="only this session id")
 
+    sm = sub.add_parser(
+        "summary", help="per request: what the agent read, changed, ran and tripped"
+    )
+    sm.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    sm.add_argument("--days", type=int, default=7, help="look back this far (0: the whole log)")
+    sm.add_argument("--run", help="only this session id")
+    sm.add_argument("--last", type=int, default=3, help="most recent sessions to show (0: all)")
+    sm.add_argument("--json", action="store_true", help="machine-readable output")
+
+    g = sub.add_parser("graph", help="each session as a git-style tree; trouble spots stand out")
+    g.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    g.add_argument("--days", type=int, default=7, help="look back this far (0: the whole log)")
+    g.add_argument("--run", help="only this session id")
+    g.add_argument("--last", type=int, default=2, help="most recent sessions to show (0: all)")
+    g.add_argument("--json", action="store_true", help="machine-readable output")
+
     u = sub.add_parser("ui", help="full-screen dashboard: live calls, flagged calls, totals")
     u.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
 
@@ -147,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--pace", type=float, default=0.0, help="seconds between steps of --hook")
 
     args = parser.parse_args(argv)
-    if args.cmd in ("log", "verify", "anchor", "report") and args.path is None:
+    if args.cmd in LOG_READERS and args.path is None:
         if not DEFAULT_LOG.exists():
             print(
                 f"treering {args.cmd}: no ring log at {DEFAULT_LOG}; run `treering init` first",
@@ -199,6 +218,24 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "log":
             return _show_log(args)
+        if args.cmd == "graph":
+            from treering.graph import graph_data, render_graph
+
+            log = RingLog(args.path)
+            ok, at = log.verify()
+            integrity = {"chain_ok": ok, "tampered_at": at, "rings": len(log)}
+            scope = (log.rings(), args.days, args.run, args.last)
+            if args.json:
+                print(json.dumps(graph_data(*scope, integrity)))
+            else:
+                print(render_graph(*scope, sys.stdout.isatty(), integrity))
+            return 0
+        if args.cmd == "summary":
+            from treering.summary import render_summary, summarize
+
+            sessions = summarize(RingLog(args.path).rings(), args.days, args.run, args.last)
+            print(json.dumps(sessions, indent=2) if args.json else render_summary(sessions))
+            return 0
         if args.cmd == "report":
             from treering.report import render_report
 

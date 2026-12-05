@@ -1,0 +1,113 @@
+import json
+
+from treering import cli, init
+from treering.hook import run_hook
+from treering.policy import DEFAULT_RULES
+from treering.ringlog import RingLog
+from treering.summary import render_summary, summarize
+
+HOME = "/home/u"
+CWD = "/home/u/app"
+
+
+def _event(name, **fields):
+    return {"session_id": "s1", "hook_event_name": name, "cwd": CWD, **fields}
+
+
+def _call(log_path, tool, tool_input, use_id, response=None, error=None):
+    call = {"tool_name": tool, "tool_input": tool_input, "tool_use_id": use_id}
+    run_hook(_event("PreToolUse", **call), log_path, rules=DEFAULT_RULES, observe=True, home=HOME)
+    if error is not None:
+        run_hook(_event("PostToolUseFailure", **call, error=error), log_path)
+    else:
+        run_hook(_event("PostToolUse", **call, tool_response=response), log_path)
+
+
+def _log(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_event("UserPromptSubmit", prompt="fix the login bug"), log_path)
+    _call(log_path, "Read", {"file_path": "src/auth.py"}, "t1")
+    _call(log_path, "Read", {"file_path": ".env"}, "t2")
+    _call(log_path, "Bash", {"command": "pytest -q"}, "t3", error="exit code 1")
+    run_hook(_event("SubagentStart", agent_type="explore"), log_path)
+    _call(log_path, "Edit", {"file_path": "src/auth.py"}, "t4")
+    _call(log_path, "Bash", {"command": "pytest -q"}, "t5", response={"exit_code": 0})
+    run_hook(_event("UserPromptSubmit", prompt="push it"), log_path)
+    _call(log_path, "Bash", {"command": "git push -f origin main"}, "t6", response={"stdout": ""})
+    return log_path
+
+
+def test_requests_group_calls_with_outcomes_and_flags(tmp_path):
+    (session,) = summarize(RingLog(_log(tmp_path)).rings())
+    first, second = session["requests"]
+    assert (session["agent"], session["run"]) == ("claude-code", "s1")
+    assert first["prompt"] == "fix the login bug" and first["calls"] == 5
+    assert first["read"] == ["src/auth.py", ".env"] and first["edited"] == ["src/auth.py"]
+    assert first["ran"] == [{"command": "pytest -q", "count": 2, "results": ["failed", "ok"]}]
+    assert first["subagents"] == 1
+    assert [f["rule"] for f in first["flagged"]] == ["dotenv"]
+    assert second["prompt"] == "push it" and second["ran"][0]["results"] == []
+    assert second["flagged"][0] == {
+        "rule": "force-push",
+        "outcome": "would ask",
+        "tool": "Bash",
+        "summary": "git push -f origin main",
+    }
+
+
+def test_rendered_summary_reads_like_a_story(tmp_path):
+    text = render_summary(summarize(RingLog(_log(tmp_path)).rings()))
+    lines = [line.strip() for line in text.splitlines()]
+    assert lines[0].startswith("claude-code session s1 ·") and lines[0].endswith("2 requests")
+    assert any(line.startswith('1. "fix the login bug"') and "5 calls" in line for line in lines)
+    assert "read     2 files: src/auth.py, .env" in lines
+    assert "ran      pytest -q ×2 (failed, ok)" in lines
+    assert "spawned  1 subagent" in lines
+    assert "flagged  force-push (would ask): git push -f origin main" in lines
+
+
+def test_calls_without_a_recorded_request_still_show(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    _call(log_path, "Bash", {"command": "ls"}, None, response='{"exitCode":2}')
+    (session,) = summarize(RingLog(log_path).rings())
+    assert session["requests"][0]["prompt"] is None
+    assert session["requests"][0]["ran"][0]["results"] == ["failed"]
+    assert "(no request recorded)" in render_summary([session])
+    assert render_summary([]) == "no sessions recorded in this window"
+
+
+def test_cursor_prompt_and_failure_events(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    base = {"conversation_id": "c1", "cwd": CWD}
+    out = run_hook(
+        base | {"hook_event_name": "beforeSubmitPrompt", "prompt": "run tests"}, log_path
+    )
+    assert json.loads(out.stdout) == {"continue": True}
+    call = {"tool_name": "Shell", "tool_input": {"command": "npm test"}, "tool_use_id": "u1"}
+    run_hook(base | call | {"hook_event_name": "preToolUse"}, log_path)
+    failure = {"hook_event_name": "postToolUseFailure", "error_message": "timeout"}
+    run_hook(base | call | failure, log_path)
+    (session,) = summarize(RingLog(log_path).rings())
+    request = session["requests"][0]
+    assert (session["agent"], request["prompt"]) == ("cursor", "run tests")
+    assert request["ran"] == [{"command": "npm test", "count": 1, "results": ["failed"]}]
+
+
+def test_cli_summary_json_and_init_registers_the_new_events(tmp_path, capsys):
+    assert cli.main(["summary", str(_log(tmp_path)), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["requests"][1]["prompt"] == "push it"
+
+    home, cwd = tmp_path / "home", tmp_path / "proj"
+    home.mkdir()
+    cwd.mkdir()
+    plan = init.Plan(home=home, cwd=cwd, command=["/opt/bin/treering"])
+    init.run(plan, ["claude", "cursor"])
+    claude = json.loads(plan.claude_settings.read_text())["hooks"]
+    assert set(claude) == set(init.HOOK_EVENTS)
+    assert (
+        "matcher" in claude["PostToolUseFailure"][0]
+        and "matcher" not in claude["UserPromptSubmit"][0]
+    )
+    assert set(json.loads(plan.cursor_hooks.read_text())["hooks"]) == set(init.CURSOR_HOOK_EVENTS)
+    init.run(plan, ["claude", "cursor"], remove=True)
+    assert json.loads(plan.claude_settings.read_text()) == {}

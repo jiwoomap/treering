@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing",
   "description": "See what your coding agent did: live tool calls and flagged calls from the TreeRing log, in the sidebar.",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "https://github.com/jiwoomap/treering" },

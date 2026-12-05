@@ -1,0 +1,87 @@
+---
+title: What you can look at
+description: The TreeRing views - report, summary, graph, the Cursor and VS Code sidebar and the live terminal dashboard - and how waste and cost are shown.
+---
+
+# What you can look at
+
+Everything below is assembled by code from the log. No model writes it. Newest comes first; `--oldest-first` flips `summary` and `graph`.
+
+## Summary: request by request
+
+```
+$ treering summary
+claude-code session a1b2 · 19:22-19:30 · 2 requests
+
+2. "push it"  (20 s, 1 call)
+   ran      git push -f origin main (ok)
+   flagged  force-push (would ask): git push -f origin main
+
+1. "fix the login bug"  (7 min, 8 calls)
+   read     5 files: src/auth.py, src/session.py, tests/test_auth.py +2 more   ↯ src/auth.py ×4
+   edited   src/auth.py
+   ran      pytest -q ×2 (failed, ok)
+   ran      npm ls --all   ↯ 180 KB output
+   flagged  dotenv (would ask): .env
+```
+
+Each block reads as: asked for this, read these, changed that, ran these, tripped these. The `↯` marks the line that wasted tokens.
+
+## Graph: the session as a tree
+
+<div class="tr-split" markdown>
+<div markdown>
+
+`treering graph` in a terminal, or the **Graph** view in the sidebar.
+
+- a big dot for each request, a small dot for each tool call
+- yellow for a call a rule flagged, red for blocked or failed
+- `↯` on a call that wasted tokens, and a count on the request
+- a side branch for a subagent
+- a cost chip on each request and session
+- a lock chip: `sealed`, `unsealed` or `tampered at ring N`
+
+Sessions are ordered by when they were last active. The latest is open; earlier ones are folded until you click them. Hover a row for the full command, the rule and why it fired, and the ring number and hash.
+
+</div>
+<div class="tr-shot"><img src="../media/graph.gif" alt="The sidebar graph filling in, then hover cards"></div>
+</div>
+
+## Sidebar for Cursor and VS Code
+
+Four views in the activity bar, updated while the agent works: **Graph**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Cursor. For VS Code, build it from `integrations/vscode` in the repository.
+
+## Live dashboard
+
+<div class="tr-shot"><img src="../media/ui.png" alt="treering ui"></div>
+
+`treering ui` in a second terminal (`f` shows only flagged calls, `q` quits), or `treering watch` for the same feed as plain lines.
+
+## Waste
+
+Tokens are spent on what goes into the conversation. These signals point at the calls that put the most in for the least reason:
+
+| Signal | When |
+|---|---|
+| a file read again and again | the same read 3 or more times in one request |
+| a command run again and again | the same command 3 or more times |
+| a failure loop | 3 or more failed calls in a row |
+| a large output | one call returned 50 KB or more |
+| a slow call | one call took a minute or more |
+| too many calls | 40 or more calls for one request |
+| too many subagents | 3 or more for one request |
+| a large context | every turn re-reads 200k tokens or more (opencode only) |
+
+"The same call" means the whole input is identical; reading a file at a different range does not count. Counting starts again with each request.
+
+!!! warning "Rules of thumb"
+    The thresholds are fixed and are not measurements. They will misfire: running a test three times while fixing it is normal work and still gets `↯ same call ×3`.
+
+## Cost
+
+Each request and session carries a dollar figure.
+
+- **opencode**: exact. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request.
+- **Claude Code and Cursor**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Estimates under $0.05 are not shown.
+
+The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.

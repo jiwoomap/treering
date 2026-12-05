@@ -1,0 +1,84 @@
+---
+title: Get started
+description: Install TreeRing and attach it to Claude Code, Cursor and opencode in one command, then turn on sealing and protection yourself.
+---
+
+# Get started
+
+TreeRing runs on macOS and Linux. Windows is not supported yet.
+
+## 1. Install and attach
+
+```sh
+uv tool install treering
+treering init
+```
+
+`treering init` finds the agents on this machine and attaches to each. It only records: nothing is blocked unless you ask for it.
+
+=== "Claude Code"
+
+    Hooks are written to `~/.claude/settings.json`. Restart Claude Code.
+
+    Or install it as a plugin from inside Claude Code:
+
+    ```
+    /plugin marketplace add jiwoomap/treering
+    /plugin install treering@jiwoomap-treering
+    ```
+
+    Attaching both ways is harmless: an event that arrives twice is recorded once.
+
+=== "Cursor"
+
+    Hooks are written to `~/.cursor/hooks.json`, and the TreeRing sidebar extension is installed for you. No marketplace and no Node are needed.
+
+    1. Open the Command Palette and run **Developer: Reload Window**.
+    2. Click the ring icon in the activity bar on the left. If it is not there, it is folded under the `…` at the end of the bar.
+    3. Ask Cursor's agent to do something. Rows appear as it works.
+
+    If `init` prints `sidebar   skipped`, install Cursor's `cursor` shell command from the Command Palette (search for "Shell Command") and run `treering init` again.
+
+=== "opencode"
+
+    A plugin is written to `~/.config/opencode/plugins/treering.ts`. Restart opencode.
+
+Useful options:
+
+| Command | What it does |
+|---|---|
+| `treering init --agent cursor` | attach to one agent only |
+| `treering init --scope project` | this repository only |
+| `treering init --enforce` | let the rules deny and ask instead of only logging |
+| `treering init --no-sidebar` | skip the Cursor sidebar |
+| `treering init --remove` | detach again, and uninstall the sidebar |
+
+## 2. Look at what it recorded
+
+```sh
+treering report      # the week: outside reads, flagged calls, hosts, spend, waste
+treering summary     # per request: read, edited, ran, flagged, wasted, cost
+treering graph       # each session as a git-style tree
+treering ui          # live dashboard in the terminal
+```
+
+More on each in [What you can look at](views.md).
+
+## 3. Turn on the protections, yourself
+
+Two steps are for a person only. Run them in a terminal window **you** opened, not through the agent.
+
+```sh
+treering seal        # asks for a passphrase, typed hidden; prints no key
+treering protect     # the log can grow but not be deleted, renamed or rewritten
+```
+
+- A seal is only worth something if the agent never held the key, so `treering init` never creates or prints one, and both commands refuse to run from a script.
+- If an agent tries to run them through its shell, the hook denies the call and tells it to ask you.
+- To check the record later, run `treering verify` yourself. It asks for the passphrase.
+
+Details and limits are in [The record and its limits](record.md).
+
+## Where the log lives
+
+`~/.treering/rings.jsonl`, wherever you run the command from. Set `TREERING_LOG` to an absolute path to move it.

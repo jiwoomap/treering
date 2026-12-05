@@ -1,0 +1,193 @@
+:root {
+  --tr-ring: #a6e3a1;
+  --tr-teal: #94e2d5;
+  --tr-heart: #f9e2af;
+  --tr-ink: #1e1e2e;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #1e1e2e;
+  --md-primary-fg-color--dark: #181825;
+  --md-primary-bg-color: #e6e9ef;
+  --md-accent-fg-color: #a6e3a1;
+  --md-default-bg-color: #181825;
+  --md-default-fg-color--light: #bac2de;
+  --md-typeset-a-color: #94e2d5;
+  --md-code-bg-color: #11111b;
+  --md-footer-bg-color: #11111b;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #1e1e2e;
+  --md-primary-fg-color--dark: #181825;
+  --md-primary-bg-color: #e6e9ef;
+  --md-accent-fg-color: #2e7d32;
+  --md-typeset-a-color: #1b7a55;
+}
+
+.md-header__button.md-logo img,
+.md-header__button.md-logo svg {
+  height: 1.7rem;
+  width: 1.7rem;
+}
+
+.tr-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 2.5rem;
+  align-items: center;
+  margin: 1.5rem 0 2.5rem;
+}
+
+.tr-hero__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+  font-weight: 700;
+  font-size: 1.1rem;
+  letter-spacing: 0.02em;
+}
+
+.tr-hero__brand img {
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 0.8rem;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+
+.md-typeset .tr-hero h1 {
+  margin: 0 0 0.8rem;
+  font-size: clamp(2rem, 4.2vw, 3rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: inherit;
+}
+
+.tr-hero h1 em {
+  font-style: normal;
+  background: linear-gradient(90deg, var(--tr-ring), var(--tr-teal) 55%, var(--tr-heart));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-md-color-scheme="default"] .tr-hero h1 em {
+  background: linear-gradient(90deg, #1b7a55, #0f766e 55%, #b7791f);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.tr-hero__lead {
+  font-size: 1.05rem;
+  line-height: 1.6;
+  max-width: 34rem;
+}
+
+.tr-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 1.4rem 0 1rem;
+}
+
+.md-typeset .tr-hero__actions .md-button {
+  margin: 0;
+  border-radius: 0.5rem;
+}
+
+.md-typeset .md-button--primary {
+  background: var(--tr-ring);
+  border-color: var(--tr-ring);
+  color: var(--tr-ink);
+}
+
+.md-typeset .md-button:not(.md-button--primary) {
+  color: var(--md-default-fg-color);
+  border-color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .md-button:not(.md-button--primary):hover {
+  color: var(--tr-ink);
+  background: var(--tr-teal);
+  border-color: var(--tr-teal);
+}
+
+.tr-home .md-content__button {
+  display: none;
+}
+
+.md-typeset .tr-hero__install {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0;
+  padding: 0.5rem 0.8rem;
+  border-radius: 0.5rem;
+  font-size: 0.8rem;
+  background: var(--md-code-bg-color);
+  border: 1px solid rgba(166, 227, 161, 0.25);
+}
+
+.tr-hero__shot img,
+.tr-shot img {
+  display: block;
+  width: 100%;
+  border-radius: 0.8rem;
+  border: 1px solid rgba(148, 226, 213, 0.22);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+}
+
+.tr-hero__shot {
+  max-width: 19rem;
+  justify-self: center;
+  align-self: start;
+}
+
+.tr-note {
+  padding: 0.9rem 1.1rem;
+  border-left: 3px solid var(--tr-heart);
+  border-radius: 0 0.5rem 0.5rem 0;
+  background: rgba(249, 226, 175, 0.07);
+}
+
+.md-typeset .grid.cards > ul > li,
+.md-typeset .grid > .card {
+  border-radius: 0.7rem;
+  border-color: rgba(148, 226, 213, 0.2);
+}
+
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: var(--tr-ring);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+
+.tr-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2rem;
+  align-items: center;
+  margin: 1.5rem 0;
+}
+
+@media screen and (max-width: 60em) {
+  .tr-hero,
+  .tr-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+
+  .tr-hero__shot {
+    max-width: 20rem;
+  }
+}
+
+.md-typeset .tr-hero__install code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.md-typeset .md-button {
+  border-radius: 0.5rem;
+}

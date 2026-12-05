@@ -1,8 +1,8 @@
 site_name: TreeRing
 site_description: >-
-  TreeRing is an open-source least-knowledge security layer for LLM agents:
-  prompt-injection isolation, provenance-tagged values, human-in-the-loop approval,
-  and a tamper-evident hash-chained audit log. Inspired by tree rings.
+  TreeRing records what your coding agent actually did: every tool call and request
+  in a tamper-evident log, read back as a summary, a git-style graph and a sidebar,
+  with waste and cost per request. For Claude Code, Cursor and opencode.
 site_url: https://jiwoomap.github.io/treering/
 site_author: jiwoomap
 repo_url: https://github.com/jiwoomap/treering
@@ -13,20 +13,23 @@ copyright: Copyright &copy; 2026 jiwoomap — Apache-2.0
 theme:
   name: material
   language: en
+  logo: assets/mark.svg
+  favicon: assets/logo.svg
   palette:
-    - scheme: default
-      primary: brown
-      accent: amber
-      toggle:
-        icon: material/brightness-7
-        name: Dark mode
     - scheme: slate
-      primary: brown
-      accent: amber
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Dark mode
   features:
+    - navigation.tabs
     - navigation.sections
     - navigation.top
     - navigation.footer
@@ -34,8 +37,12 @@ theme:
     - search.highlight
     - content.code.copy
     - content.action.edit
+    - toc.follow
   icon:
     repo: fontawesome/brands/github
+
+extra_css:
+  - stylesheets/treering.css
 
 plugins:
   - search:
@@ -53,6 +60,9 @@ markdown_extensions:
   - pymdownx.superfences
   - pymdownx.tabbed:
       alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 extra:
   social:
@@ -62,12 +72,17 @@ extra:
       link: https://pypi.org/project/treering/
 
 nav:
-  - Overview: index.md
-  - How it works: concepts.md
-  - Manifest reference: manifest.md
-  - Principles: principles.md
-  - Threat model & limits: threat-model.md
-  - Related work: related-work.md
+  - Home: index.md
+  - Use it:
+      - Get started: start.md
+      - What you can look at: views.md
+      - The record and its limits: record.md
+  - Background:
+      - How isolation works: concepts.md
+      - Manifest reference: manifest.md
+      - Principles: principles.md
+      - Threat model & limits: threat-model.md
+      - Related work: related-work.md
+      - Roadmap: roadmap.md
   - FAQ: faq.md
-  - Roadmap: roadmap.md
   - 한국어: ko.md

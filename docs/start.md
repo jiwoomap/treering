@@ -59,7 +59,8 @@ Useful options:
 treering report      # the week: outside reads, flagged calls, hosts, spend, waste
 treering summary     # per request: read, edited, ran, flagged, wasted, cost
 treering graph       # each session as a git-style tree
-treering ui          # live dashboard in the terminal
+treering insights    # per request: phase breakdown bars and friction diagnosis
+treering ui          # live dashboard in the terminal (1-5 views)
 ```
 
 More on each in [What you can look at](views.md).

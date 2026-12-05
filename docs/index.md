@@ -83,10 +83,27 @@ $ treering summary
    flagged  dotenv (would ask): .env
 ```
 
-`treering report` for the week, `treering summary` per request, `treering graph` as a git-style tree.
+`treering report` for the week, `treering summary` per request, `treering graph` as a git-style tree, `treering insights` for phase bars and friction diagnosis.
 
 </div>
-<div class="tr-shot"><img src="media/ui.png" alt="treering ui: live Graph, Summary, Flagged and Live tabs with subagent branches, cost chips, model switches and a row inspector"></div>
+<div class="tr-shot"><img src="media/ui.png" alt="treering ui: live Graph, Summary, Flagged, Live and Insights tabs with subagent branches, cost chips, model switches and a row inspector"></div>
+</div>
+
+<div class="tr-split" markdown>
+<div class="tr-shot"><img src="media/insights.png" alt="treering ui Insights tab: per-request stacked phase bars, friction tags and Inspector hints"></div>
+<div markdown>
+
+### Insights & friction diagnosis
+
+See *why* a request stalled or looped, straight from the ring log with deterministic rules:
+
+- **Phase breakdown bars** per request (`read`, `edit`, `run`, `fail`, `other`)
+- **Friction tags** (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`)
+- **Actionable hints** in the Inspector and sidebar hover cards
+
+Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the Cursor sidebar.
+
+</div>
 </div>
 
 <div class="grid cards" markdown>
@@ -97,17 +114,23 @@ $ treering summary
 
     Each session as a tree, newest request on top. Flagged calls in yellow, blocked in red, wasteful calls marked `↯`, a side branch per subagent.
 
+-   :material-chart-bar-stacked: **Insights**
+
+    ---
+
+    Per-request phase breakdown bars (`read` / `edit` / `run` / `fail`) and deterministic friction tags (`heavy search`, `rework`, `failure loop`, `quick follow-up`) with hints.
+
 -   :material-dock-left: **Sidebar for Cursor and VS Code**
 
     ---
 
-    The same views in the activity bar, updated while the agent works. `treering init` installs it into Cursor for you.
+    Five live views (`Graph`, `Insights`, `Summary`, `Flagged`, `Live`) in the activity bar. `treering init` installs it into Cursor for you.
 
 -   :material-monitor-dashboard: **Live dashboard**
 
     ---
 
-    `treering ui` in a second terminal: the same Graph, Summary, Flagged and Live views with foldable sessions, subagent branches and a live inspector pane.
+    `treering ui` in a second terminal: the same five views (`1`-`5`) with foldable sessions, subagent branches and a live inspector pane.
 
 </div>
 

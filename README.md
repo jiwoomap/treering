@@ -30,9 +30,9 @@ your agent, last 7 days: 3 sessions, 41 tool calls
 rings already written are sealed: `treering verify --key` exposes any later edit
 ```
 
-Open the full-screen terminal dashboard in a second terminal while the agent works (`1`-`4` switches between Graph, Summary, Flagged and Live, `↑`/`↓` inspects any row, `Enter` folds a session, `f` jumps to flagged calls, `q` quits):
+Open the full-screen terminal dashboard in a second terminal while the agent works (`1`-`5` switches between Graph, Summary, Flagged, Live and Insights, `↑`/`↓` inspects any row, `Enter` folds a session, `f` jumps to flagged calls, `q` quits):
 
-![treering ui: live Graph, Summary, Flagged and Live tabs with subagent branches, cost chips, model switches and a row inspector](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/ui.gif)
+![treering ui: live Graph, Summary, Flagged, Live and Insights tabs with subagent branches, phase bar charts, friction diagnosis and a row inspector](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/ui.gif)
 
 Or follow the same feed as plain lines:
 
@@ -72,7 +72,7 @@ Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that 
 
 1. In a terminal, run the two commands above: `uv tool install treering`, then `treering init`. For Cursor this writes the hooks to `~/.cursor/hooks.json` and installs the TreeRing sidebar extension. No marketplace and no Node are needed.
 2. In Cursor, open the Command Palette (`Cmd/Ctrl+Shift+P`) and run **Developer: Reload Window**.
-3. Click the ring icon in the activity bar on the left. If you do not see it, it is folded under the `…` at the end of the bar. It has four views: Graph, Summary, Flagged and Live.
+3. Click the ring icon in the activity bar on the left. If you do not see it, it is folded under the `…` at the end of the bar. It has five views: Graph, Insights, Summary, Flagged and Live.
 4. Ask Cursor's agent to do something. Rows appear as it works.
 5. Optional, and only you can do it: run `treering seal` in a terminal you opened yourself to turn sealing on ([why](#sealing-is-a-persons-job)).
 
@@ -179,6 +179,21 @@ claude-code session a1b2  (19:22-19:30)  🔒 sealed
 │ ● Bash     git push -f origin main                    ⚠ force-push (would ask)  ✓
 ```
 
+### Insights: call mix and friction diagnosis
+
+When a request took too long or missed the mark, `treering insights` (or the **Insights** tab in `treering ui` and the sidebar) breaks each request's tool calls into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`) and flags deterministic friction patterns — no LLM is used:
+
+![treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/insights.png)
+
+| Tag | Fires when |
+|---|---|
+| `heavy search` | 5+ calls with ≥75% reads and 0 edits (or ≥85% reads across 8+ calls) — prompt likely lacked file paths or scope |
+| `rework` | the same file is edited 3+ times in one request — acceptance criteria were unclear |
+| `quick follow-up` | a short prompt arrives within 2 minutes touching overlapping files — micro-correction loop |
+| `no verification` | files were edited with 0 shell/test runs |
+| `failure loop` | 3+ failed calls, or 2+ failures in a row making up ≥35% of the request |
+| `switched after friction` | model changed right after a request that had friction, repeated failures or ≥$1 spend |
+
 ### Sidebar for Cursor and VS Code
 
 The same views as an activity-bar panel, updated while the agent works:
@@ -186,6 +201,7 @@ The same views as an activity-bar panel, updated while the agent works:
 <img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/graph.gif" alt="TreeRing sidebar graph filling in as an agent works: newest request on top, cost chips, a subagent branch whose external curl|bash is flagged and marked as 220 KB of waste, then hover cards explaining each" width="340">
 
 - **Graph**: the tree above, drawn with lanes and coloured dots, newest request on top. Sessions are ordered by when they were last active; the latest is open and earlier ones (another agent, an older conversation) are folded until you click them. A request row ends with `↯ N` (how many waste signals) and its cost; the call that caused the waste carries an orange badge (`↯ same call ×3`, `↯ 180 KB output`). Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, why it counts as waste, whether it succeeded, and the ring number and hash.
+- **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`) and friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`) with hover tooltips explaining what triggered each tag and how to tighten the prompt.
 - **Summary**: sessions, then requests, then what was read, edited, run and flagged.
 - **Flagged** and **Live**: the flagged calls only, and every call, newest first.
 - The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from treering.graph import graph_data
+from treering.insights import PHASES, _bar_cells, insights_data
 from treering.policy import DEFAULT_RULES
 from treering.ringlog import Ring, RingLog
 from treering.summary import BIG_OUTPUT_BYTES, NO_PROMPT, _clock, agent_of, models_text, summarize
@@ -23,11 +24,14 @@ TABS = (
     ("summary", "2 Summary"),
     ("flagged", "3 Flagged"),
     ("live", "4 Live"),
+    ("insights", "5 Insights"),
 )
 MIN_SPLIT_WIDTH = 90
 MIN_LEFT_WIDTH = 44
-KEYS_HELP = "1-4 views  ↑↓/jk move  Enter fold  f flagged  i inspector  a all  q quit   ● live"
+KEYS_HELP = "1-5 views  ↑↓/jk move  Enter fold  f flagged  i inspector  a all  q quit   ● live"
 _WHY = {rule.id: rule.why for rule in DEFAULT_RULES}
+_PHASE_STYLE = {"read": "lane0", "edit": "ok", "run": "ask", "fail": "deny", "other": "lane1"}
+_PHASE_GLYPH = {"read": "█", "edit": "█", "run": "█", "fail": "█", "other": "█"}
 
 
 @dataclass
@@ -483,6 +487,92 @@ def _build_flagged_items(flagged: list[Ring]) -> list[RowItem]:
     return items
 
 
+def _build_insights_items(
+    sessions: list[dict[str, Any]],
+    state: UiState,
+    body_height: int,
+) -> list[RowItem]:
+    if not sessions:
+        return [RowItem("empty", [("  No sessions recorded yet.", "dim")])]
+    auto_open = _auto_open_sessions(sessions, body_height)
+    items: list[RowItem] = []
+
+    for idx, session in enumerate(sessions):
+        run_key = str(session.get("run") or idx)
+        is_open = _session_open(session, idx, state, auto_open)
+        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        arrow = "▾ " if is_open else "▸ "
+        when = f"{session['agent']} · {_day_prefix(session['end'])}{span}"
+        f_counts = session.get("friction_counts") or {}
+        right: list[Token] = []
+        if f_counts:
+            top = " · ".join(f"{k} {n}" for k, n in list(f_counts.items())[:2])
+            right.append((f"⚡ {_clip(top, 26)} ", "ask"))
+        if session.get("cost_text"):
+            right.append((str(session["cost_text"]), _cost_style(session)))
+        items.append(
+            RowItem(
+                "insights_session",
+                [(arrow, "lane0"), (when, "head" if is_open else "dim")],
+                right,
+                data={"session": session},
+                toggle_key=("session", run_key),
+            )
+        )
+        if not is_open:
+            continue
+
+        for req in session.get("requests") or []:
+            prompt = f'"{req["prompt"]}"' if req.get("prompt") else NO_PROMPT
+            r_left: list[Token] = [("  ", "dim"), (f"{req['number']}. ", "lane0"), (prompt, "head")]
+            r_right: list[Token] = []
+            if req.get("switched") and req.get("main_model"):
+                r_right.append((f"⇄ {_clip(str(req['main_model']), 14)} ", "model"))
+            r_right.append((f"{req['calls']} calls", "dim"))
+            if req.get("cost_text"):
+                r_right.append((f" · {req['cost_text']}", _cost_style(req)))
+            items.append(
+                RowItem(
+                    "insights_request",
+                    r_left,
+                    r_right,
+                    data={"request": req, "session": session},
+                )
+            )
+            phases = req.get("phases") or {}
+            if phases.get("total"):
+                bar_tokens: list[Token] = [("      ", "dim")]
+                for phase, width in _bar_cells(phases, 20):
+                    bar_tokens.append((_PHASE_GLYPH[phase] * width, _PHASE_STYLE[phase]))
+                counts = " · ".join(f"{k} {phases[k]}" for k in PHASES if phases.get(k))
+                bar_tokens.append((f"  {counts}", "dim"))
+                items.append(
+                    RowItem(
+                        "insights_request",
+                        bar_tokens,
+                        data={"request": req, "session": session},
+                    )
+                )
+            friction = req.get("friction") or []
+            if friction:
+                sev = "deny" if any(f["severity"] == "high" for f in friction) else "ask"
+                f_tokens: list[Token] = [("▎", sev), ("     ", "dim")]
+                for f_idx, f_item in enumerate(friction):
+                    if f_idx:
+                        f_tokens.append(("  ", "dim"))
+                    st = "deny" if f_item["severity"] == "high" else "ask"
+                    f_tokens.append((f"⚡ {f_item['label']}", st))
+                items.append(
+                    RowItem(
+                        "insights_request",
+                        f_tokens,
+                        data={"request": req, "session": session},
+                        accent=sev,
+                    )
+                )
+    return items
+
+
 def _build_live_items(calls: list[Ring]) -> list[RowItem]:
     if not calls:
         return [RowItem("empty", [("  No tool calls recorded yet.", "dim")])]
@@ -630,6 +720,58 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
         for w in req.get("waste") or []:
             add_wrapped(f"↯ waste: {w}", "waste")
 
+    elif item.kind == "insights_session":
+        session = data["session"]
+        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        lines.append([(f"INSIGHTS · {session['agent']}", "lane0")])
+        add_wrapped(f"id: {session.get('run') or '-'}  ({span})", "dim")
+        if session.get("cost_text"):
+            lines.append([(f"cost {session['cost_text']}", _cost_style(session))])
+        phases = session.get("phases") or {}
+        pct = session.get("pct") or {}
+        if phases.get("total"):
+            lines.append([("phase mix:", "head")])
+            for k in PHASES:
+                if phases.get(k):
+                    lines.append([(f"  {k:<6} {phases[k]:>3} ({pct[k]}%)", _PHASE_STYLE[k])])
+        f_counts = session.get("friction_counts") or {}
+        if f_counts:
+            lines.append([("friction:", "head")])
+            for label, count in f_counts.items():
+                add_wrapped(f"⚡ {label}: {count}", "ask", prefix="  ")
+        rework = session.get("rework_files") or []
+        if rework:
+            lines.append([("most re-edited files:", "head")])
+            for entry in rework:
+                add_wrapped(f"{entry['short']} ×{entry['edits']}", "waste", prefix="  ")
+
+    elif item.kind == "insights_request":
+        req = data["request"]
+        lines.append([(f"REQUEST #{req.get('number', 0)} · {req.get('time') or ''}", "lane0")])
+        if req.get("prompt"):
+            add_wrapped(str(req["prompt"]), "head")
+        if req.get("cost_text"):
+            lines.append([(f"cost {req['cost_text']}", _cost_style(req))])
+        if req.get("main_model"):
+            note = " · switched here" if req.get("switched") else ""
+            lines.append([(f"model {req['main_model']}", "model"), (note, "dim")])
+        phases = req.get("phases") or {}
+        pct = req.get("pct") or {}
+        if phases.get("total"):
+            lines.append([("call breakdown:", "head")])
+            for k in PHASES:
+                if phases.get(k):
+                    lines.append([(f"  {k:<6} {phases[k]:>3} ({pct[k]}%)", _PHASE_STYLE[k])])
+        friction = req.get("friction") or []
+        if friction:
+            lines.append([("diagnosis:", "head")])
+            for f_item in friction:
+                st = "deny" if f_item["severity"] == "high" else "ask"
+                add_wrapped(f"⚡ {f_item['label']}: {f_item['detail']}", st)
+                add_wrapped(f"→ {f_item['hint']}", "dim", prefix="  ")
+        else:
+            lines.append([("✓ no friction signals detected", "ok")])
+
     elif item.kind in ("flagged_call", "live_call"):
         ring: Ring = data["ring"]
         lines.append([(f"{_tool(ring)} · {_local_clock(ring.ts)} · {agent_of(ring)}", "lane0")])
@@ -659,6 +801,7 @@ def _build_layout(
     integrity: dict[str, Any] | None = None,
     graph_sessions: list[dict[str, Any]] | None = None,
     summary_sessions: list[dict[str, Any]] | None = None,
+    insights_sessions: list[dict[str, Any]] | None = None,
 ) -> tuple[list[list[Segment]], list[RowItem], int | None, int, int]:
     st = state or UiState(tab="flagged" if flagged_only else "graph")
     if flagged_only and state is None:
@@ -739,6 +882,22 @@ def _build_layout(
             rows.append(
                 _place_tokens(1, max(width - 2, 0), [("SUMMARY  ", "head"), (title, "dim")])
             )
+        elif st.tab == "insights":
+            bar_legend: list[Token] = [
+                ("█ ", "lane0"),
+                ("read  ", "dim"),
+                ("█ ", "ok"),
+                ("edit  ", "dim"),
+                ("█ ", "ask"),
+                ("run  ", "dim"),
+                ("█ ", "deny"),
+                ("fail  ", "dim"),
+                ("█ ", "lane1"),
+                ("other   ", "dim"),
+                ("⚡ ", "ask"),
+                ("friction diagnosis", "dim"),
+            ]
+            rows.append(_place_tokens(1, max(width - 2, 0), bar_legend))
         else:
             rows.append(
                 _place_tokens(1, max(width - 2, 0), [("LIVE STREAM  ", "head"), (title, "dim")])
@@ -759,6 +918,13 @@ def _build_layout(
             else summarize(rings, days=0, last=8, newest_first=True)
         )
         items = _build_summary_items(s_sessions, st, body_h)
+    elif st.tab == "insights":
+        i_sessions = (
+            insights_sessions
+            if insights_sessions is not None
+            else insights_data(rings, days=0, last=8, newest_first=True)
+        )
+        items = _build_insights_items(i_sessions, st, body_h)
     elif st.tab == "flagged":
         items = _build_flagged_items(flagged)
     else:
@@ -786,7 +952,7 @@ def _build_layout(
         selected = items[st.cursor] if items else None
         right_rows.append([(split + 1, _clip("INSPECTOR", right_w), "head")])
         insp = _inspector_lines(selected, right_w)
-        show_flagged_box = bool(flagged) and st.tab != "flagged"
+        show_flagged_box = bool(flagged) and st.tab not in ("flagged", "insights")
         flagged_min = min(len(flagged) + 3, max(body_h // 3, 5)) if show_flagged_box else 0
         insp_limit = max(body_h - 1 - flagged_min, 2)
         for tokens in insp[:insp_limit]:
@@ -848,6 +1014,7 @@ def build_screen(
     integrity: dict[str, Any] | None = None,
     graph_sessions: list[dict[str, Any]] | None = None,
     summary_sessions: list[dict[str, Any]] | None = None,
+    insights_sessions: list[dict[str, Any]] | None = None,
 ) -> list[list[Segment]]:
     rows, _, _, _, _ = _build_layout(
         rings,
@@ -859,6 +1026,7 @@ def build_screen(
         integrity=integrity,
         graph_sessions=graph_sessions,
         summary_sessions=summary_sessions,
+        insights_sessions=insights_sessions,
     )
     return rows
 
@@ -975,9 +1143,10 @@ def run(path: Path, poll: float = 0.5) -> None:
         integrity: dict[str, Any] = {}
         g_sessions: list[dict[str, Any]] = []
         s_sessions: list[dict[str, Any]] = []
+        i_sessions: list[dict[str, Any]] = []
 
         def reload_log(force: bool = False) -> None:
-            nonlocal last_stamp, rings, integrity, g_sessions, s_sessions
+            nonlocal last_stamp, rings, integrity, g_sessions, s_sessions, i_sessions
             stamp = _file_stamp(path)
             if not force and stamp == last_stamp and rings:
                 return
@@ -994,9 +1163,17 @@ def run(path: Path, poll: float = 0.5) -> None:
                 integrity = {}
             g_sessions = graph_data(rings, days=0, last=8, integrity=integrity, newest_first=True)
             s_sessions = summarize(rings, days=0, last=8, newest_first=True)
+            i_sessions = insights_data(rings, days=0, last=8, newest_first=True)
 
         reload_log(force=True)
         tab_names = [t[0] for t in TABS]
+
+        def current_sessions() -> list[dict[str, Any]]:
+            if state.tab == "graph":
+                return g_sessions
+            if state.tab == "insights":
+                return i_sessions
+            return s_sessions
 
         while True:
             reload_log()
@@ -1010,6 +1187,7 @@ def run(path: Path, poll: float = 0.5) -> None:
                 integrity=integrity,
                 graph_sessions=g_sessions,
                 summary_sessions=s_sessions,
+                insights_sessions=i_sessions,
             )
             screen.erase()
             for y, row in enumerate(rows):
@@ -1042,6 +1220,8 @@ def run(path: Path, poll: float = 0.5) -> None:
                 state.switch_tab("flagged")
             elif key == ord("4"):
                 state.switch_tab("live")
+            elif key == ord("5"):
+                state.switch_tab("insights")
             elif key in (ord("f"), ord("F")):
                 state.switch_tab("graph" if state.tab == "flagged" else "flagged")
             elif key in (9, curses.KEY_RIGHT, ord("l")):
@@ -1064,13 +1244,13 @@ def run(path: Path, poll: float = 0.5) -> None:
                 state.cursor = max(len(items) - 1, 0)
             elif key in (10, 13, curses.KEY_ENTER, ord(" ")):
                 if items and 0 <= state.cursor < len(items):
-                    active_sessions = g_sessions if state.tab == "graph" else s_sessions
+                    active_sessions = current_sessions()
                     auto_open = _auto_open_sessions(active_sessions, max(height - 5, 1))
                     _toggle_item(items[state.cursor], state, auto_open, active_sessions)
             elif key in (ord("i"), ord("I")):
                 state.show_inspector = not state.show_inspector
             elif key in (ord("a"), ord("A")):
-                active_sessions = g_sessions if state.tab == "graph" else s_sessions
+                active_sessions = current_sessions()
                 keys = [str(s.get("run") or idx) for idx, s in enumerate(active_sessions)]
                 auto_open = _auto_open_sessions(active_sessions, max(height - 5, 1))
                 any_closed = any(not state.open_sessions.get(k, k in auto_open) for k in keys)
@@ -1102,7 +1282,7 @@ def run(path: Path, poll: float = 0.5) -> None:
                         clicked_same = idx == state.cursor
                         state.cursor = idx
                         if clicked_same or items[idx].toggle_key:
-                            active_sessions = g_sessions if state.tab == "graph" else s_sessions
+                            active_sessions = current_sessions()
                             auto_open = _auto_open_sessions(active_sessions, max(height - 5, 1))
                             _toggle_item(items[idx], state, auto_open, active_sessions)
 

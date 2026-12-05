@@ -43,10 +43,13 @@ treering protect       # OS append-only 속성으로 로그 삭제·덮어쓰기
 treering report        # 주간 요약: 워크스페이스 외부 읽기, 플래그된 호출, 비용, 낭비
 treering summary       # 요청별 요약: 읽은 파일, 수정, 실행 명령, 서브에이전트, 모델, 비용
 treering graph         # 세션별 Git 스타일 트리 (서브에이전트 갈래, 모델 전환 ⇄, 낭비 ↯, 봉인 상태)
-treering ui            # 풀스크린 터미널 대시보드 (Graph / Summary / Flagged / Live + 실시간 Inspector)
+treering insights      # 요청별 호출 구성 바차트 (read/edit/run/fail) 및 마찰 원인 진단
+treering ui            # 풀스크린 터미널 대시보드 (Graph / Summary / Flagged / Live / Insights + 실시간 Inspector)
 ```
 
-Cursor에서는 사이드바의 링 아이콘에서 같은 4개 뷰(**Graph**, **Summary**, **Flagged**, **Live**)를 실시간으로 볼 수 있고, 터미널 환경(Claude Code·opencode 포함)에서는 `treering ui`로 동일한 그래프와 인스펙터를 바로 확인할 수 있습니다.
+Cursor에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph**, **Insights**, **Summary**, **Flagged**, **Live**)를 실시간으로 볼 수 있고, 터미널 환경(Claude Code·opencode 포함)에서는 `treering ui`로 동일한 그래프·인사이트·인스펙터를 바로 확인할 수 있습니다.
+
+<div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights 탭: 요청별 호출 구성 바차트, 마찰 진단 태그 및 Inspector 힌트"></div>
 
 ## 최소 지식 격리 아키텍처
 

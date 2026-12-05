@@ -48,15 +48,30 @@ Sessions are ordered by when they were last active. The latest is open; earlier 
 <div class="tr-shot"><img src="../media/graph.gif" alt="The sidebar graph filling in, then hover cards"></div>
 </div>
 
+## Insights: phase bars and friction diagnosis
+
+<div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints"></div>
+
+`treering insights` (or tab `5` in `treering ui`, or **Insights** in the sidebar) breaks each request's tool calls into a stacked bar (`read`, `edit`, `run`, `fail`, `other`) and attaches deterministic friction tags with hints. No LLM is consulted.
+
+| Tag | When |
+|---|---|
+| `heavy search` | 5+ calls with ≥75% reads and 0 edits, or 8+ calls with ≥85% reads |
+| `rework` | the same file is edited 3 or more times in one request |
+| `quick follow-up` | a short prompt arrives within 2 minutes touching overlapping files |
+| `no verification` | files were edited with 0 shell/test runs |
+| `failure loop` | 3+ failed calls, or 2+ failures in a row making up ≥35% of the request |
+| `switched after friction` | model switched right after a request with friction, repeated failures or ≥$1 spend |
+
 ## Sidebar for Cursor and VS Code
 
-Four views in the activity bar, updated while the agent works: **Graph**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Cursor. For VS Code, build it from `integrations/vscode` in the repository.
+Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Cursor. For VS Code, build it from `integrations/vscode` in the repository.
 
 ## Live dashboard
 
-<div class="tr-shot"><img src="../media/ui.png" alt="treering ui: Graph, Summary, Flagged and Live views with a live inspector"></div>
+<div class="tr-shot"><img src="../media/ui.png" alt="treering ui: Graph, Summary, Flagged, Live and Insights views with a live inspector"></div>
 
-`treering ui` in a second terminal mirrors the sidebar: switch between **Graph**, **Summary**, **Flagged** and **Live** (`1`-`4` or `Tab`), move through rows (`↑`/`↓` or `j`/`k`) to inspect full commands, rules, models and ring hashes on the right, fold sessions (`Enter`), or toggle the inspector (`i`). Use `treering watch` for the same feed as plain lines.
+`treering ui` in a second terminal mirrors the sidebar: switch between **Graph**, **Summary**, **Flagged**, **Live** and **Insights** (`1`-`5` or `Tab`), move through rows (`↑`/`↓` or `j`/`k`) to inspect full commands, rules, models, phase breakdowns, diagnosis hints and ring hashes on the right, fold sessions (`Enter`), or toggle the inspector (`i`). Use `treering watch` for the same feed as plain lines.
 
 ## Waste
 

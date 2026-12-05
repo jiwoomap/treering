@@ -18,6 +18,7 @@
     "views": {
       "treering": [
         { "type": "webview", "id": "treering.graph", "name": "Graph" },
+        { "type": "webview", "id": "treering.insights", "name": "Insights" },
         { "id": "treering.summary", "name": "Summary" },
         { "id": "treering.flagged", "name": "Flagged" },
         { "id": "treering.live", "name": "Live" }

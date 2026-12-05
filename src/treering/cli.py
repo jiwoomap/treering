@@ -23,7 +23,7 @@ from treering.timeline import render_jsonl, render_runs, render_timeline
 KEYGEN_HINT = "keep it somewhere the agent cannot read; you need it for 'treering verify --key'"
 
 
-LOG_READERS = ("log", "verify", "anchor", "report", "summary", "graph")
+LOG_READERS = ("log", "verify", "anchor", "report", "summary", "graph", "insights")
 
 
 def _keygen(log_path: str) -> int:
@@ -167,6 +167,14 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--json", action="store_true", help="machine-readable output")
     g.add_argument("--oldest-first", action="store_true", help="oldest at the top")
 
+    ins = sub.add_parser("insights", help="per-request call phase breakdown and friction diagnosis")
+    ins.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    ins.add_argument("--days", type=int, default=7, help="look back this far (0: the whole log)")
+    ins.add_argument("--run", help="only this session id")
+    ins.add_argument("--last", type=int, default=3, help="most recent sessions to show (0: all)")
+    ins.add_argument("--json", action="store_true", help="machine-readable output")
+    ins.add_argument("--oldest-first", action="store_true", help="oldest at the top")
+
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
     sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
 
@@ -268,6 +276,16 @@ def main(argv: list[str] | None = None) -> int:
             scope = (RingLog(args.path).rings(), args.days, args.run, args.last)
             sessions = summarize(*scope, not args.oldest_first)
             print(json.dumps(sessions, indent=2) if args.json else render_summary(sessions))
+            return 0
+        if args.cmd == "insights":
+            from treering.insights import insights_data, render_insights
+
+            scope = (RingLog(args.path).rings(), args.days, args.run, args.last)
+            if args.json:
+                print(json.dumps(insights_data(*scope, not args.oldest_first), indent=2))
+            else:
+                colour = sys.stdout.isatty()
+                print(render_insights(*scope, colour, not args.oldest_first))
             return 0
         if args.cmd == "report":
             from treering.report import render_report

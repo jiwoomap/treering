@@ -53,6 +53,24 @@ def main(log: Path, pause: float) -> None:
     cur = {"agent": "cursor", "session_id": "cursor-1", "cwd": CWD, "model": "claude-sonnet-4-6"}
     _emit(
         log,
+        cur | {"hook_event_name": "UserPromptSubmit", "prompt": "locate auth token helpers"},
+        0,
+    )
+    for idx, path in enumerate(
+        (
+            "src/auth.py",
+            "src/session.py",
+            "src/middleware.py",
+            "src/tokens.py",
+            "src/config.py",
+            "tests/test_auth.py",
+        ),
+        1,
+    ):
+        _call(log, cur, "Read", {"file_path": path}, f"r{idx}", 0)
+
+    _emit(
+        log,
         cur
         | {"hook_event_name": "UserPromptSubmit", "prompt": "fix the login bug and check config"},
         pause,
@@ -60,7 +78,10 @@ def main(log: Path, pause: float) -> None:
     _call(log, cur, "Read", {"file_path": "src/auth.py"}, "c1", pause)
     _call(log, cur, "Edit", {"file_path": "src/auth.py"}, "c2", pause)
     _call(log, cur, "Shell", {"command": "pytest -q"}, "c3", pause, error="exit code 1")
+    _call(log, cur, "Shell", {"command": "pytest -k login"}, "c3b", pause, error="exit code 1")
+    _call(log, cur, "Edit", {"file_path": "src/auth.py"}, "c4a", pause)
     _call(log, cur, "Read", {"file_path": ".env"}, "c4", pause)
+    _call(log, cur, "Edit", {"file_path": "src/auth.py"}, "c4b", pause)
     _call(log, cur, "Shell", {"command": "pytest -q"}, "c5", pause, response={"exit_code": 0})
 
     cur2 = cur | {"model": "claude-opus-4-8"}

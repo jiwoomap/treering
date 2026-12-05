@@ -91,6 +91,10 @@ function loadGraph(file) {
   return runTreering(["graph", file, "--json", "--last", "8"]);
 }
 
+function loadInsights(file) {
+  return runTreering(["insights", file, "--json", "--last", "8"]);
+}
+
 function runTreering(args) {
   const attempt = (candidates) =>
     new Promise((resolve) => {
@@ -404,6 +408,157 @@ function freshNonce() {
   return crypto.randomBytes(16).toString("hex");
 }
 
+const PHASE_ORDER = ["read", "edit", "run", "fail", "other"];
+const PHASE_COLORS = {
+  read: "#4d9cff",
+  edit: "#98c379",
+  run: "#7f848e",
+  fail: "#e06c75",
+  other: "#c678dd",
+};
+const INSIGHTS_LEGEND = `<div class="legend">
+<span><i class="sw" style="background:${PHASE_COLORS.read}"></i>read</span>
+<span><i class="sw" style="background:${PHASE_COLORS.edit}"></i>edit</span>
+<span><i class="sw" style="background:${PHASE_COLORS.run}"></i>run</span>
+<span><i class="sw" style="background:${PHASE_COLORS.fail}"></i>fail</span>
+<span><i class="sw" style="background:${PHASE_COLORS.other}"></i>other</span>
+<span><b class="fricmark">⚡</b>friction</span></div>`;
+
+function insightsTip(req) {
+  const lines = [];
+  if (req.prompt) {
+    lines.push(`<div class="muted">request #${req.number}${req.time ? ` · ${escapeHtml(req.time)}` : ""}</div>`);
+    lines.push(`<div>${escapeHtml(req.prompt)}</div>`);
+  }
+  if (req.cost_text) {
+    lines.push(`<div class="ask">cost ${escapeHtml(req.cost_text)}</div>`);
+  }
+  const mix = PHASE_ORDER.filter((k) => req.phases && req.phases[k])
+    .map((k) => `${k} ${req.phases[k]} (${req.pct ? req.pct[k] : 0}%)`)
+    .join(" · ");
+  if (mix) lines.push(`<div class="muted">${escapeHtml(mix)}</div>`);
+  for (const f of req.friction || []) {
+    const cls = f.severity === "high" ? "deny" : "ask";
+    lines.push(`<div class="${cls}">⚡ ${escapeHtml(f.label)} — ${escapeHtml(f.detail)}</div>`);
+    if (f.hint) lines.push(`<div class="muted">→ ${escapeHtml(f.hint)}</div>`);
+  }
+  return lines.length ? `<div class="tip">${lines.join("")}</div>` : "";
+}
+
+function insightsHtml(sessions, nonce) {
+  const blocks = (sessions || []).map((session, index) => {
+    const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
+    const fEntries = Object.entries(session.friction_counts || {});
+    const fChip = fEntries.length
+      ? `<span class="fricchip">⚡ ${escapeHtml(fEntries.slice(0, 2).map(([k, n]) => `${k} ${n}`).join(" · "))}</span>`
+      : "";
+    const chips = `<span class="chips">${fChip}${costChip(session)}</span>`;
+    const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
+    const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
+    const title = `<summary class="session">${lead}${chips}</summary>`;
+    const reqs = (session.requests || []).map((req) => {
+      const prompt = req.prompt ? `&ldquo;${escapeHtml(req.prompt)}&rdquo;` : "(earlier request, not recorded)";
+      const swap = req.switched && req.main_model ? `<span class="swap">⇄ ${escapeHtml(req.main_model)}</span>` : "";
+      const total = (req.phases && req.phases.total) || 0;
+      const segs = total
+        ? PHASE_ORDER.filter((k) => req.phases[k] > 0)
+            .map((k) => `<i style="flex:${req.phases[k]};background:${PHASE_COLORS[k]}"></i>`)
+            .join("")
+        : "";
+      const counts = total
+        ? PHASE_ORDER.filter((k) => req.phases[k] > 0)
+            .map((k) => `${k} ${req.phases[k]}`)
+            .join(" · ")
+        : "0 calls";
+      const fric = (req.friction || [])
+        .map((f) => `<span class="badge ${f.severity === "high" ? "deny" : "ask"}">⚡ ${escapeHtml(f.label)}</span>`)
+        .join("");
+      const hasHigh = (req.friction || []).some((f) => f.severity === "high");
+      const tint = hasHigh ? " flag-deny" : (req.friction || []).length ? " flag-ask" : "";
+      return `<div class="icard${tint}">
+        <div class="ihead"><span class="num">${req.number}.</span><span class="prompt">${prompt}</span><span class="chips right">${swap}${costChip(req)}</span></div>
+        <div class="ibarrow"><div class="ibar">${segs}</div><span class="icounts">${escapeHtml(counts)}</span></div>
+        ${fric ? `<div class="ifric">${fric}</div>` : ""}
+        ${insightsTip(req)}
+      </div>`;
+    });
+    const open = index === 0 ? " open" : "";
+    return `<details class="sess" data-id="ins:${escapeHtml(session.run)}"${open}>${title}${reqs.join("")}</details>`;
+  });
+  const body = blocks.length ? INSIGHTS_LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';${nonce ? ` script-src 'nonce-${nonce}';` : ""}">
+<style>
+body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -apple-system, sans-serif);
+  font-size: var(--vscode-font-size, 13px); color: var(--vscode-foreground, #cccccc);
+  background: var(--vscode-sideBar-background, #1e1e1e); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px 4px; font-size: 0.82em;
+  color: var(--vscode-descriptionForeground, #9d9d9d); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.sw { display: inline-block; width: 10px; height: 7px; border-radius: 2px; }
+.fricmark, .fricchip { color: ${LEVEL_COLORS.ask}; }
+.fricchip { flex: none; font-size: 0.82em; text-transform: none; letter-spacing: 0; }
+summary.session { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px 6px 2px;
+  cursor: pointer; list-style: none; border-radius: 4px; color: var(--vscode-descriptionForeground, #9d9d9d); font-size: 0.85em; }
+summary.session::-webkit-details-marker { display: none; }
+summary.session:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.06)); }
+.lead { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.chev { flex: none; color: var(--vscode-foreground, #f0f0f0); transition: transform 0.12s; }
+summary.session .when { font-size: 1.08em; font-weight: 600; color: var(--vscode-foreground, #e0e0e0); }
+details[open] > summary.session .chev { transform: rotate(90deg); }
+.chips { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.chips.right { margin-left: auto; }
+.cost { flex: none; padding: 0 6px; border-radius: 8px; font-size: 0.85em; font-variant-numeric: tabular-nums;
+  color: var(--vscode-descriptionForeground, #9d9d9d); border: 1px solid currentColor; }
+.cost.mid { color: ${LEVEL_COLORS.ask}; }
+.cost.high { color: #1e1e1e; background: ${LEVEL_COLORS.deny}; border-color: ${LEVEL_COLORS.deny}; font-weight: 600; }
+.swap { flex: none; max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-size: 0.82em; color: ${LANE_COLORS[1]}; }
+.icard { position: relative; padding: 6px 10px 7px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
+.flag-ask { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.ask}; background: rgba(229, 192, 123, 0.04); }
+.flag-deny { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.deny}; background: rgba(224, 108, 117, 0.06); }
+.ihead { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.num { flex: none; color: ${LANE_COLORS[0]}; font-weight: 600; }
+.prompt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.ibarrow { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.ibar { display: flex; flex: 0 0 110px; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(255, 255, 255, 0.07); gap: 1px; }
+.ibar i { display: block; height: 100%; min-width: 3px; }
+.icounts { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.84em;
+  color: var(--vscode-descriptionForeground, #9d9d9d); }
+.ifric { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 5px; }
+.badge { flex: none; padding: 1px 6px; border-radius: 8px; font-size: 0.82em; }
+.badge.ask { color: ${LEVEL_COLORS.ask}; border: 1px solid ${LEVEL_COLORS.ask}; }
+.badge.deny { color: ${LEVEL_COLORS.deny}; border: 1px solid ${LEVEL_COLORS.deny}; }
+.tip { display: none; position: absolute; left: 14px; right: 8px; top: calc(100% - 2px); z-index: 10; padding: 6px 9px;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.45; font-size: 0.9em; border-radius: 4px;
+  color: var(--vscode-editorHoverWidget-foreground, #cccccc);
+  background: var(--vscode-editorHoverWidget-background, #252526);
+  border: 1px solid var(--vscode-editorHoverWidget-border, #454545); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+.icard:hover .tip { display: block; }
+.tip .muted { color: var(--vscode-descriptionForeground, #9d9d9d); }
+.tip .ask { color: ${LEVEL_COLORS.ask}; }
+.tip .deny { color: ${LEVEL_COLORS.deny}; }
+.empty { padding: 8px 12px; color: var(--vscode-descriptionForeground, #9d9d9d); }
+</style></head><body>${body}${nonce ? `<script nonce="${nonce}">${REMEMBER_OPEN}</script>` : ""}</body></html>`;
+}
+
+class InsightsViewProvider {
+  constructor() {
+    this.sessions = [];
+    this.view = null;
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true };
+    view.webview.html = insightsHtml(this.sessions, freshNonce());
+  }
+
+  update(sessions) {
+    this.sessions = sessions;
+    if (this.view) this.view.webview.html = insightsHtml(sessions, freshNonce());
+  }
+}
+
 class GraphViewProvider {
   constructor() {
     this.sessions = [];
@@ -494,6 +649,8 @@ class SummaryProvider {
 function activate(context) {
   const graph = new GraphViewProvider();
   const graphRegistration = vscode.window.registerWebviewViewProvider("treering.graph", graph);
+  const insights = new InsightsViewProvider();
+  const insightsRegistration = vscode.window.registerWebviewViewProvider("treering.insights", insights);
   const summary = new SummaryProvider();
   const summaryView = vscode.window.createTreeView("treering.summary", { treeDataProvider: summary });
   let summaryLoading = false;
@@ -505,6 +662,7 @@ function activate(context) {
       summaryView.message = sessions === null ? "Install the CLI to see summaries: uv tool install treering" : undefined;
       summary.update(sessions || []);
       graph.update((await loadGraph(file)) || []);
+      insights.update((await loadInsights(file)) || []);
     } finally {
       summaryLoading = false;
     }
@@ -538,6 +696,7 @@ function activate(context) {
   const timer = setInterval(refresh, POLL_MS);
   context.subscriptions.push(
     graphRegistration,
+    insightsRegistration,
     summaryView,
     liveView,
     flaggedView,
@@ -553,4 +712,14 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate, SummaryProvider, CallsProvider, loadSummary, loadGraph, graphHtml };
+module.exports = {
+  activate,
+  deactivate,
+  SummaryProvider,
+  CallsProvider,
+  loadSummary,
+  loadGraph,
+  loadInsights,
+  graphHtml,
+  insightsHtml,
+};

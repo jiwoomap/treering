@@ -7,6 +7,9 @@ from typing import Any
 from treering.ringlog import RUN_ID, TS, Ring, RunSummary
 
 _HEADER_KEYS = frozenset({"module", "action", TS, RUN_ID, "status", "reason"})
+_HIDDEN_KEYS = frozenset({"cwd", "tool_use_id"})
+_LEAD_KEYS = ("decision", "rule", "would", "summary")
+HASH_PREFIX = 12
 
 
 def _fmt_value(v: Any) -> str:
@@ -19,9 +22,20 @@ def _clock(ts: str) -> str:
     return ts[11:23] if len(ts) >= 23 else ts
 
 
+def _details(p: dict[str, Any]) -> list[str]:
+    keys = [k for k in _LEAD_KEYS if k in p] + [k for k in p if k not in _LEAD_KEYS]
+    out = []
+    for k in keys:
+        if k in _HEADER_KEYS or k in _HIDDEN_KEYS or p[k] is None:
+            continue
+        value = str(p[k])[:HASH_PREFIX] if k.endswith("_hash") else _fmt_value(p[k])
+        out.append(f"{k}={value}")
+    return out
+
+
 def format_ring(ring: Ring) -> str:
     p = ring.payload
-    detail = " ".join(f"{k}={_fmt_value(v)}" for k, v in p.items() if k not in _HEADER_KEYS)
+    detail = " ".join(_details(p))
     if p.get("status") == "blocked":
         detail = f"BLOCKED  {p.get('reason', '')}".rstrip()
     return f"  #{ring.seq:<4} {_clock(ring.ts):<12} {ring.module:<9} {ring.action:<24} {detail}"

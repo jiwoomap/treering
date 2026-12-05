@@ -46,7 +46,7 @@ def _verify(args: argparse.Namespace) -> int:
     elif args.key_file:
         root = bytes.fromhex(open(args.key_file, encoding="utf-8").read().strip())
     if root is None:
-        print("seals    not checked (no --key)")
+        print("seals    not checked (no --key): the chain alone misses a rewrite with new hashes")
     else:
         ok, at = log.verify_seals(root)
         bad |= not ok
@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("init", help="attach the hook to Claude Code and opencode")
     i.add_argument(
         "--agent",
-        choices=["auto", "claude", "opencode", "all"],
+        choices=["auto", "claude", "opencode", "cursor", "all"],
         default="auto",
         help="which agent to attach to (default: every one found on this machine)",
     )
@@ -132,6 +132,14 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
     rp.add_argument("--days", type=int, default=7, help="look back this far (0: the whole log)")
     rp.add_argument("--run", help="only this session id")
+
+    u = sub.add_parser("ui", help="full-screen dashboard: live calls, flagged calls, totals")
+    u.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+
+    w = sub.add_parser("watch", help="follow the log live; flagged calls stand out")
+    w.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    w.add_argument("--flagged", action="store_true", help="only calls a rule flagged")
+    w.add_argument("--last", type=int, default=10, help="show this many earlier calls first")
 
     d = sub.add_parser("demo", help="run the meeting-notes demo")
     d.add_argument("--log", help="persist rings here (.jsonl); creates a sealing key if missing")
@@ -169,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
         return _hook(args)
     if args.cmd == "init":
         return _init(args)
+    if args.cmd == "watch":
+        return _watch(args)
+    if args.cmd == "ui":
+        return _ui(args)
     if args.cmd == "rules":
         from treering.policy import DEFAULT_RULES
 
@@ -204,6 +216,32 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _ui(args: argparse.Namespace) -> int:
+    path = Path(args.path) if args.path else DEFAULT_LOG
+    try:
+        from treering.tui import run
+
+        run(path)
+    except ImportError:
+        print("treering ui needs curses; use `treering watch` on this platform", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _watch(args: argparse.Namespace) -> int:
+    from treering.watch import follow
+
+    path = Path(args.path) if args.path else DEFAULT_LOG
+    print(f"watching {path} (Ctrl-C to stop)", file=sys.stderr)
+    try:
+        follow(path, args.flagged, args.last, color=sys.stdout.isatty())
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def _hook(args: argparse.Namespace) -> int:
     from treering.hook import main_from_stdin
     from treering.policy import select_rules
@@ -230,13 +268,13 @@ def _init(args: argparse.Namespace) -> int:
         observe=not args.enforce,
         disable=args.disable,
     )
-    agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode"]}.get(
+    agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "cursor"]}.get(
         args.agent, [args.agent]
     )
     try:
         select_rules(args.disable)
         if not agents:
-            raise init.InitError("found neither Claude Code nor opencode; pass --agent")
+            raise init.InitError("found no Claude Code, opencode or Cursor; pass --agent")
         lines = init.run(plan, agents, remove=args.remove)
     except (init.InitError, ValueError) as e:
         print(f"treering init: {e}", file=sys.stderr)

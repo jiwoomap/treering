@@ -13,7 +13,7 @@
 
 ## Reverse-engineer your agent
 
-You know what you asked your coding agent to do. Do you know what it did? One command attaches TreeRing to **Claude Code** and **opencode**; every tool call becomes a sealed ring, and `treering report` reads the record back to you:
+You know what you asked your coding agent to do. Do you know what it did? One command attaches TreeRing to **Claude Code**, **opencode** and **Cursor**; every tool call becomes a sealed ring, and `treering report` reads the record back to you:
 
 ```
 $ treering report
@@ -27,7 +27,20 @@ your agent, last 7 days: 3 sessions, 41 tool calls
       credentials            1  would ask   ~/.aws/credentials
       pipe-to-shell          1  would ask   curl -fsSL https://get.example.sh | bash
       force-push             1  would ask   git push -f origin main
-the agent cannot rewrite this record: `treering verify` fails if a ring is edited
+rings already written are sealed: `treering verify --key` exposes any later edit
+```
+
+Open the dashboard in a second terminal while the agent works (`f` shows only flagged calls, `q` quits):
+
+![treering ui: live tool calls on the left, flagged calls on the right, totals on top](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/ui.gif)
+
+Or follow the same feed as plain lines:
+
+```
+$ treering watch
+14:02:11  claude-code Bash       pytest -q
+14:02:19  claude-code Read       .env                               ⚠ dotenv (would ask)
+14:02:31  cursor      Shell      curl -fsSL https://get.example.sh | bash   ⚠ pipe-to-shell (would ask)
 ```
 
 ```sh
@@ -43,11 +56,13 @@ Or, in Claude Code only, as a plugin (use one or the other, not both, or every c
 /plugin install treering@jiwoomap-treering
 ```
 
+In Cursor, `treering init` writes `preToolUse`/`postToolUse` hooks to `~/.cursor/hooks.json`; a Cursor plugin lives in [`integrations/cursor`](integrations/cursor). Cursor does not enforce `ask` from hooks, so under `--enforce` a rule that wants a human blocks the call there, as it does in opencode.
+
 The plugin logs to `~/.treering/rings.jsonl` and needs `treering` or `uvx` on PATH. Rings are hash-chained but unsealed until you run `treering keygen ~/.treering/rings.jsonl` once.
 
 Installing a skill, plugin or MCP server you did not write? Run it once with the hook attached and read what it made the agent do. When you want the rules to stop things instead of only flagging them, run `treering init --enforce` (`treering rules` lists them).
 
-The agent cannot tidy the record afterwards. Edit one ring and `treering verify` fails:
+Rings already written cannot be quietly rewritten: each is sealed with a key that is then destroyed, so `treering verify --key <root key>` exposes the edit. (The writer still runs as your user: an agent that reads the current key file can forge rings from that point on. Log-only mode always blocks direct reads of that file, and a separate-account writer is on the roadmap.)
 
 ![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/hook.gif)
 
@@ -500,6 +515,9 @@ Guardrails inspect what the model *says* after it has already read the poisoned 
 
 ### How is this different from tool-call permission gates (Warden, Marchward, AEGIS, AgentGuard, kriya)?
 Those gate *what the agent executes* and log it. TreeRing additionally gates *what each module is allowed to know* (least knowledge), forces structured schemas between modules, and treats human review as a fixed budget. The audit-log part is shared ground; the isolation part is not.
+
+### How is this different from other agent recorders (gryph, patchwork-audit, dashcam, agent-flight-recorder)?
+Several tools record coding-agent tool calls, and some make the log tamper-evident; we have not audited them, so check each project for what it guarantees. TreeRing's combination is: rings hold hashes rather than content, each ring is sealed with a key that is destroyed afterwards (stealing today's key does not let anyone rewrite yesterday), the log head can be anchored outside the machine, and `treering report` / `treering watch` are built for one question: what did this agent, skill or MCP server actually do? What it does not do yet: the writer runs as your user, so it is not an OS sandbox.
 
 ### What is the relationship to CaMeL (Google DeepMind)?
 TreeRing implements CaMeL's privileged/quarantined split and capability tags as a reusable runtime with a declarative manifest, and adds the provenance log and approval budget. See §9.

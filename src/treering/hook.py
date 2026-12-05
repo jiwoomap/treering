@@ -14,8 +14,20 @@ from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
 
 DEFAULT_LOG = Path(os.environ.get("TREERING_LOG", Path.home() / ".treering" / "rings.jsonl"))
-SUMMARY_KEYS = ("command", "file_path", "filePath", "path", "pattern", "url", "query", "prompt")
+SUMMARY_KEYS = (
+    "command",
+    "file_path",
+    "filePath",
+    "target_file",
+    "path",
+    "pattern",
+    "url",
+    "query",
+    "prompt",
+)
 SUMMARY_LIMIT = 200
+ALWAYS_ENFORCED = frozenset({"treering-key", "treering-log"})
+CURSOR_EVENTS = {"preToolUse": "PreToolUse", "postToolUse": "PostToolUse"}
 
 
 @dataclass(frozen=True)
@@ -78,6 +90,21 @@ def _permission(decision: str, reason: str) -> str:
     )
 
 
+def _cursor_permission(decision: str, reason: str) -> str:
+    if decision == "ask":
+        reason = f"{reason} (needs a human; run it yourself)"
+    return json.dumps({"permission": "deny", "user_message": reason, "agent_message": reason})
+
+
+def _from_cursor(event: dict[str, Any]) -> dict[str, Any]:
+    return event | {
+        "agent": "cursor",
+        "hook_event_name": CURSOR_EVENTS[event["hook_event_name"]],
+        "session_id": event.get("conversation_id"),
+        "tool_response": event.get("tool_output", event.get("tool_response")),
+    }
+
+
 def run_hook(
     event: dict[str, Any],
     log_path: Path = DEFAULT_LOG,
@@ -88,6 +115,9 @@ def run_hook(
     observe: bool = False,
     home: str | None = None,
 ) -> HookResult:
+    cursor = event.get("hook_event_name") in CURSOR_EVENTS
+    if cursor:
+        event = _from_cursor(event)
     name = str(event.get("hook_event_name", ""))
     tool = str(event.get("tool_name", "?"))
     tool_input = event.get("tool_input", {})
@@ -119,12 +149,12 @@ def run_hook(
                 payload["rule"] = verdict.rule
         if reason:
             payload["reason"] = reason
-        if observe and decision != "allow":
+        if observe and decision != "allow" and payload.get("rule") not in ALWAYS_ENFORCED:
             payload |= {"decision": "allow", "would": decision}
         else:
             payload["decision"] = decision
             if reason:
-                stdout = _permission(decision, reason)
+                stdout = (_cursor_permission if cursor else _permission)(decision, reason)
     elif name == "PostToolUse":
         payload |= {"action": f"result:{tool}", "output_hash": _sha(event.get("tool_response"))}
     else:

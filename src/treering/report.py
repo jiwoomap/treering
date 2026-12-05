@@ -82,7 +82,5 @@ def render_report(rings: list[Ring], days: int = 7, run: str | None = None) -> s
     for (rule, verdict), n in grouped.most_common():
         example = _summary(first[rule, verdict])[:EXAMPLE_LIMIT]
         lines.append(f"      {rule:<20}{n:>4}  {verdict:<11} {example}")
-    lines.append(
-        "the agent cannot rewrite this record: `treering verify` fails if a ring is edited"
-    )
+    lines.append("rings already written are sealed: `treering verify --key` exposes any later edit")
     return "\n".join(lines)

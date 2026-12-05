@@ -1,0 +1,11 @@
+{
+  "name": "jiwoomap-treering",
+  "owner": { "name": "jiwoomap" },
+  "plugins": [
+    {
+      "name": "treering",
+      "source": "integrations/cursor",
+      "description": "Record every tool call in a tamper-evident log and read back what the agent did."
+    }
+  ]
+}

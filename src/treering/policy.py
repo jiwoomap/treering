@@ -16,8 +16,10 @@ from typing import Any
 
 SHELL_TOOLS = frozenset({"bash", "powershell", "monitor", "shell"})
 READ_TOOLS = frozenset({"read", "grep", "glob", "list", "ls", "notebookread"})
-WRITE_TOOLS = frozenset({"write", "edit", "multiedit", "notebookedit", "patch", "apply_patch"})
-PATH_KEYS = ("file_path", "filePath", "notebook_path", "path")
+WRITE_TOOLS = frozenset(
+    {"write", "edit", "multiedit", "notebookedit", "patch", "apply_patch", "delete"}
+)
+PATH_KEYS = ("file_path", "filePath", "target_file", "notebook_path", "path")
 
 HOME_SECRETS = (
     ".aws/credentials",

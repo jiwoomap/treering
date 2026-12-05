@@ -18,6 +18,7 @@ from treering.ringlog import generate_root_key, init_key_file, key_file_for
 INSTALL_HINT = "uv tool install treering"
 EPHEMERAL_MARKERS = ("/archive-v", "/builds-v", "/.cache/uv/", "/uv/cache/")
 HOOK_EVENTS = ("PreToolUse", "PostToolUse")
+CURSOR_HOOK_EVENTS = ("preToolUse", "postToolUse")
 PLUGIN_MARK = "treering-managed"
 _OURS = re.compile(r"treering(?:\.cli)?[\"']?\s+hook\b")
 
@@ -45,6 +46,11 @@ class Plan:
         if self.scope == "project":
             return self.cwd / ".claude" / "settings.local.json"
         return Path(os.environ.get("CLAUDE_CONFIG_DIR", self.home / ".claude")) / "settings.json"
+
+    @property
+    def cursor_hooks(self) -> Path:
+        base = self.cwd if self.scope == "project" else self.home
+        return base / ".cursor" / "hooks.json"
 
     @property
     def opencode_plugin(self) -> Path:
@@ -175,6 +181,50 @@ def remove_opencode(path: Path) -> bool:
     return True
 
 
+def _strip_cursor(config: dict[str, Any]) -> bool:
+    hooks = config.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    changed = False
+    for event in list(hooks):
+        entries = hooks[event]
+        if not isinstance(entries, list):
+            continue
+        rest = [e for e in entries if not _is_ours(e)]
+        changed |= len(rest) != len(entries)
+        if rest:
+            hooks[event] = rest
+        else:
+            del hooks[event]
+    return changed
+
+
+def install_cursor(path: Path, pre: list[str], post: list[str]) -> None:
+    config = _read_settings(path)
+    _strip_cursor(config)
+    config.setdefault("version", 1)
+    hooks = config.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise InitError(f"{path}: `hooks` is not an object; left untouched")
+    for event, argv in zip(CURSOR_HOOK_EVENTS, (pre, post), strict=True):
+        hooks.setdefault(event, []).append({"command": shlex.join(argv)})
+    _write_json(path, config)
+
+
+def remove_cursor(path: Path) -> bool:
+    if not path.exists():
+        return False
+    config = _read_settings(path)
+    if not _strip_cursor(config):
+        return False
+    _write_json(path, config)
+    return True
+
+
+INSTALLERS = {"claude": install_claude, "opencode": install_opencode, "cursor": install_cursor}
+REMOVERS = {"claude": remove_claude, "opencode": remove_opencode, "cursor": remove_cursor}
+
+
 def detect_agents(home: Path) -> list[str]:
     found = []
     claude = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
@@ -183,6 +233,8 @@ def detect_agents(home: Path) -> list[str]:
         found.append("claude")
     if (config / "opencode").exists() or shutil.which("opencode"):
         found.append("opencode")
+    if (home / ".cursor").exists() or shutil.which("cursor"):
+        found.append("cursor")
     return found
 
 
@@ -200,10 +252,14 @@ def ensure_key(log_path: Path) -> str | None:
 
 def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
     lines: list[str] = []
-    targets = {"claude": plan.claude_settings, "opencode": plan.opencode_plugin}
+    targets = {
+        "claude": plan.claude_settings,
+        "opencode": plan.opencode_plugin,
+        "cursor": plan.cursor_hooks,
+    }
     if remove:
         for agent in agents:
-            removed = (remove_claude if agent == "claude" else remove_opencode)(targets[agent])
+            removed = REMOVERS[agent](targets[agent])
             lines.append(
                 f"{agent:<9} {'removed from' if removed else 'not found in'} {targets[agent]}"
             )
@@ -211,7 +267,7 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
 
     pre, post = hook_commands(plan)
     for agent in agents:
-        (install_claude if agent == "claude" else install_opencode)(targets[agent], pre, post)
+        INSTALLERS[agent](targets[agent], pre, post)
         lines.append(f"{agent:<9} hook installed in {targets[agent]}")
     root = ensure_key(plan.log_path)
     lines.append(f"log       {plan.log_path}")

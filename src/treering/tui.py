@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from treering.ringlog import Ring
+from treering.summary import agent_of
 from treering.watch import _local_clock, _rings, is_flagged
 
 Segment = tuple[int, str, str]
@@ -70,7 +71,7 @@ def build_screen(
     left: list[Segment] = [(1, "FLAGGED CALLS" if flagged_only else "LIVE", "head")]
     left_rows = [left]
     for ring in shown[-(body - 1) :] if body > 1 else []:
-        text = f"{_local_clock(ring.ts)} {ring.module:<11} {_tool(ring):<8} {_summary(ring)}"
+        text = f"{_local_clock(ring.ts)} {agent_of(ring):<11} {_tool(ring):<8} {_summary(ring)}"
         mark = f"  ⚠ {ring.payload['rule']}" if is_flagged(ring) else ""
         room = split - LEFT_MARGIN - len(mark)
         line = _clip(_clip(text, room) + mark, split - LEFT_MARGIN)

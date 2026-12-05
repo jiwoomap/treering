@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from treering.ringlog import Ring, RingLog
+from treering.summary import agent_of
 
 SUMMARY_WIDTH = 64
 LINE_WIDTH = 38 + SUMMARY_WIDTH
@@ -38,7 +39,7 @@ def format_call(ring: Ring, color: bool = False) -> str | None:
     if len(summary) > SUMMARY_WIDTH:
         summary = summary[: SUMMARY_WIDTH - 1] + "…"
     tool = ring.action.removeprefix("tool:")
-    line = f"{_local_clock(ring.ts)}  {ring.module:<11} {tool:<10} {summary}"
+    line = f"{_local_clock(ring.ts)}  {agent_of(ring):<11} {tool:<10} {summary}"
     if not is_flagged(ring):
         return _paint(line, _DIM, color)
     would = p.get("would")

@@ -51,7 +51,7 @@ def test_result_rings_record_the_size_of_the_output(tmp_path):
 
 
 def test_waste_is_found_per_request(tmp_path):
-    (session,) = summarize(RingLog(_wasteful_log(tmp_path)).rings())
+    (session,) = summarize(RingLog(_wasteful_log(tmp_path)).rings(), newest_first=False)
     wasteful, tidy = session["requests"]
     assert wasteful["waste"] == [
         "src/auth.py read 4 times",
@@ -60,10 +60,15 @@ def test_waste_is_found_per_request(tmp_path):
         "`npm ls --all` returned 180 KB",
     ]
     assert tidy["waste"] == [] and "_calls" not in tidy
-    assert ["waste", "src/auth.py read 4 times"] in wasteful["lines"]
+    assert ["read", "1 file: src/auth.py", "src/auth.py ×4"] in wasteful["lines"]
+    assert ["ran", "npm ls --all", "180 KB output"] in wasteful["lines"]
+    assert ["ran", "pytest -q ×3 (failed, failed, failed)", "run 3 times"] in wasteful["lines"]
+    assert ["waste", "3 failed calls in a row", ""] in wasteful["lines"]
+    assert all(line[2] == "" for line in tidy["lines"])
 
     text = render_summary([session])
-    assert "   waste    `npm ls --all` returned 180 KB" in text
+    assert "   ran      npm ls --all   ↯ 180 KB output" in text
+    assert "   read     1 file: src/auth.py   ↯ src/auth.py ×4" in text
     assert "waste" not in text.split('2. "rename a variable"')[1]
 
 
@@ -81,7 +86,7 @@ def test_thresholds_for_many_calls_subagents_and_slow_commands(tmp_path):
         _event("PostToolUse", **slow, tool_response="done", duration_ms=95_000), session.log_path
     )
 
-    (result,) = summarize(RingLog(session.log_path).rings())
+    (result,) = summarize(RingLog(session.log_path).rings(), newest_first=False)
     waste = result["requests"][0]["waste"]
     assert "`make all` took 95 s" in waste
     assert "41 calls for one request" in waste
@@ -94,3 +99,65 @@ def test_report_lists_the_requests_with_the_most_waste(tmp_path):
     assert "requests with waste 1" in lines
     assert '"fix the login bug"' in lines
     assert any("src/auth.py read 4 times · `pytest -q` run 3 times" in line for line in lines)
+
+
+def test_graph_marks_the_calls_that_waste_and_counts_them_on_the_request(tmp_path):
+    from treering.graph import graph_data, render_graph
+
+    rings = RingLog(_wasteful_log(tmp_path)).rings()
+    (session,) = graph_data(rings, newest_first=False)
+    nodes = session["nodes"]
+    assert nodes[0]["kind"] == "request" and len(nodes[0]["waste"]) == 4
+    reads = [n for n in nodes if n.get("tool") == "Read"][:4]
+    assert [n["waste"] for n in reads] == [[], [], ["same call ×3"], ["same call ×4"]]
+    tests = [n for n in nodes if n.get("text") == "pytest -q"]
+    assert tests[-1]["waste"] == ["same call ×3", "3 failures in a row"]
+    big = next(n for n in nodes if n.get("text") == "npm ls --all")
+    assert big["waste"] == ["180 KB output"] and big["output_bytes"] == 180_000
+
+    lines = [
+        " ".join(line.split()) for line in render_graph(rings, newest_first=False).splitlines()
+    ]
+    assert any(line.startswith("● ") and line.endswith("↯ 4 waste") for line in lines)
+    assert "│ ○ Bash npm ls --all ↯ 180 KB output" in lines
+
+
+def test_newest_comes_first_by_default(tmp_path):
+    from treering.graph import graph_data
+
+    rings = RingLog(_wasteful_log(tmp_path)).rings()
+    (session,) = summarize(rings)
+    assert [r["prompt"] for r in session["requests"]] == ["rename a variable", "fix the login bug"]
+    assert [r["number"] for r in session["requests"]] == [2, 1]
+    text = render_summary([session])
+    assert text.index('2. "rename a variable"') < text.index('1. "fix the login bug"')
+
+    (graph,) = graph_data(rings)
+    kinds = [(n["kind"], n.get("text", "")) for n in graph["nodes"]]
+    assert kinds[0] == ("request", "rename a variable")
+    assert [text for kind, text in kinds[1:3]] == ["src/auth.py", "src/auth.py"]
+    assert graph["nodes"][1]["tool"] == "Edit" and graph["nodes"][2]["tool"] == "Read"
+    assert kinds[3] == ("request", "fix the login bug") and kinds[4][1] == "npm ls --all"
+
+
+def test_a_subagent_branch_keeps_its_label_on_top_when_newest_first(tmp_path):
+    from treering.graph import render_graph
+
+    session = Session(tmp_path / "rings.jsonl")
+    session.ask("look around")
+    sub = {"agent_id": "a1", "agent_type": "explore"}
+    run_hook(_event("SubagentStart", **sub), session.log_path)
+    for use_id, pattern in (("g1", "first"), ("g2", "second")):
+        call = {"tool_name": "Grep", "tool_input": {"pattern": pattern}, "tool_use_id": use_id}
+        run_hook(_event("PreToolUse", **call, **sub), session.log_path)
+    run_hook(_event("SubagentStop", **sub), session.log_path)
+    lines = [
+        " ".join(line.split())
+        for line in render_graph(RingLog(session.log_path).rings()).splitlines()
+    ]
+    assert lines[2:6] == [
+        "│ ├─╮ subagent explore",
+        "│ │ ○ Grep second",
+        "│ │ ○ Grep first",
+        "│ ├─╯",
+    ]

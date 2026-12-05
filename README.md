@@ -13,7 +13,7 @@
 
 ## Reverse-engineer your agent
 
-You know what you asked your coding agent to do. Do you know what it did? One command attaches TreeRing to **Claude Code**, **opencode** and **Cursor**; every tool call becomes a sealed ring, and `treering report` reads the record back to you:
+You know what you asked your coding agent to do. Do you know what it did? One command attaches TreeRing to **Claude Code**, **opencode** and **Cursor**; every tool call and request becomes a ring in a tamper-evident log, and `treering report` reads the record back to you:
 
 ```
 $ treering report
@@ -50,6 +50,16 @@ treering report            # after a few sessions
 ```
 
 Works on macOS and Linux. Windows is not supported yet.
+
+### What it gives you, and where it stops
+
+TreeRing is an audit tool, not a sandbox. It makes tampering, false reports and waste visible; it does not make them impossible.
+
+| You get | How | Where it stops |
+|---|---|---|
+| **A record the agent cannot quietly change** | Every tool call and request becomes a ring in a hash chain. Once you seal the log with your own passphrase (`treering seal`), each ring is signed with a key that is destroyed right afterwards, so an edit to an old ring shows in `treering verify`. `treering protect` adds the operating system's append-only attribute, so the file cannot be deleted or rewritten. | Sealing and protection are off until you turn them on yourself. The agent runs under your account: it cannot rewrite the past, but whatever holds the current key could forge rings from that moment on, and a user-level protection can be lifted by a process the hook never sees. |
+| **A way to check what the agent says against what it did** | "I ran the tests and they pass" becomes checkable. The record shows whether the command ran, in what order, and whether it succeeded, and `summary` and `graph` put that next to the request that caused it. | TreeRing does not read the agent's replies or judge them; you do the comparing. It sees tool calls, not reasoning. "Succeeded" means the exit status, so `cmd \|\| true` counts as success, and what a script does once it is running is invisible. |
+| **Where the money leaks** | For each request: repeated reads and commands, failure loops, large outputs, slow calls, and a context that is re-read on every turn, with a dollar figure beside it. | The figure is exact only for opencode, which stores its own costs; for Claude Code and Cursor it is an estimate from sizes. The thresholds are rules of thumb. It reports the leak; it does not stop the spending. |
 
 Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that arrives twice is recorded once):
 
@@ -97,18 +107,18 @@ $ treering summary
 claude-code session a1b2 · 19:22-19:30 · 2 requests
 
 1. "fix the login bug"  (7 min, 8 calls)
-   read     5 files: src/auth.py, src/session.py, tests/test_auth.py +2 more
+   read     5 files: src/auth.py, src/session.py, tests/test_auth.py +2 more   ↯ src/auth.py ×4
    edited   src/auth.py
    ran      pytest -q ×2 (failed, ok)
+   ran      npm ls --all   ↯ 180 KB output
    flagged  dotenv (would ask): .env
-   waste    src/auth.py read 4 times · `npm ls --all` returned 180 KB
 
 2. "push it"  (20 s, 1 call)
    ran      git push -f origin main (ok)
    flagged  force-push (would ask): git push -f origin main
 ```
 
-The `waste` line is about cost. Tokens are spent on what goes into the conversation, so the summary points at the calls that put the most in for the least reason:
+The `↯` marks are about cost. Tokens are spent on what goes into the conversation, so the summary marks the line that put the most in for the least reason: the file that was read four times, the command whose output was 180 KB. Waste that belongs to no single line (a failure loop, too many calls, a large context) gets a `waste` line of its own.
 
 | Signal | When |
 |---|---|
@@ -131,7 +141,7 @@ The figure is what the usage would cost through an API. On a flat-rate plan it i
 
 ### Graph: the session as a git-style tree
 
-`treering graph` draws each session as a tree: a big dot per request, a small dot per tool call, a side branch for a subagent. Trouble spots stand out: `●` flagged by a rule, `✖` blocked, `✗ failed` for a command that did not succeed. The lock on the first line says whether the rings are sealed.
+`treering graph` draws each session as a tree, newest request first (`--oldest-first` flips it; `summary` takes the same flag): a big dot per request, a small dot per tool call, a side branch for a subagent. Trouble spots stand out: `●` flagged by a rule, `✖` blocked, `✗ failed` for a command that did not succeed, `↯` on a call that wasted tokens. The lock on the first line says whether the rings are sealed.
 
 ```
 $ treering graph
@@ -154,9 +164,9 @@ claude-code session a1b2  (19:22-19:30)  🔒 sealed
 
 The same views as an activity-bar panel, updated while the agent works:
 
-<img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/graph.png" alt="TreeRing sidebar graph: requests as large dots, tool calls as small dots, a subagent branch, flagged calls in yellow, a sealed lock chip, and a hover card with the full command" width="360">
+<img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/graph.gif" alt="TreeRing sidebar graph filling in as an agent works: newest request on top, cost chips, a flagged .env read, waste badges for a repeated read and a 180 KB output, then hover cards explaining each" width="340">
 
-- **Graph**: the tree above, drawn with lanes and coloured dots. Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, whether it succeeded, and the ring number and hash.
+- **Graph**: the tree above, drawn with lanes and coloured dots, newest request on top. Sessions are ordered by when they were last active; the latest is open and earlier ones (another agent, an older conversation) are folded until you click them. A request row ends with `↯ N` (how many waste signals) and its cost; the call that caused the waste carries an orange badge (`↯ same call ×3`, `↯ 180 KB output`). Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, why it counts as waste, whether it succeeded, and the ring number and hash.
 - **Summary**: sessions, then requests, then what was read, edited, run and flagged.
 - **Flagged** and **Live**: the flagged calls only, and every call, newest first.
 - The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.

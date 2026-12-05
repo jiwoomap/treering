@@ -1,4 +1,5 @@
 const { execFile } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -86,7 +87,7 @@ function loadSummary(file) {
 }
 
 function loadGraph(file) {
-  return runTreering(["graph", file, "--json", "--last", "3"]);
+  return runTreering(["graph", file, "--json", "--last", "8"]);
 }
 
 function runTreering(args) {
@@ -110,6 +111,7 @@ const ROW = 24;
 const LANES = [12, 32];
 const LANE_COLORS = ["#4d9cff", "#c678dd"];
 const LEVEL_COLORS = { ask: "#e5c07b", deny: "#e06c75" };
+const WASTE_COLOR = "#d19a66";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -157,7 +159,9 @@ function costChip(item) {
 function rowText(node) {
   if (node.kind === "request") {
     const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(no request recorded)";
-    return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>${costChip(node)}`;
+    const wasted = node.waste && node.waste.length ? `<span class="wastechip">↯ ${node.waste.length}</span>` : "";
+    const chips = wasted || node.cost_text ? `<span class="chips right">${wasted}${costChip(node)}</span>` : "";
+    return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>${chips}`;
   }
   if (node.kind === "open" || node.kind === "more") return `<span class="sub">${escapeHtml(node.text)}</span>`;
   if (node.kind === "close") return "";
@@ -165,6 +169,10 @@ function rowText(node) {
   if (node.level) badges.push(`<span class="badge ${node.level}">⚠ ${escapeHtml(node.rule)}</span>`);
   if (node.ok === false) badges.push('<span class="badge deny">✗ failed</span>');
   else if (node.ok && node.shell) badges.push('<span class="ok">✓</span>');
+  if (node.waste && node.waste.length) {
+    const more = node.waste.length > 1 ? ` +${node.waste.length - 1}` : "";
+    badges.push(`<span class="badge waste">↯ ${escapeHtml(node.waste[0])}${more}</span>`);
+  }
   return `<span class="tool">${escapeHtml(node.tool)}</span><span class="text">${escapeHtml(node.text)}</span>${badges.join("")}`;
 }
 
@@ -203,6 +211,7 @@ function rowTip(node) {
         lines.push(`<div class="muted">context re-read each turn: ${Math.round(node.cost.context / 1000)}k tokens</div>`);
       }
     }
+    for (const waste of node.waste || []) lines.push(`<div class="wasteline">↯ waste: ${escapeHtml(waste)}</div>`);
   } else if (node.kind === "call") {
     const where = node.lane ? " · in subagent" : "";
     lines.push(`<div class="muted">${escapeHtml(node.tool)} · ${escapeHtml(node.time)}${where}</div>`);
@@ -213,6 +222,7 @@ function rowTip(node) {
     }
     if (node.ok === false) lines.push('<div class="deny">✗ failed</div>');
     else if (node.ok) lines.push('<div class="okc">✓ succeeded</div>');
+    for (const waste of node.waste || []) lines.push(`<div class="wasteline">↯ waste: ${escapeHtml(waste)}</div>`);
     if (node.output_bytes >= BIG_OUTPUT_BYTES) {
       lines.push(`<div class="ask">large output: ${Math.round(node.output_bytes / 1000)} KB went into the conversation</div>`);
     }
@@ -229,10 +239,11 @@ function rowTip(node) {
 const LEGEND = `<div class="legend">
 <span><i class="dot req"></i>your request</span><span><i class="dot call"></i>tool call</span>
 <span><i class="dot ask"></i>flagged by a rule</span><span><i class="dot deny"></i>blocked or failed</span>
-<span><i class="dot sub"></i>subagent</span></div>`;
+<span><i class="dot sub"></i>subagent</span><span><b class="wastemark">↯</b>waste</span>
+<span><b class="costmark">$</b>cost</span></div>`;
 
-function graphHtml(sessions) {
-  const blocks = [...sessions].reverse().map((session) => {
+function graphHtml(sessions, nonce) {
+  const blocks = sessions.map((session, index) => {
     const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
     let branch = false;
     const rows = session.nodes.map((node, index) => {
@@ -240,15 +251,20 @@ function graphHtml(sessions) {
       if (node.kind === "open") branch = true;
       if (node.kind === "close") branch = false;
       const svg = rowSvg(node, index === 0, index === session.nodes.length - 1, through && node.kind !== "close");
-      const tint = node.kind === "call" && node.level ? ` flag-${node.level}` : "";
+      const wasteful = node.kind === "call" && node.waste && node.waste.length;
+      const tint = node.kind === "call" && node.level ? ` flag-${node.level}` : wasteful ? " flag-waste" : "";
       return `<div class="row ${node.kind}${tint}">${svg}<div class="cell">${rowText(node)}</div>${rowTip(node)}</div>`;
     });
     const chips = `<span class="chips">${costChip(session)}${sealChip(session)}</span>`;
-    return `<div class="session"><span>${escapeHtml(session.agent)} · ${span}</span>${chips}</div>${rows.join("")}`;
+    const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
+    const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
+    const title = `<summary class="session">${lead}${chips}</summary>`;
+    const open = index === 0 ? " open" : "";
+    return `<details class="sess" data-id="${escapeHtml(session.run)}"${open}>${title}${rows.join("")}</details>`;
   });
   const body = blocks.length ? LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';${nonce ? ` script-src 'nonce-${nonce}';` : ""}">
 <style>
 body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -apple-system, sans-serif);
   font-size: var(--vscode-font-size, 13px); color: var(--vscode-foreground, #cccccc);
@@ -297,13 +313,52 @@ body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -
 .dot.deny { background: ${LEVEL_COLORS.deny}; }
 .dot.sub { border: 2px solid ${LANE_COLORS[1]}; }
 .chips { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.chips.right { margin-left: auto; }
+.badge.waste, .wastechip, .wastemark, .tip .wasteline { color: ${WASTE_COLOR}; }
+.badge.waste { border: 1px solid ${WASTE_COLOR}; }
+.wastechip { flex: none; font-size: 0.85em; font-weight: 600; }
+.costmark { color: var(--vscode-descriptionForeground, #9d9d9d); }
+.flag-waste { box-shadow: inset 3px 0 0 ${WASTE_COLOR}; background: rgba(209, 154, 102, 0.05); }
 .cost { flex: none; margin-left: auto; padding: 0 6px; border-radius: 8px; font-size: 0.85em;
   font-variant-numeric: tabular-nums; text-transform: none; letter-spacing: 0;
   color: var(--vscode-descriptionForeground, #9d9d9d); border: 1px solid currentColor; }
 .cost.mid { color: ${LEVEL_COLORS.ask}; }
 .cost.high { color: #1e1e1e; background: ${LEVEL_COLORS.deny}; border-color: ${LEVEL_COLORS.deny}; font-weight: 600; }
 .empty { padding: 8px 12px; color: var(--vscode-descriptionForeground, #9d9d9d); }
-</style></head><body>${body}</body></html>`;
+summary.session { cursor: pointer; list-style: none; }
+summary.session::-webkit-details-marker { display: none; }
+.lead { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.chev { flex: none; color: var(--vscode-foreground, #f0f0f0); opacity: 1; transition: transform 0.12s; }
+summary.session .when { font-size: 1.08em; font-weight: 600; color: var(--vscode-foreground, #e0e0e0); }
+details[open] > summary.session .chev { transform: rotate(90deg); }
+summary.session { padding: 8px 10px 6px 2px; border-radius: 4px; }
+summary.session:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.06)); }
+details.sess:not([open]) > summary.session .when { opacity: 0.75; }
+</style></head><body>${body}${nonce ? `<script nonce="${nonce}">${REMEMBER_OPEN}</script>` : ""}</body></html>`;
+}
+
+const CHEVRON =
+  '<svg class="chev" width="20" height="20" viewBox="0 0 16 16"><path d="M5.5 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+const REMEMBER_OPEN = `
+const api = acquireVsCodeApi();
+const remembered = api.getState() || {};
+for (const block of document.querySelectorAll("details.sess")) {
+  if (block.dataset.id in remembered) block.open = remembered[block.dataset.id];
+  block.addEventListener("toggle", () => {
+    remembered[block.dataset.id] = block.open;
+    api.setState(remembered);
+  });
+}`;
+
+function dayPrefix(ts) {
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime()) || date.toDateString() === new Date().toDateString()) return "";
+  return `${date.getMonth() + 1}/${date.getDate()} `;
+}
+
+function freshNonce() {
+  return crypto.randomBytes(16).toString("hex");
 }
 
 class GraphViewProvider {
@@ -314,13 +369,13 @@ class GraphViewProvider {
 
   resolveWebviewView(view) {
     this.view = view;
-    view.webview.options = { enableScripts: false };
-    view.webview.html = graphHtml(this.sessions);
+    view.webview.options = { enableScripts: true };
+    view.webview.html = graphHtml(this.sessions, freshNonce());
   }
 
   update(sessions) {
     this.sessions = sessions;
-    if (this.view) this.view.webview.html = graphHtml(sessions);
+    if (this.view) this.view.webview.html = graphHtml(sessions, freshNonce());
   }
 }
 
@@ -332,7 +387,7 @@ class SummaryProvider {
   }
 
   update(sessions) {
-    this.sessions = [...sessions].reverse();
+    this.sessions = sessions;
     this.emitter.fire();
   }
 
@@ -341,7 +396,9 @@ class SummaryProvider {
     if (node.kind === "session") {
       return node.session.requests.map((request) => ({ kind: "request", request, open: node.newest }));
     }
-    if (node.kind === "request") return node.request.lines.map(([label, text]) => ({ kind: "line", label, text }));
+    if (node.kind === "request") {
+      return node.request.lines.map(([label, text, mark]) => ({ kind: "line", label, text, mark }));
+    }
     return [];
   }
 
@@ -373,8 +430,12 @@ class SummaryProvider {
       return item;
     }
     const item = new vscode.TreeItem(node.text);
-    item.description = node.label;
-    item.tooltip = node.text;
+    item.description = node.mark ? `${node.label} · ↯ ${node.mark}` : node.label;
+    item.tooltip = node.mark ? `${node.text}\nwaste: ${node.mark}` : node.text;
+    if (node.mark) {
+      item.iconPath = new vscode.ThemeIcon("flame", new vscode.ThemeColor("list.warningForeground"));
+      return item;
+    }
     const failed = node.label === "ran" && node.text.includes("failed");
     item.iconPath =
       node.label === "flagged" || failed

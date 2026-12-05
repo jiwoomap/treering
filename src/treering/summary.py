@@ -22,6 +22,12 @@ WASTE_SHOWN = 5
 COMMAND_WIDTH = 40
 
 
+def agent_of(ring: Ring) -> str:
+    if ring.module == "claude-code" and str(ring.run_id or "").startswith("ses_"):
+        return "opencode"
+    return ring.module
+
+
 def _result_key(ring: Ring) -> tuple[Any, ...]:
     p = ring.payload
     tool = ring.action.split(":", 1)[1]
@@ -147,8 +153,40 @@ def find_waste(request: dict[str, Any]) -> list[str]:
     return waste[:WASTE_SHOWN]
 
 
+def find_marks(request: dict[str, Any]) -> dict[str, Any]:
+    calls = request["_calls"]
+    shown = {c["same"]: c["summary"] for c in calls}
+    reads = Counter(c["same"] for c in calls if c["kind"] == "read" and c["summary"])
+    marks: dict[str, Any] = {
+        "read": [f"{shown[same]} ×{n}" for same, n in reads.most_common() if n >= REPEATS],
+        "ran": {},
+    }
+    runs = Counter(c["same"] for c in calls if c["kind"] == "shell" and c["summary"])
+    for call in calls:
+        if call["kind"] != "shell" or not call["summary"]:
+            continue
+        notes = marks["ran"].setdefault(call["summary"], [])
+        candidates = []
+        if runs[call["same"]] >= REPEATS:
+            candidates.append(f"run {runs[call['same']]} times")
+        if isinstance(call["bytes"], int) and call["bytes"] >= BIG_OUTPUT_BYTES:
+            candidates.append(f"{_size(call['bytes'])} output")
+        if call["seconds"] is not None and call["seconds"] >= SLOW_SECONDS:
+            candidates.append(f"took {round(call['seconds'])} s")
+        notes += [note for note in candidates if note not in notes]
+    return marks
+
+
+def _unplaced(waste: list[str]) -> list[str]:
+    return [w for w in waste if not w.startswith("`") and not w.endswith(" times")]
+
+
 def summarize(
-    rings: list[Ring], days: int = 7, run: str | None = None, last: int = 3
+    rings: list[Ring],
+    days: int = 7,
+    run: str | None = None,
+    last: int = 3,
+    newest_first: bool = True,
 ) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
@@ -162,7 +200,7 @@ def summarize(
     for ring in rings:
         session = sessions.setdefault(
             ring.run_id,
-            {"agent": ring.module, "run": ring.run_id, "start": ring.ts, "requests": []},
+            {"agent": agent_of(ring), "run": ring.run_id, "start": ring.ts, "requests": []},
         )
         session["end"] = ring.ts
         requests = session["requests"]
@@ -184,11 +222,19 @@ def summarize(
         for request in session["requests"]:
             request["waste"] = find_waste(request)
             request["cost_text"] = money(request["cost"])
+            request["marks"] = find_marks(request)
             del request["_calls"]
             request["lines"] = [list(line) for line in request_lines(request)]
+            del request["marks"]
         session["cost_text"] = money(session["cost"])
     ordered = sorted(sessions.values(), key=lambda s: s["end"])
-    return ordered[-last:] if last else ordered
+    shown = ordered[-last:] if last else ordered
+    for session in shown:
+        for number, request in enumerate(session["requests"], 1):
+            request["number"] = number
+        if newest_first:
+            session["requests"].reverse()
+    return shown[::-1] if newest_first else shown
 
 
 def _clock(ts: str) -> str:
@@ -221,23 +267,27 @@ def _ran(run: dict[str, Any]) -> str:
     return f"{run['command']}{times}{results}"
 
 
-def request_lines(request: dict[str, Any]) -> list[tuple[str, str]]:
-    lines: list[tuple[str, str]] = []
+def request_lines(request: dict[str, Any]) -> list[tuple[str, str, str]]:
+    lines: list[tuple[str, str, str]] = []
+    marks = request.get("marks") or {"read": [], "ran": {}}
     if request["read"]:
         files = _count(len(request["read"]), "file")
-        lines.append(("read", f"{files}: {_some(request['read'])}"))
+        lines.append(("read", f"{files}: {_some(request['read'])}", ", ".join(marks["read"])))
     if request["edited"]:
-        lines.append(("edited", _some(request["edited"])))
-    for run in request["ran"][:SHOWN]:
-        lines.append(("ran", _ran(run)))
-    if len(request["ran"]) > SHOWN:
-        lines.append(("ran", f"+{len(request['ran']) - SHOWN} more commands"))
+        lines.append(("edited", _some(request["edited"]), ""))
+    marked = [run for run in request["ran"] if marks["ran"].get(run["command"])]
+    plain = [run for run in request["ran"] if run not in marked]
+    for run in (marked + plain)[: max(SHOWN, len(marked))]:
+        lines.append(("ran", _ran(run), ", ".join(marks["ran"].get(run["command"], []))))
+    hidden = len(request["ran"]) - max(SHOWN, len(marked))
+    if hidden > 0:
+        lines.append(("ran", f"+{hidden} more commands", ""))
     if request["subagents"]:
-        lines.append(("spawned", _count(request["subagents"], "subagent")))
+        lines.append(("spawned", _count(request["subagents"], "subagent"), ""))
     for flag in request["flagged"]:
-        lines.append(("flagged", f"{flag['rule']} ({flag['outcome']}): {flag['summary']}"))
-    for waste in request["waste"]:
-        lines.append(("waste", waste))
+        lines.append(("flagged", f"{flag['rule']} ({flag['outcome']}): {flag['summary']}", ""))
+    for waste in _unplaced(request["waste"]):
+        lines.append(("waste", waste, ""))
     return lines
 
 
@@ -250,12 +300,13 @@ def render_summary(sessions: list[dict[str, Any]]) -> str:
         requests = _count(len(session["requests"]), "request")
         spent = f" · {session['cost_text']}" if session["cost_text"] else ""
         out.append(f"{session['agent']} session {session['run']} · {span} · {requests}{spent}")
-        for number, request in enumerate(session["requests"], 1):
+        for request in session["requests"]:
             prompt = f'"{request["prompt"]}"' if request["prompt"] else NO_PROMPT
             took = _minutes(request["start"], request["end"])
             calls = _count(request["calls"], "call")
             cost = f", {request['cost_text']}" if request["cost_text"] else ""
-            out.append(f"\n{number}. {prompt}  ({took}, {calls}{cost})")
-            out.extend(f"   {label:<8} {text}" for label, text in request_lines(request))
+            out.append(f"\n{request['number']}. {prompt}  ({took}, {calls}{cost})")
+            for label, text, mark in request["lines"]:
+                out.append(f"   {label:<8} {text}" + (f"   ↯ {mark}" if mark else ""))
         out.append("")
     return "\n".join(out).rstrip()

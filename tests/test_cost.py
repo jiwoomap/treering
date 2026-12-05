@@ -60,7 +60,7 @@ def test_opencode_sessions_use_the_agents_own_figures(tmp_path, monkeypatch):
     turns = [(first - 5000, 1.0, 1000), (first + 1, 0.25, 300_000), (second + 1, 0.5, 5000)]
     _opencode_db(cost.opencode_db(), "ses_demo", turns)
 
-    (session,) = summarize(rings)
+    (session,) = summarize(rings, newest_first=False)
     assert session["cost"] == {"usd": 1.75, "exact": True} and session["cost_text"] == "$1.75"
     one, two = session["requests"]
     assert (one["cost"]["usd"], one["cost"]["exact"], one["cost_text"]) == (0.25, True, "$0.25")
@@ -73,19 +73,19 @@ def test_opencode_sessions_use_the_agents_own_figures(tmp_path, monkeypatch):
     assert first_line.endswith("1 call, $0.25)")
     assert "spend (API-equivalent)" in render_report(rings) and "$1.75" in render_report(rings)
 
-    (graph,) = graph_data(rings)
+    (graph,) = graph_data(rings, newest_first=False)
     requests = [n for n in graph["nodes"] if n["kind"] == "request"]
     assert [n["cost_text"] for n in requests] == ["$0.25", "$0.50"] and graph[
         "cost_text"
     ] == "$1.75"
-    assert render_graph(rings).splitlines()[1].endswith('"first"  $0.25')
+    assert '"first"  $0.25' in render_graph(rings, newest_first=False).splitlines()[1]
 
 
 def test_other_agents_get_a_marked_estimate_from_sizes(tmp_path):
     log_path = tmp_path / "rings.jsonl"
     run_hook(_event("UserPromptSubmit", "s1", prompt="dump it"), log_path)
     _call(log_path, "npm ls --all", "t1", response="x" * 400_000, session="s1")
-    (session,) = summarize(RingLog(log_path).rings())
+    (session,) = summarize(RingLog(log_path).rings(), newest_first=False)
     request = session["requests"][0]
     assert request["cost"]["exact"] is False and request["cost_text"].startswith("~$")
     assert 0.25 < request["cost"]["usd"] < 0.40

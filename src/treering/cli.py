@@ -157,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     sm.add_argument("--run", help="only this session id")
     sm.add_argument("--last", type=int, default=3, help="most recent sessions to show (0: all)")
     sm.add_argument("--json", action="store_true", help="machine-readable output")
+    sm.add_argument("--oldest-first", action="store_true", help="oldest at the top")
 
     g = sub.add_parser("graph", help="each session as a git-style tree; trouble spots stand out")
     g.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
@@ -164,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--run", help="only this session id")
     g.add_argument("--last", type=int, default=2, help="most recent sessions to show (0: all)")
     g.add_argument("--json", action="store_true", help="machine-readable output")
+    g.add_argument("--oldest-first", action="store_true", help="oldest at the top")
 
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
     sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
@@ -255,14 +257,16 @@ def main(argv: list[str] | None = None) -> int:
             integrity = {"chain_ok": ok, "tampered_at": at, "rings": len(log)}
             scope = (log.rings(), args.days, args.run, args.last)
             if args.json:
-                print(json.dumps(graph_data(*scope, integrity)))
+                print(json.dumps(graph_data(*scope, integrity, not args.oldest_first)))
             else:
-                print(render_graph(*scope, sys.stdout.isatty(), integrity))
+                colour = sys.stdout.isatty()
+                print(render_graph(*scope, colour, integrity, not args.oldest_first))
             return 0
         if args.cmd == "summary":
             from treering.summary import render_summary, summarize
 
-            sessions = summarize(RingLog(args.path).rings(), args.days, args.run, args.last)
+            scope = (RingLog(args.path).rings(), args.days, args.run, args.last)
+            sessions = summarize(*scope, not args.oldest_first)
             print(json.dumps(sessions, indent=2) if args.json else render_summary(sessions))
             return 0
         if args.cmd == "report":

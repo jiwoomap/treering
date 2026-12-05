@@ -36,6 +36,7 @@ CURSOR_EVENTS = {
     "subagentStart": "SubagentStart",
     "subagentStop": "SubagentStop",
 }
+OPENCODE_SESSION_PREFIX = "ses_"
 DEDUPE_WINDOW = 40
 DEDUPE_SECONDS = 2
 EXIT_CODE_KEYS = ("exitCode", "exit_code", "returncode")
@@ -197,6 +198,9 @@ def run_hook(
         "input_bytes": _byte_size(tool_input),
     }
 
+    session = str(payload[RUN_ID] or "")
+    if payload["module"] == "claude-code" and session.startswith(OPENCODE_SESSION_PREFIX):
+        payload["module"] = "opencode"
     duration = event.get("duration_ms", event.get("duration"))
     if isinstance(duration, int | float):
         payload["duration_ms"] = duration

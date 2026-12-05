@@ -38,7 +38,7 @@ def _log(tmp_path):
 
 
 def test_requests_group_calls_with_outcomes_and_flags(tmp_path):
-    (session,) = summarize(RingLog(_log(tmp_path)).rings())
+    (session,) = summarize(RingLog(_log(tmp_path)).rings(), newest_first=False)
     first, second = session["requests"]
     assert (session["agent"], session["run"]) == ("claude-code", "s1")
     assert first["prompt"] == "fix the login bug" and first["calls"] == 5
@@ -56,7 +56,7 @@ def test_requests_group_calls_with_outcomes_and_flags(tmp_path):
 
 
 def test_rendered_summary_reads_like_a_story(tmp_path):
-    text = render_summary(summarize(RingLog(_log(tmp_path)).rings()))
+    text = render_summary(summarize(RingLog(_log(tmp_path)).rings(), newest_first=False))
     lines = [line.strip() for line in text.splitlines()]
     assert lines[0].startswith("claude-code session s1 ·") and lines[0].endswith("2 requests")
     assert any(line.startswith('1. "fix the login bug"') and "5 calls" in line for line in lines)
@@ -69,7 +69,7 @@ def test_rendered_summary_reads_like_a_story(tmp_path):
 def test_calls_without_a_recorded_request_still_show(tmp_path):
     log_path = tmp_path / "rings.jsonl"
     _call(log_path, "Bash", {"command": "ls"}, None, response='{"exitCode":2}')
-    (session,) = summarize(RingLog(log_path).rings())
+    (session,) = summarize(RingLog(log_path).rings(), newest_first=False)
     assert session["requests"][0]["prompt"] is None
     assert session["requests"][0]["ran"][0]["results"] == ["failed"]
     assert "(no request recorded)" in render_summary([session])
@@ -87,7 +87,7 @@ def test_cursor_prompt_and_failure_events(tmp_path):
     run_hook(base | call | {"hook_event_name": "preToolUse"}, log_path)
     failure = {"hook_event_name": "postToolUseFailure", "error_message": "timeout"}
     run_hook(base | call | failure, log_path)
-    (session,) = summarize(RingLog(log_path).rings())
+    (session,) = summarize(RingLog(log_path).rings(), newest_first=False)
     request = session["requests"][0]
     assert (session["agent"], request["prompt"]) == ("cursor", "run tests")
     assert request["ran"] == [{"command": "npm test", "count": 1, "results": ["failed"]}]
@@ -95,7 +95,7 @@ def test_cursor_prompt_and_failure_events(tmp_path):
 
 def test_cli_summary_json_and_init_registers_the_new_events(tmp_path, capsys):
     assert cli.main(["summary", str(_log(tmp_path)), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)[0]["requests"][1]["prompt"] == "push it"
+    assert json.loads(capsys.readouterr().out)[0]["requests"][0]["prompt"] == "push it"
 
     home, cwd = tmp_path / "home", tmp_path / "proj"
     home.mkdir()

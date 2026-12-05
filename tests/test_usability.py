@@ -60,3 +60,25 @@ def test_keygen_creates_the_log_directory(tmp_path, capsys, monkeypatch):
     log_path = tmp_path / "missing" / "dir" / "rings.jsonl"
     assert cli.main(["keygen", str(log_path)]) == 0
     assert (log_path.parent / "rings.jsonl.key").exists()
+
+
+def test_opencode_sessions_are_named_opencode_even_when_they_arrive_as_claude_code(tmp_path):
+    from treering.graph import graph_data
+    from treering.hook import run_hook
+    from treering.summary import summarize
+
+    log_path = tmp_path / "rings.jsonl"
+    for session in ("ses_abc123", "3f2a-uuid"):
+        event = {
+            "session_id": session,
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"},
+            "tool_use_id": session,
+            "cwd": "/tmp",
+        }
+        run_hook(event, log_path)
+    rings = RingLog(log_path).rings()
+    assert [r.module for r in rings] == ["opencode", "claude-code"]
+    assert [s["agent"] for s in summarize(rings, newest_first=False)] == ["opencode", "claude-code"]
+    assert [s["agent"] for s in graph_data(rings)] == ["claude-code", "opencode"]

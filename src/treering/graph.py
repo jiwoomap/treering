@@ -2,16 +2,35 @@
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from treering.policy import DEFAULT_RULES, SHELL_TOOLS
+from treering.policy import DEFAULT_RULES, READ_TOOLS, SHELL_TOOLS
 from treering.ringlog import Ring
-from treering.summary import NO_PROMPT, _clock, _result_key, summarize
+from treering.summary import (
+    BIG_OUTPUT_BYTES,
+    FAILURE_STREAK,
+    NO_PROMPT,
+    REPEATS,
+    SLOW_SECONDS,
+    _clock,
+    _result_key,
+    _size,
+    agent_of,
+    summarize,
+)
 
 WIDTH = 52
-STYLES = {"prompt": "1;36", "ask": "1;33", "deny": "1;31", "fail": "31", "ok": "32", "dim": "2"}
+STYLES = {
+    "prompt": "1;36",
+    "ask": "1;33",
+    "deny": "1;31",
+    "fail": "31",
+    "ok": "32",
+    "dim": "2",
+    "waste": "38;5;208",
+}
 MAIN = "│ "
 BRANCH = "│ │ "
 Node = dict[str, Any]
@@ -62,11 +81,44 @@ def _call_node(ring: Ring, result: dict[str, Any], lane: int) -> Node:
     }
 
 
+def _took_seconds(ring: Ring, result: dict[str, Any]) -> float:
+    if isinstance(result.get("duration_ms"), int | float):
+        return result["duration_ms"] / 1000
+    try:
+        gap = datetime.fromisoformat(str(result.get("ts"))) - datetime.fromisoformat(ring.ts)
+    except ValueError:
+        return 0.0
+    return gap.total_seconds()
+
+
+def _call_waste(
+    ring: Ring, result: dict[str, Any], repeats: Counter[str], failures: int
+) -> list[str]:
+    tags = []
+    tool = ring.action.removeprefix("tool:").lower()
+    if tool in READ_TOOLS or tool in SHELL_TOOLS:
+        same = str(ring.payload.get("input_hash") or ring.payload.get("summary"))
+        repeats[same] += 1
+        if repeats[same] >= REPEATS:
+            tags.append(f"same call ×{repeats[same]}")
+    if failures >= FAILURE_STREAK:
+        tags.append(f"{failures} failures in a row")
+    size = result.get("output_bytes")
+    if isinstance(size, int) and size >= BIG_OUTPUT_BYTES:
+        tags.append(f"{_size(size)} output")
+    seconds = _took_seconds(ring, result)
+    if seconds >= SLOW_SECONDS:
+        tags.append(f"took {round(seconds)} s")
+    return tags
+
+
 def session_nodes(
     rings: list[Ring], results: dict[tuple[Any, ...], deque[dict[str, Any]]]
 ) -> list[Node]:
     nodes: list[Node] = []
     open_subagents = 0
+    repeats: Counter[str] = Counter()
+    failures = 0
 
     def open_branch(name: str) -> None:
         nonlocal open_subagents
@@ -78,6 +130,8 @@ def session_nodes(
         if ring.action == "prompt":
             request = {"kind": "request", "lane": 0, "time": _clock(ring.ts), "text": _label(ring)}
             nodes.append(request | _ring_fields(ring))
+            repeats.clear()
+            failures = 0
             continue
         if not nodes:
             nodes.append({"kind": "request", "lane": 0, "time": "", "text": ""})
@@ -94,10 +148,41 @@ def session_nodes(
                 open_branch(str(ring.payload.get("agent_type", "")))
             pending = results.get(_result_key(ring))
             result = pending.popleft() if pending else {}
-            nodes.append(_call_node(ring, result, 1 if in_subagent else 0))
+            failures = failures + 1 if result.get("ok") is False else 0
+            node = _call_node(ring, result, 1 if in_subagent else 0)
+            node["waste"] = _call_waste(ring, result, repeats, failures)
+            nodes.append(node)
     if open_subagents:
         nodes.append({"kind": "close", "lane": 1, "text": ""})
     return nodes
+
+
+def _newest_first(nodes: list[Node]) -> list[Node]:
+    groups: list[list[Node]] = []
+    for node in nodes:
+        if node["kind"] == "request" or not groups:
+            groups.append([])
+        groups[-1].append(node)
+    out: list[Node] = []
+    for group in reversed(groups):
+        body = group[1:] if group[0]["kind"] == "request" else group
+        labels: list[str] = []
+        titles: dict[int, str] = {}
+        for index, node in enumerate(body):
+            if node["kind"] == "open":
+                labels.append(node["text"])
+            elif node["kind"] == "close":
+                titles[index] = labels.pop() if labels else "subagent"
+        flipped = []
+        for index in range(len(body) - 1, -1, -1):
+            node = body[index]
+            if node["kind"] == "close":
+                node = {**node, "kind": "open", "text": titles[index]}
+            elif node["kind"] == "open":
+                node = {**node, "kind": "close", "text": ""}
+            flipped.append(node)
+        out += group[: len(group) - len(body)] + flipped
+    return out
 
 
 def _with_costs(nodes: list[Node], priced: dict[str, Any] | None) -> list[Node]:
@@ -108,6 +193,7 @@ def _with_costs(nodes: list[Node], priced: dict[str, Any] | None) -> list[Node]:
         request = next(requests, None) or {}
         node["cost"] = request.get("cost")
         node["cost_text"] = request.get("cost_text", "")
+        node["waste"] = request.get("waste", [])
     return nodes
 
 
@@ -117,6 +203,7 @@ def graph_data(
     run: str | None = None,
     last: int = 2,
     integrity: dict[str, Any] | None = None,
+    newest_first: bool = True,
 ) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
@@ -126,11 +213,11 @@ def graph_data(
         if ring.action.startswith("result:"):
             results[_result_key(ring)].append(ring.payload)
         sessions.setdefault(ring.run_id, []).append(ring)
-    priced = {s["run"]: s for s in summarize(rings, 0, run, last=0)}
+    priced = {s["run"]: s for s in summarize(rings, 0, run, last=0, newest_first=False)}
     ordered = sorted(sessions.values(), key=lambda session: session[-1].ts)
-    return [
+    shown = [
         {
-            "agent": s[0].module,
+            "agent": agent_of(s[0]),
             "run": s[0].run_id,
             "start": s[0].ts,
             "end": s[-1].ts,
@@ -142,6 +229,11 @@ def graph_data(
         }
         for s in (ordered[-last:] if last else ordered)
     ]
+    if newest_first:
+        for session in shown:
+            session["nodes"] = _newest_first(session["nodes"])
+        shown.reverse()
+    return shown
 
 
 def seal_label(session: dict[str, Any]) -> str:
@@ -156,6 +248,8 @@ def _node_line(node: Node, color: bool) -> str:
     if kind == "request":
         quoted = f'{node["time"]}  "{_clip(node["text"], WIDTH + 12)}"'
         cost = f"  {node['cost_text']}" if node.get("cost_text") else ""
+        if node.get("waste"):
+            cost += "  " + _paint(f"↯ {len(node['waste'])} waste", "waste", color)
         return f"{_paint('●', 'prompt', color)} {quoted if node['time'] else NO_PROMPT}{cost}"
     if kind == "open":
         return f"{MAIN}├─╮ {node['text']}"
@@ -173,6 +267,7 @@ def _node_line(node: Node, color: bool) -> str:
         notes.append(_paint("✗ failed", "fail", color))
     elif node["ok"] and node["shell"]:
         notes.append(_paint("✓", "ok", color))
+    notes += [_paint(f"↯ {tag}", "waste", color) for tag in node.get("waste", [])]
     body = f"{node['tool']:<8} {_clip(node['text'], WIDTH)}"
     if notes:
         body = f"{body:<{WIDTH + 9}}  {'  '.join(notes)}"
@@ -186,8 +281,9 @@ def render_graph(
     last: int = 2,
     color: bool = False,
     integrity: dict[str, Any] | None = None,
+    newest_first: bool = True,
 ) -> str:
-    sessions = graph_data(rings, days, run, last, integrity)
+    sessions = graph_data(rings, days, run, last, integrity, newest_first)
     if not sessions:
         return "no sessions recorded in this window"
     blocks = []

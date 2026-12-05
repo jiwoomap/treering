@@ -158,7 +158,7 @@ function costChip(item) {
 
 function rowText(node) {
   if (node.kind === "request") {
-    const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(no request recorded)";
+    const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(earlier request, not recorded)";
     const wasted = node.waste && node.waste.length ? `<span class="wastechip">↯ ${node.waste.length}</span>` : "";
     const chips = wasted || node.cost_text ? `<span class="chips right">${wasted}${costChip(node)}</span>` : "";
     return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>${chips}`;
@@ -228,6 +228,9 @@ function rowTip(node) {
     }
   } else if (node.text) {
     lines.push(`<div>${escapeHtml(node.text)}</div>`);
+  }
+  if (lines.length && node.stored) {
+    lines.push('<div class="muted ring">request text read from the agent\'s own history; it is not part of the sealed record</div>');
   }
   if (lines.length && node.seq !== undefined) {
     const state = node.sealed ? `${LOCK} sealed ring` : `${UNLOCK} unsealed ring`;
@@ -415,7 +418,7 @@ class SummaryProvider {
     if (node.kind === "request") {
       const r = node.request;
       const flags = r.flagged.length;
-      const item = new vscode.TreeItem(r.prompt || "(no request recorded)", node.open || flags ? Expanded : Collapsed);
+      const item = new vscode.TreeItem(r.prompt || "(earlier request, not recorded)", node.open || flags ? Expanded : Collapsed);
       const wasted =
         (r.cost_text ? ` · ${r.cost_text}` : "") + (r.waste && r.waste.length ? ` · ${r.waste.length} waste` : "");
       item.description = `${plural(r.calls, "call")}${flags ? ` · ${flags} flagged` : ""}${wasted}`;

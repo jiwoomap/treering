@@ -91,14 +91,16 @@ def render_report(rings: list[Ring], days: int = 7, run: str | None = None) -> s
         lines.append(f"  {'spend (API-equivalent)':<32}{money(total):>9}")
         costly = [r for s in sessions for r in s["requests"] if r["cost"]]
         for request in sorted(costly, key=lambda r: -r["cost"]["usd"])[:3]:
-            prompt = " ".join((request["prompt"] or "(no request recorded)").split())
+            prompt = " ".join((request["prompt"] or "(earlier request, not recorded)").split())
             lines.append(f"      {request['cost_text']:>9}  {prompt[:EXAMPLE_LIMIT]}")
     wasteful = [
         request for session in sessions for request in session["requests"] if request["waste"]
     ]
     row("requests with waste", len(wasteful))
     for request in sorted(wasteful, key=lambda r: -len(r["waste"]))[:TOP]:
-        prompt = " ".join((request["prompt"] or "(no request recorded)").split())[:EXAMPLE_LIMIT]
+        prompt = " ".join((request["prompt"] or "(earlier request, not recorded)").split())[
+            :EXAMPLE_LIMIT
+        ]
         lines.append(f'      "{prompt}"')
         lines.append(f"          {' · '.join(request['waste'])}")
     lines.append("rings already written are sealed: `treering verify` exposes any later edit")

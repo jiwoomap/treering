@@ -6,12 +6,14 @@ from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from treering.cost import BIG_CONTEXT_TOKENS, money, price_session
+from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_session
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
-from treering.ringlog import Ring
+from treering.ringlog import RUN_ID, TS, Ring
 
 SHOWN = 3
-NO_PROMPT = "(no request recorded)"
+RAN_WIDTH = 90
+STORED_PROMPT_LIMIT = 200
+NO_PROMPT = "(earlier request, not recorded)"
 REPEATS = 3
 FAILURE_STREAK = 3
 BIG_OUTPUT_BYTES = 50_000
@@ -26,6 +28,32 @@ def agent_of(ring: Ring) -> str:
     if ring.module == "claude-code" and str(ring.run_id or "").startswith("ses_"):
         return "opencode"
     return ring.module
+
+
+def with_stored_requests(rings: list[Ring]) -> list[Ring]:
+    by_run: dict[str | None, list[Ring]] = defaultdict(list)
+    for ring in rings:
+        by_run[ring.run_id].append(ring)
+    extra: list[Ring] = []
+    for run, group in by_run.items():
+        if agent_of(group[0]) != "opencode" or any(r.action == "prompt" for r in group):
+            continue
+        prompts = opencode_prompts(run)
+        began = _ms(group[0].ts)
+        kept = [p for p in prompts if p[0] <= began][-1:] + [p for p in prompts if p[0] > began]
+        for created, text in kept:
+            payload = {
+                TS: datetime.fromtimestamp(created / 1000, UTC).isoformat(),
+                RUN_ID: run,
+                "module": "opencode",
+                "action": "prompt",
+                "summary": text[:STORED_PROMPT_LIMIT],
+                "stored": True,
+            }
+            extra.append(Ring(-1, "", "", payload, None))
+    if not extra:
+        return rings
+    return sorted(rings + extra, key=lambda ring: _ms(ring.ts))
 
 
 def _result_key(ring: Ring) -> tuple[Any, ...]:
@@ -47,6 +75,7 @@ def _new_request(prompt: str | None, ts: str) -> dict[str, Any]:
         "flagged": [],
         "waste": [],
         "_calls": [],
+        "_subagents": set(),
     }
 
 
@@ -190,6 +219,7 @@ def summarize(
 ) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
+    rings = with_stored_requests(rings)
 
     results: dict[tuple[Any, ...], deque[Ring]] = defaultdict(deque)
     for ring in rings:
@@ -214,16 +244,22 @@ def summarize(
         if ring.action.startswith("tool:"):
             pending = results.get(_result_key(ring))
             _add_call(request, ring, pending.popleft() if pending else None)
+            sub_id = ring.payload.get("child_run") or ring.payload.get("agent_id")
+            if sub_id:
+                request["_subagents"].add(str(sub_id))
         elif ring.action == "event:SubagentStart":
             request["subagents"] += 1
 
     for session in sessions.values():
         price_session(session)
         for request in session["requests"]:
+            if not request["subagents"] and request["_subagents"]:
+                request["subagents"] = len(request["_subagents"])
             request["waste"] = find_waste(request)
             request["cost_text"] = money(request["cost"])
             request["marks"] = find_marks(request)
             del request["_calls"]
+            del request["_subagents"]
             request["lines"] = [list(line) for line in request_lines(request)]
             del request["marks"]
         session["cost_text"] = money(session["cost"])
@@ -264,7 +300,10 @@ def _some(items: list[str]) -> str:
 def _ran(run: dict[str, Any]) -> str:
     times = f" ×{run['count']}" if run["count"] > 1 else ""
     results = f" ({', '.join(run['results'])})" if run["results"] else ""
-    return f"{run['command']}{times}{results}"
+    command = " ".join(run["command"].split())
+    if len(command) > RAN_WIDTH:
+        command = command[: RAN_WIDTH - 1] + "…"
+    return f"{command}{times}{results}"
 
 
 def request_lines(request: dict[str, Any]) -> list[tuple[str, str, str]]:

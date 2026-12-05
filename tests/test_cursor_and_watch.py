@@ -128,3 +128,172 @@ def test_timeline_hides_noise_and_shortens_hashes(tmp_path):
     assert "tool_use_id" not in line and "cwd=" not in line
     assert line.index("decision=ask") < line.index("summary=.env") < line.index("input_hash=")
     assert len(line.split("input_hash=")[1].split()[0]) == 12
+
+
+def test_cursor_subagents_are_linked_to_their_parent_and_drawn_as_a_branch(tmp_path):
+    from treering.graph import render_graph
+
+    log_path = tmp_path / "rings.jsonl"
+    base = {"conversation_id": "conv-1", "cwd": CWD}
+    run_hook(base | {"hook_event_name": "beforeSubmitPrompt", "prompt": "look around"}, log_path)
+    start = {
+        "hook_event_name": "subagentStart",
+        "conversation_id": "child-9",
+        "parent_conversation_id": "conv-1",
+        "subagent_id": "sub-1",
+        "subagent_type": "explore",
+        "task": "Explore the\nauthentication flow",
+        "cwd": CWD,
+    }
+    run_hook(start, log_path)
+    inside = base | {
+        "hook_event_name": "preToolUse",
+        "tool_name": "Grep",
+        "tool_input": {"pattern": "token"},
+        "tool_use_id": "g1",
+        "parent_tool_call_id": "task-1",
+    }
+    run_hook(inside, log_path)
+    stop = {
+        "hook_event_name": "subagentStop",
+        "parent_agent_id": "conv-1",
+        "subagent_type": "explore",
+    }
+    run_hook(stop | {"cwd": CWD, "status": "completed"}, log_path)
+
+    rings = RingLog(log_path).rings()
+    assert {r.run_id for r in rings} == {"conv-1"} and {r.module for r in rings} == {"cursor"}
+    started = rings[1]
+    assert started.action == "event:SubagentStart"
+    assert started.payload["summary"] == "explore: Explore the authentication flow"
+    assert rings[2].payload["agent_id"] == "task-1"
+    lines = [" ".join(line.split()) for line in render_graph(rings).splitlines()]
+    assert lines[2:5] == [
+        "│ ├─╮ subagent explore: Explore the authentication flow",
+        "│ │ ○ Grep token",
+        "│ ├─╯",
+    ]
+
+
+def test_cursor_subagent_calls_under_their_own_conversation_id_join_the_parent(tmp_path):
+    from treering.graph import render_graph
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        {"hook_event_name": "beforeSubmitPrompt", "conversation_id": "conv-1", "prompt": "dig"},
+        log_path,
+    )
+    start = {
+        "hook_event_name": "subagentStart",
+        "conversation_id": "child-9",
+        "parent_conversation_id": "conv-1",
+        "subagent_id": "sub-1",
+        "subagent_type": "explore",
+    }
+    run_hook(start, log_path)
+    inside = {
+        "hook_event_name": "preToolUse",
+        "conversation_id": "child-9",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "src/a.py"},
+        "tool_use_id": "r1",
+        "cwd": CWD,
+    }
+    run_hook(inside, log_path)
+    stop = {
+        "hook_event_name": "subagentStop",
+        "parent_agent_id": "conv-1",
+        "subagent_type": "explore",
+    }
+    run_hook(stop | {"child_conversation_id": "child-9"}, log_path)
+
+    rings = RingLog(log_path).rings()
+    assert {r.run_id for r in rings} == {"conv-1"}
+    assert rings[2].payload["agent_id"] == "sub-1" and rings[2].payload["agent_type"] == "explore"
+    lines = [" ".join(line.split()) for line in render_graph(rings).splitlines()]
+    assert lines[2:5] == ["│ ├─╮ subagent explore", "│ │ ○ Read src/a.py", "│ ├─╯"]
+
+
+def test_cursor_subagent_tools_without_parent_tool_call_id_and_db_lineage(tmp_path, monkeypatch):
+    import sqlite3
+
+    from treering.graph import render_graph
+    from treering.summary import summarize
+
+    db = tmp_path / "state.vscdb"
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "create table composerHeaders (composerId text primary key, isSubagent integer, "
+        "subagentTypeName text, value text)"
+    )
+    connection.execute(
+        "insert into composerHeaders values (?, 1, ?, ?)",
+        (
+            "child-9",
+            "cursor-guide",
+            json.dumps(
+                {
+                    "name": "Check docs",
+                    "subagentInfo": {
+                        "parentComposerId": "conv-1",
+                        "rootParentConversationId": "conv-1",
+                        "subagentTypeName": "cursor-guide",
+                    },
+                }
+            ),
+        ),
+    )
+    connection.commit()
+    connection.close()
+    monkeypatch.setenv("TREERING_CURSOR_DB", str(db))
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        {"hook_event_name": "beforeSubmitPrompt", "conversation_id": "conv-1", "prompt": "help"},
+        log_path,
+    )
+    child_prompt = run_hook(
+        {"hook_event_name": "beforeSubmitPrompt", "conversation_id": "child-9", "prompt": "hidden"},
+        log_path,
+    )
+    assert json.loads(child_prompt.stdout) == {"continue": True}
+    run_hook(
+        {
+            "hook_event_name": "preToolUse",
+            "conversation_id": "child-9",
+            "parent_conversation_id": "conv-1",
+            "tool_name": "WebSearch",
+            "tool_input": {"search_term": "cursor hooks"},
+            "tool_use_id": "w1",
+            "cwd": CWD,
+        },
+        log_path,
+    )
+    run_hook(
+        {
+            "hook_event_name": "preToolUse",
+            "conversation_id": "child-9",
+            "tool_name": "WebFetch",
+            "tool_input": {"url": "https://cursor.com/docs"},
+            "tool_use_id": "w2",
+            "cwd": CWD,
+        },
+        log_path,
+    )
+
+    rings = RingLog(log_path).rings()
+    assert [r.action for r in rings] == ["prompt", "tool:WebSearch", "tool:WebFetch"]
+    assert {r.run_id for r in rings} == {"conv-1"}
+    assert all(r.payload.get("agent_id") == "child-9" for r in rings[1:])
+    assert all(r.payload.get("agent_type") == "cursor-guide: Check docs" for r in rings[1:])
+    lines = [
+        " ".join(line.split()) for line in render_graph(rings, newest_first=False).splitlines()
+    ]
+    assert lines[2:] == [
+        "│ ├─╮ subagent cursor-guide: Check docs",
+        '│ │ ○ WebSearch {"search_term":"cursor hooks"}',
+        "│ │ ○ WebFetch https://cursor.com/docs",
+        "│ ├─╯",
+    ]
+    (session,) = summarize(rings, newest_first=False)
+    assert session["requests"][0]["subagents"] == 1

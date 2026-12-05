@@ -19,6 +19,7 @@ from treering.summary import (
     _size,
     agent_of,
     summarize,
+    with_stored_requests,
 )
 
 WIDTH = 52
@@ -52,6 +53,8 @@ def _label(ring: Ring) -> str:
 
 
 def _ring_fields(ring: Ring) -> Node:
+    if ring.seq < 0:
+        return {"stored": True}
     return {"seq": ring.seq, "sealed": bool(ring.seal), "hash": ring.hash[:12]}
 
 
@@ -128,6 +131,9 @@ def session_nodes(
 
     for ring in rings:
         if ring.action == "prompt":
+            if open_subagents:
+                nodes.append({"kind": "close", "lane": 1, "text": ""})
+                open_subagents = 0
             request = {"kind": "request", "lane": 0, "time": _clock(ring.ts), "text": _label(ring)}
             nodes.append(request | _ring_fields(ring))
             repeats.clear()
@@ -143,7 +149,7 @@ def session_nodes(
                 if not open_subagents:
                     nodes.append({"kind": "close", "lane": 1, "text": ""})
         elif ring.action.startswith("tool:"):
-            in_subagent = bool(ring.payload.get("agent_id"))
+            in_subagent = bool(ring.payload.get("agent_id") or ring.payload.get("child_run"))
             if in_subagent and not open_subagents:
                 open_branch(str(ring.payload.get("agent_type", "")))
             pending = results.get(_result_key(ring))
@@ -207,6 +213,7 @@ def graph_data(
 ) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
+    rings = with_stored_requests(rings)
     results: dict[tuple[Any, ...], deque[dict[str, Any]]] = defaultdict(deque)
     sessions: dict[str | None, list[Ring]] = {}
     for ring in rings:
@@ -221,7 +228,7 @@ def graph_data(
             "run": s[0].run_id,
             "start": s[0].ts,
             "end": s[-1].ts,
-            "sealed": all(bool(r.seal) for r in s),
+            "sealed": all(bool(r.seal) for r in s if r.seq >= 0),
             "integrity": integrity or {},
             "nodes": _with_costs(session_nodes(s, results), priced.get(s[0].run_id)),
             "cost": (priced.get(s[0].run_id) or {}).get("cost"),

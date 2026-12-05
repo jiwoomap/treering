@@ -65,7 +65,7 @@ def test_graph_handles_missing_requests_unclosed_branches_and_colour(tmp_path):
         for line in render_graph(RingLog(log_path).rings(), newest_first=False).splitlines()
     ]
     assert lines[1:] == [
-        "● (no request recorded)",
+        "● (earlier request, not recorded)",
         "│ ├─╮ subagent general",
         "│ │ ○ Bash ls",
         "│ ├─╯",
@@ -107,3 +107,31 @@ def test_graph_shows_whether_rings_are_sealed_or_tampered(tmp_path):
         .splitlines()[0]
         .endswith("⚠ TAMPERED at ring 1")
     )
+
+
+def test_graph_closes_unclosed_subagent_before_next_prompt_and_accepts_child_run(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_event("UserPromptSubmit", prompt="first"), log_path)
+    run_hook(
+        _event(
+            "PreToolUse",
+            tool_name="WebFetch",
+            tool_input={"url": "https://example.com"},
+            tool_use_id="c1",
+            child_run="child-1",
+            agent_type="cursor-guide",
+        ),
+        log_path,
+    )
+    run_hook(_event("UserPromptSubmit", prompt="second"), log_path)
+    _call(log_path, "Read", {"file_path": "a.py"}, "c2")
+
+    lines = [
+        " ".join(line.split())
+        for line in render_graph(RingLog(log_path).rings(), newest_first=False).splitlines()
+    ]
+    close_idx = lines.index("│ ├─╯")
+    second_idx = next(i for i, line in enumerate(lines) if line.endswith('"second"'))
+    assert "│ │ ○ WebFetch https://example.com" in lines[:close_idx]
+    assert close_idx < second_idx
+    assert lines[second_idx + 1] == "│ ○ Read a.py"

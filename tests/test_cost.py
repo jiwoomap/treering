@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import time
 from datetime import datetime
 
 from treering import cost
@@ -51,6 +52,7 @@ def test_opencode_sessions_use_the_agents_own_figures(tmp_path, monkeypatch):
     log_path = tmp_path / "rings.jsonl"
     run_hook(_event("UserPromptSubmit", prompt="first"), log_path)
     _call(log_path, "ls", "t1")
+    time.sleep(0.005)
     run_hook(_event("UserPromptSubmit", prompt="second") | {"prompt": "second"}, log_path)
     _call(log_path, "pwd", "t2")
     rings = RingLog(log_path).rings()
@@ -101,3 +103,206 @@ def test_no_figure_when_nothing_is_known(tmp_path):
     broken = tmp_path / "broken.db"
     broken.write_text("not a database")
     assert cost.opencode_turns("ses_x", broken) == []
+
+
+def _opencode_sessions(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
+    connection.execute("create table if not exists session (id text, parent_id text, title text)")
+    connection.executemany("insert into session values (?, ?, ?)", rows)
+    connection.commit()
+    connection.close()
+
+
+def test_opencode_child_sessions_become_a_subagent_branch_of_their_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    rows = [("ses_root", None, "main"), ("ses_kid", "ses_root", "explore: find the bug")]
+    _opencode_sessions(cost.opencode_db(), rows + [("ses_grandkid", "ses_kid", "look_at")])
+    assert cost.opencode_lineage("ses_root") is None
+    assert cost.opencode_lineage("ses_kid") == ("ses_root", "explore: find the bug")
+    assert cost.opencode_lineage("ses_grandkid") == ("ses_root", "look_at")
+    assert cost.opencode_lineage("not-opencode") is None
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        _event("UserPromptSubmit", "ses_root", prompt="fix it") | {"agent": "opencode"}, log_path
+    )
+    run_hook(_event("UserPromptSubmit", "ses_kid", prompt="task from the parent"), log_path)
+    run_hook(_event("SubagentStart", "ses_kid") | {"agent": "opencode"}, log_path)
+    call = {"tool_name": "bash", "tool_input": {"command": "ls"}, "tool_use_id": "toolu_1"}
+    run_hook(_event("PreToolUse", "ses_kid", **call) | {"agent": "opencode"}, log_path)
+    twin = call | {"tool_name": "Bash", "tool_input": {"command": "ls", "description": "list"}}
+    run_hook(_event("PreToolUse", "ses_kid", **twin), log_path)
+
+    rings = RingLog(log_path).rings()
+    assert [r.action for r in rings] == ["prompt", "event:SubagentStart", "tool:bash"]
+    assert {r.run_id for r in rings} == {"ses_root"} and {r.module for r in rings} == {"opencode"}
+    assert rings[1].payload["summary"] == "explore: find the bug"
+    assert rings[2].payload["agent_id"] == "ses_kid"
+    lines = [" ".join(line.split()) for line in render_graph(rings).splitlines()]
+    assert lines[2:5] == ["│ ├─╮ subagent explore: find the bug", "│ │ ○ bash ls", "│ ├─╯"]
+
+
+def test_opencode_sessions_without_recorded_requests_take_them_from_its_history(
+    tmp_path, monkeypatch
+):
+    log_path = tmp_path / "rings.jsonl"
+    _call(log_path, "ls", "t1", session="ses_demo")
+    time.sleep(0.005)
+    _call(log_path, "pytest -q", "t2", session="ses_demo")
+    rings = RingLog(log_path).rings()
+    began = _ms(rings[0].ts)
+    middle = _ms(rings[1].ts) + 1
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    db = cost.opencode_db()
+    db.parent.mkdir(parents=True)
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "create table message (id text, session_id text, time_created integer, data text)"
+    )
+    connection.execute(
+        "create table part (id text, message_id text, time_created integer, data text)"
+    )
+    banner = "[analyze-mode]\nANALYSIS MODE. Gather context.\n---\nrun the tests"
+    messages = [
+        ("m0", began - 9000, "user", "an earlier request"),
+        ("m1", began - 500, "user", "list the files"),
+        ("m2", began - 400, "assistant", "sure"),
+        ("m3", middle, "user", banner),
+        ("m4", middle + 1, "user", "<system-reminder>tasks finished</system-reminder>"),
+    ]
+    for message_id, created, role, text in messages:
+        connection.execute(
+            "insert into message values (?, 'ses_demo', ?, ?)",
+            (message_id, created, json.dumps({"role": role})),
+        )
+        part = json.dumps({"type": "text", "text": text})
+        connection.execute(
+            "insert into part values (?, ?, ?, ?)", (f"p{message_id}", message_id, created, part)
+        )
+    connection.commit()
+    connection.close()
+
+    assert [text for _, text in cost.opencode_prompts("ses_demo")] == [
+        "an earlier request",
+        "list the files",
+        "run the tests",
+    ]
+    (session,) = summarize(rings, newest_first=False)
+    assert session["agent"] == "opencode"
+    assert [r["prompt"] for r in session["requests"]] == ["list the files", "run the tests"]
+    assert [r["calls"] for r in session["requests"]] == [1, 1]
+
+    (graph,) = graph_data(rings, newest_first=False)
+    requests = [n for n in graph["nodes"] if n["kind"] == "request"]
+    assert [n["text"] for n in requests] == ["list the files", "run the tests"]
+    assert all(n.get("stored") and "seq" not in n for n in requests)
+    assert "(earlier request, not recorded)" not in render_graph(rings)
+
+
+def test_opencode_child_session_costs_roll_up_to_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        _event("UserPromptSubmit", "ses_root", prompt="audit") | {"agent": "opencode"}, log_path
+    )
+    _call(log_path, "ls", "t1", session="ses_root")
+    rings = RingLog(log_path).rings()
+    start = _ms(rings[0].ts)
+
+    db = cost.opencode_db()
+    _opencode_sessions(
+        db,
+        [
+            ("ses_root", None, "main"),
+            ("ses_kid", "ses_root", "explore"),
+            ("ses_gk", "ses_kid", "deep"),
+        ],
+    )
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "create table message (id text, session_id text, time_created integer, "
+        "time_updated integer, data text)"
+    )
+    for idx, (sid, offset, usd) in enumerate(
+        [("ses_root", 1, 0.20), ("ses_kid", 2, 0.35), ("ses_gk", 3, 0.15)]
+    ):
+        data = {"role": "assistant", "cost": usd, "tokens": {"input": 10, "cache": {"read": 100}}}
+        connection.execute(
+            "insert into message values (?, ?, ?, ?, ?)",
+            (f"m{idx}", sid, start + offset, start + offset, json.dumps(data)),
+        )
+    connection.commit()
+    connection.close()
+
+    (session,) = summarize(rings, newest_first=False)
+    assert session["cost"] == {"usd": 0.7, "exact": True}
+    assert session["requests"][0]["cost"]["usd"] == 0.7
+
+    run_hook(
+        _event(
+            "PreToolUse",
+            "ses_gk",
+            tool_name="read",
+            tool_input={"file_path": "a.py"},
+            tool_use_id="gk1",
+            parent_session_id="ses_kid",
+            agent="opencode",
+        ),
+        log_path,
+    )
+    last = RingLog(log_path).rings()[-1]
+    assert last.run_id == "ses_root" and last.payload["agent_id"] == "ses_gk"
+
+
+def test_cursor_lineage_reads_composer_headers_and_kv_fallback(tmp_path, monkeypatch):
+    db = tmp_path / "state.vscdb"
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "create table composerHeaders (composerId text primary key, isSubagent integer, "
+        "subagentTypeName text, value text)"
+    )
+    connection.execute("create table cursorDiskKV (key text unique, value blob)")
+    headers = [
+        ("root-1", 0, None, json.dumps({"name": "Main chat"})),
+        (
+            "child-1",
+            1,
+            "explore",
+            json.dumps(
+                {
+                    "name": "Find auth bug",
+                    "subagentInfo": {
+                        "parentComposerId": "root-1",
+                        "rootParentConversationId": "root-1",
+                        "subagentTypeName": "explore",
+                    },
+                }
+            ),
+        ),
+        (
+            "nested-1",
+            1,
+            "cursor-guide",
+            json.dumps({"subagentInfo": {"parentComposerId": "child-1"}}),
+        ),
+    ]
+    connection.executemany("insert into composerHeaders values (?, ?, ?, ?)", headers)
+    legacy = {
+        "name": "Legacy worker",
+        "subagentInfo": {"parentComposerId": "root-1", "subagentTypeName": "general"},
+    }
+    connection.execute(
+        "insert into cursorDiskKV values (?, ?)", ("composerData:kv-1", json.dumps(legacy))
+    )
+    connection.commit()
+    connection.close()
+
+    monkeypatch.setenv("TREERING_CURSOR_DB", str(db))
+    assert cost.cursor_lineage("root-1") is None
+    assert cost.cursor_lineage("child-1") == ("root-1", "explore: Find auth bug")
+    assert cost.cursor_lineage("nested-1") == ("root-1", "cursor-guide")
+    assert cost.cursor_lineage("kv-1") == ("root-1", "general: Legacy worker")
+    assert cost.cursor_lineage("unknown") is None
+    assert cost.cursor_lineage("child-1", tmp_path / "missing.vscdb") is None

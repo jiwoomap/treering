@@ -1,10 +1,13 @@
 import io
+import itertools
 import json
 from concurrent.futures import ThreadPoolExecutor
 
 from treering.cli import main
 from treering.hook import run_hook, summarize
 from treering.ringlog import RingLog, generate_root_key, init_key_file
+
+_IDS = itertools.count()
 
 
 def _pre(command="ls", session="sess-1", tool="Bash"):
@@ -13,7 +16,7 @@ def _pre(command="ls", session="sess-1", tool="Bash"):
         "hook_event_name": "PreToolUse",
         "tool_name": tool,
         "tool_input": {"command": command},
-        "tool_use_id": "toolu_1",
+        "tool_use_id": f"toolu_{next(_IDS)}",
         "cwd": "/work",
     }
 

@@ -72,7 +72,7 @@ def test_calls_without_a_recorded_request_still_show(tmp_path):
     (session,) = summarize(RingLog(log_path).rings(), newest_first=False)
     assert session["requests"][0]["prompt"] is None
     assert session["requests"][0]["ran"][0]["results"] == ["failed"]
-    assert "(no request recorded)" in render_summary([session])
+    assert "(earlier request, not recorded)" in render_summary([session])
     assert render_summary([]) == "no sessions recorded in this window"
 
 

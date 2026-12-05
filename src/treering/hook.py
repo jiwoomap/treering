@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from treering.cost import cursor_lineage, opencode_lineage
 from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
 
@@ -38,6 +39,18 @@ CURSOR_EVENTS = {
 }
 OPENCODE_SESSION_PREFIX = "ses_"
 DEDUPE_WINDOW = 40
+DEBUG_ID_KEYS = (
+    "tool_name",
+    "conversation_id",
+    "parent_conversation_id",
+    "parent_agent_id",
+    "child_conversation_id",
+    "subagent_id",
+    "subagent_type",
+    "parent_tool_call_id",
+    "tool_call_id",
+)
+ADOPTION_WINDOW = 2000
 DEDUPE_SECONDS = 2
 EXIT_CODE_KEYS = ("exitCode", "exit_code", "returncode")
 
@@ -117,11 +130,47 @@ def _cursor_permission(decision: str, reason: str) -> str:
     return json.dumps({"permission": "deny", "user_message": reason, "agent_message": reason})
 
 
+def _child_conversation(event: dict[str, Any]) -> str | None:
+    child = event.get("child_conversation_id") or event.get("conversation_id")
+    parent = event.get("parent_conversation_id") or event.get("parent_agent_id")
+    return str(child) if child and parent and child != parent else None
+
+
+def _adopt_by_parent(log: RingLog, payload: dict[str, Any]) -> None:
+    run_id = payload.get(RUN_ID)
+    agent_id = payload.get("agent_id")
+    for ring in reversed(log.rings()[-ADOPTION_WINDOW:]):
+        if ring.payload.get("child_run") == run_id or (
+            agent_id and ring.payload.get("agent_id") == agent_id and ring.run_id != run_id
+        ):
+            payload[RUN_ID] = ring.run_id
+            payload.setdefault(
+                "agent_id",
+                ring.payload.get("agent_id") or ring.payload.get("child_run") or run_id,
+            )
+            if ring.payload.get("agent_type"):
+                payload.setdefault("agent_type", ring.payload["agent_type"])
+            return
+
+
 def _from_cursor(event: dict[str, Any]) -> dict[str, Any]:
+    child = _child_conversation(event)
     return event | {
         "agent": "cursor",
         "hook_event_name": CURSOR_EVENTS[event["hook_event_name"]],
-        "session_id": event.get("conversation_id"),
+        "session_id": (
+            event.get("parent_conversation_id")
+            or event.get("parent_agent_id")
+            or event.get("conversation_id")
+        ),
+        "agent_id": (
+            event.get("subagent_id")
+            or event.get("parent_tool_call_id")
+            or event.get("agent_id")
+            or child
+        ),
+        "agent_type": event.get("subagent_type") or event.get("agent_type"),
+        "child_run": child,
         "tool_response": event.get("tool_output", event.get("tool_response")),
         "error": event.get("error_message", event.get("error")),
     }
@@ -155,10 +204,9 @@ def _already_recorded(log: RingLog, payload: dict[str, Any]) -> bool:
     same = [r for r in recent if r.action == payload["action"] and r.run_id == payload.get(RUN_ID)]
     use_id = payload.get("tool_use_id")
     if use_id:
+        action = payload["action"].lower()
         return any(
-            r.payload.get("tool_use_id") == use_id
-            and r.payload.get("input_hash") == payload.get("input_hash")
-            for r in same
+            r.payload.get("tool_use_id") == use_id and r.action.lower() == action for r in recent
         )
     if payload["action"].startswith(("tool:", "result:")):
         return False
@@ -201,10 +249,37 @@ def run_hook(
     session = str(payload[RUN_ID] or "")
     if payload["module"] == "claude-code" and session.startswith(OPENCODE_SESSION_PREFIX):
         payload["module"] = "opencode"
+    lineage = None
+    if payload["module"] == "opencode":
+        lineage = opencode_lineage(session)
+        if event.get("parent_session_id"):
+            parent = str(event["parent_session_id"])
+            top = lineage[0] if lineage else (opencode_lineage(parent) or (parent, ""))[0]
+            title = str(event.get("agent_type") or (lineage or ("", ""))[1])
+            lineage = (top, title)
+    elif payload["module"] == "cursor":
+        if event.get("child_run"):
+            if name == "UserPromptSubmit":
+                return HookResult(json.dumps({"continue": True}), 0)
+            if not event.get("agent_type"):
+                found = cursor_lineage(str(event["child_run"]))
+                if found and found[1]:
+                    event = event | {"agent_type": found[1]}
+        else:
+            lineage = cursor_lineage(session)
+    if lineage:
+        if name == "UserPromptSubmit":
+            return HookResult(json.dumps({"continue": True}) if cursor else None, 0)
+        payload[RUN_ID] = lineage[0]
+        kind = event.get("agent_type") or lineage[1] or "subagent"
+        extra = {"agent_id": event.get("agent_id") or session, "agent_type": kind}
+        if cursor:
+            extra["child_run"] = session
+        event = event | extra
     duration = event.get("duration_ms", event.get("duration"))
     if isinstance(duration, int | float):
         payload["duration_ms"] = duration
-    for key in ("agent_id", "agent_type"):
+    for key in ("agent_id", "agent_type", "child_run"):
         if event.get(key):
             payload[key] = str(event[key])
 
@@ -257,13 +332,27 @@ def run_hook(
     else:
         payload |= {"action": f"event:{name or 'unknown'}"}
         if event.get("agent_type"):
-            payload["summary"] = str(event["agent_type"])
+            task = " ".join(str(event.get("task") or event.get("description") or "").split())
+            label = f"{event['agent_type']}: {task}" if task else str(event["agent_type"])
+            payload["summary"] = label[:SUMMARY_LIMIT]
 
     with _locked(log_path):
         log = RingLog(log_path)
+        if cursor and not payload.get("child_run"):
+            _adopt_by_parent(log, payload)
         if not _already_recorded(log, payload):
             log.append(**payload)
     return HookResult(stdout, 0)
+
+
+def _debug_dump(event: Any) -> None:
+    target = os.environ.get("TREERING_DEBUG_EVENTS")
+    if not target or not isinstance(event, dict):
+        return
+    shape = {"event": event.get("hook_event_name"), "keys": sorted(event)}
+    shape |= {key: str(event[key])[:40] for key in DEBUG_ID_KEYS if event.get(key)}
+    with open(target, "a", encoding="utf-8") as f:
+        f.write(json.dumps(shape) + "\n")
 
 
 def main_from_stdin(
@@ -276,6 +365,7 @@ def main_from_stdin(
 ) -> int:
     try:
         event = json.load(sys.stdin)
+        _debug_dump(event)
         result = run_hook(event, log_path, deny, ask, module, rules, observe)
     except Exception as e:
         print(f"treering hook: {e}", file=sys.stderr)

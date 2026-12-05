@@ -1,16 +1,25 @@
-"""`treering summary`: per request, what the agent read, changed, ran and tripped."""
+"""`treering summary`: per request, what the agent read, changed, ran, tripped and wasted."""
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from treering.cost import BIG_CONTEXT_TOKENS, money, price_session
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import Ring
 
 SHOWN = 3
 NO_PROMPT = "(no request recorded)"
+REPEATS = 3
+FAILURE_STREAK = 3
+BIG_OUTPUT_BYTES = 50_000
+MANY_CALLS = 40
+MANY_SUBAGENTS = 3
+SLOW_SECONDS = 60
+WASTE_SHOWN = 5
+COMMAND_WIDTH = 40
 
 
 def _result_key(ring: Ring) -> tuple[Any, ...]:
@@ -30,6 +39,8 @@ def _new_request(prompt: str | None, ts: str) -> dict[str, Any]:
         "ran": [],
         "subagents": 0,
         "flagged": [],
+        "waste": [],
+        "_calls": [],
     }
 
 
@@ -38,12 +49,37 @@ def _add_unique(items: list[str], value: str) -> None:
         items.append(value)
 
 
-def _add_call(request: dict[str, Any], ring: Ring, ok: bool | None) -> None:
+def _seconds(call: Ring, result: Ring | None) -> float | None:
+    if result is None:
+        return None
+    reported = result.payload.get("duration_ms")
+    if isinstance(reported, int | float):
+        return reported / 1000
+    try:
+        gap = datetime.fromisoformat(result.ts) - datetime.fromisoformat(call.ts)
+    except ValueError:
+        return None
+    return gap.total_seconds()
+
+
+def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
     p = ring.payload
     tool = ring.action.removeprefix("tool:")
     summary = str(p.get("summary", ""))
-    request["calls"] += 1
+    ok = result.payload.get("ok") if result else None
     kind = tool.lower()
+    request["calls"] += 1
+    request["_calls"].append(
+        {
+            "kind": "read" if kind in READ_TOOLS else "shell" if kind in SHELL_TOOLS else "other",
+            "summary": summary,
+            "same": p.get("input_hash") or summary,
+            "ok": ok,
+            "bytes": result.payload.get("output_bytes") if result else None,
+            "in_bytes": p.get("input_bytes"),
+            "seconds": _seconds(ring, result),
+        }
+    )
     if kind in READ_TOOLS:
         _add_unique(request["read"], summary)
     elif kind in WRITE_TOOLS:
@@ -64,16 +100,63 @@ def _add_call(request: dict[str, Any], ring: Ring, ok: bool | None) -> None:
         )
 
 
+def _size(count: int) -> str:
+    if count >= 1_000_000:
+        return f"{count / 1_000_000:.1f} MB"
+    return f"{round(count / 1000)} KB"
+
+
+def _short(command: str) -> str:
+    command = command.replace("\n", " ")
+    if len(command) > COMMAND_WIDTH:
+        command = command[: COMMAND_WIDTH - 1] + "…"
+    return f"`{command}`"
+
+
+def find_waste(request: dict[str, Any]) -> list[str]:
+    calls = request["_calls"]
+    waste: list[str] = []
+    context = (request.get("cost") or {}).get("context") or 0
+    if context >= BIG_CONTEXT_TOKENS:
+        waste.append(f"every turn re-reads {round(context / 1000)}k tokens of context")
+    shown = {c["same"]: c["summary"] for c in calls}
+    for kind, phrase in (("read", "{} read {} times"), ("shell", "{} run {} times")):
+        repeats = Counter(c["same"] for c in calls if c["kind"] == kind and c["summary"])
+        for same, n in repeats.most_common():
+            if n >= REPEATS:
+                name = shown[same] if kind == "read" else _short(shown[same])
+                waste.append(phrase.format(name, n))
+
+    streak = longest = 0
+    for call in calls:
+        streak = streak + 1 if call["ok"] is False else 0
+        longest = max(longest, streak)
+    if longest >= FAILURE_STREAK:
+        waste.append(f"{longest} failed calls in a row")
+
+    big = [c for c in calls if isinstance(c["bytes"], int) and c["bytes"] >= BIG_OUTPUT_BYTES]
+    for call in sorted(big, key=lambda c: -c["bytes"])[:2]:
+        waste.append(f"{_short(call['summary'])} returned {_size(call['bytes'])}")
+    slow = [c for c in calls if c["seconds"] is not None and c["seconds"] >= SLOW_SECONDS]
+    for call in sorted(slow, key=lambda c: -c["seconds"])[:1]:
+        waste.append(f"{_short(call['summary'])} took {round(call['seconds'])} s")
+    if request["prompt"] is not None and request["calls"] >= MANY_CALLS:
+        waste.append(f"{request['calls']} calls for one request")
+    if request["subagents"] >= MANY_SUBAGENTS:
+        waste.append(f"{request['subagents']} subagents")
+    return waste[:WASTE_SHOWN]
+
+
 def summarize(
     rings: list[Ring], days: int = 7, run: str | None = None, last: int = 3
 ) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
 
-    results: dict[tuple[Any, ...], deque[bool | None]] = defaultdict(deque)
+    results: dict[tuple[Any, ...], deque[Ring]] = defaultdict(deque)
     for ring in rings:
         if ring.action.startswith("result:"):
-            results[_result_key(ring)].append(ring.payload.get("ok"))
+            results[_result_key(ring)].append(ring)
 
     sessions: dict[str | None, dict[str, Any]] = {}
     for ring in rings:
@@ -97,8 +180,13 @@ def summarize(
             request["subagents"] += 1
 
     for session in sessions.values():
+        price_session(session)
         for request in session["requests"]:
+            request["waste"] = find_waste(request)
+            request["cost_text"] = money(request["cost"])
+            del request["_calls"]
             request["lines"] = [list(line) for line in request_lines(request)]
+        session["cost_text"] = money(session["cost"])
     ordered = sorted(sessions.values(), key=lambda s: s["end"])
     return ordered[-last:] if last else ordered
 
@@ -136,7 +224,8 @@ def _ran(run: dict[str, Any]) -> str:
 def request_lines(request: dict[str, Any]) -> list[tuple[str, str]]:
     lines: list[tuple[str, str]] = []
     if request["read"]:
-        lines.append(("read", f"{len(request['read'])} files: {_some(request['read'])}"))
+        files = _count(len(request["read"]), "file")
+        lines.append(("read", f"{files}: {_some(request['read'])}"))
     if request["edited"]:
         lines.append(("edited", _some(request["edited"])))
     for run in request["ran"][:SHOWN]:
@@ -147,6 +236,8 @@ def request_lines(request: dict[str, Any]) -> list[tuple[str, str]]:
         lines.append(("spawned", _count(request["subagents"], "subagent")))
     for flag in request["flagged"]:
         lines.append(("flagged", f"{flag['rule']} ({flag['outcome']}): {flag['summary']}"))
+    for waste in request["waste"]:
+        lines.append(("waste", waste))
     return lines
 
 
@@ -157,12 +248,14 @@ def render_summary(sessions: list[dict[str, Any]]) -> str:
     for session in sessions:
         span = f"{_clock(session['start'])}-{_clock(session['end'])}"
         requests = _count(len(session["requests"]), "request")
-        out.append(f"{session['agent']} session {session['run']} · {span} · {requests}")
+        spent = f" · {session['cost_text']}" if session["cost_text"] else ""
+        out.append(f"{session['agent']} session {session['run']} · {span} · {requests}{spent}")
         for number, request in enumerate(session["requests"], 1):
             prompt = f'"{request["prompt"]}"' if request["prompt"] else NO_PROMPT
             took = _minutes(request["start"], request["end"])
             calls = _count(request["calls"], "call")
-            out.append(f"\n{number}. {prompt}  ({took}, {calls})")
+            cost = f", {request['cost_text']}" if request["cost_text"] else ""
+            out.append(f"\n{number}. {prompt}  ({took}, {calls}{cost})")
             out.extend(f"   {label:<8} {text}" for label, text in request_lines(request))
         out.append("")
     return "\n".join(out).rstrip()

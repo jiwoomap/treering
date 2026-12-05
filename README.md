@@ -101,11 +101,33 @@ claude-code session a1b2 · 19:22-19:30 · 2 requests
    edited   src/auth.py
    ran      pytest -q ×2 (failed, ok)
    flagged  dotenv (would ask): .env
+   waste    src/auth.py read 4 times · `npm ls --all` returned 180 KB
 
 2. "push it"  (20 s, 1 call)
    ran      git push -f origin main (ok)
    flagged  force-push (would ask): git push -f origin main
 ```
+
+The `waste` line is about cost. Tokens are spent on what goes into the conversation, so the summary points at the calls that put the most in for the least reason:
+
+| Signal | When |
+|---|---|
+| a file read again and again | the same read 3 or more times in one request |
+| a command run again and again | the same command 3 or more times |
+| a failure loop | 3 or more failed calls in a row |
+| a large output | one call returned 50 KB or more |
+| a slow call | one call took a minute or more |
+| too many calls | 40 or more calls for one request |
+| too many subagents | 3 or more for one request |
+
+`treering report` lists the requests with the most waste for the week. These are signs to look at, not a bill: TreeRing records the size of each output, not token counts or prices.
+
+**Dollars.** Each request and session also carries a cost figure, shown at the end of its line in `summary` and `graph` and as a small chip in the sidebar (grey under $1, amber from $1, red from $5):
+
+- **opencode**: the exact figure. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request. When a long session makes every turn re-read a large context, that shows up as waste too (`every turn re-reads 640k tokens of context`).
+- **Claude Code and Cursor**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Their hooks do not report tokens, so treat it as an order of magnitude. Estimates under $0.05 are not shown.
+
+The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
 
 ### Graph: the session as a git-style tree
 
@@ -210,7 +232,7 @@ One ring per event, written by the hook as it happens:
 
 - **your request**: the first 200 characters of the prompt, and a hash of the whole prompt (Claude Code and Cursor; opencode does not record requests yet)
 - **each tool call**: time, session, agent, tool name, a summary of up to 200 characters (the command, file path, URL or query), a hash of the full input, and the rule decision
-- **each result**: a hash of the output and, when the agent reports it, whether the call succeeded
+- **each result**: a hash of the output, its size in bytes and, when the agent reports it, whether the call succeeded and how long it took
 - **subagents**: when one starts and stops
 
 Not recorded: file contents, command output, the agent's replies or reasoning, network traffic. A secret typed into a command line or a prompt is part of that summary, so treat the log like shell history.

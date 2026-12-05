@@ -59,7 +59,15 @@ class CallsProvider {
   }
 }
 
-const LINE_ICONS = { read: "eye", edited: "edit", ran: "terminal", spawned: "organization", flagged: "warning" };
+const LINE_ICONS = {
+  read: "eye",
+  edited: "edit",
+  ran: "terminal",
+  spawned: "organization",
+  flagged: "warning",
+  waste: "flame",
+};
+const BIG_OUTPUT_BYTES = 50000;
 
 function plural(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -139,10 +147,17 @@ function rowSvg(node, first, last, branchThrough) {
   return `<svg width="46" height="${ROW}" viewBox="0 0 46 ${ROW}">${parts.join("")}</svg>`;
 }
 
+function costChip(item) {
+  if (!item.cost_text) return "";
+  const usd = item.cost ? item.cost.usd : 0;
+  const level = usd >= 5 ? "high" : usd >= 1 ? "mid" : "low";
+  return `<span class="cost ${level}">${escapeHtml(item.cost_text)}</span>`;
+}
+
 function rowText(node) {
   if (node.kind === "request") {
     const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(no request recorded)";
-    return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>`;
+    return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>${costChip(node)}`;
   }
   if (node.kind === "open" || node.kind === "more") return `<span class="sub">${escapeHtml(node.text)}</span>`;
   if (node.kind === "close") return "";
@@ -175,8 +190,19 @@ function sealChip(session) {
 function rowTip(node) {
   const lines = [];
   if (node.kind === "request") {
-    if (!node.time) return "";
-    lines.push(`<div class="muted">request · ${escapeHtml(node.time)}</div>`, `<div>${escapeHtml(node.text)}</div>`);
+    if (!node.time && !node.cost_text) return "";
+    if (node.time) {
+      lines.push(`<div class="muted">request · ${escapeHtml(node.time)}</div>`, `<div>${escapeHtml(node.text)}</div>`);
+    }
+    if (node.cost_text) {
+      const how = node.cost.exact
+        ? "as counted by the agent itself"
+        : "estimated from the size of what went in and out";
+      lines.push(`<div class="ask">cost ${escapeHtml(node.cost_text)} <span class="muted">${how}</span></div>`);
+      if (node.cost.context) {
+        lines.push(`<div class="muted">context re-read each turn: ${Math.round(node.cost.context / 1000)}k tokens</div>`);
+      }
+    }
   } else if (node.kind === "call") {
     const where = node.lane ? " · in subagent" : "";
     lines.push(`<div class="muted">${escapeHtml(node.tool)} · ${escapeHtml(node.time)}${where}</div>`);
@@ -187,6 +213,9 @@ function rowTip(node) {
     }
     if (node.ok === false) lines.push('<div class="deny">✗ failed</div>');
     else if (node.ok) lines.push('<div class="okc">✓ succeeded</div>');
+    if (node.output_bytes >= BIG_OUTPUT_BYTES) {
+      lines.push(`<div class="ask">large output: ${Math.round(node.output_bytes / 1000)} KB went into the conversation</div>`);
+    }
   } else if (node.text) {
     lines.push(`<div>${escapeHtml(node.text)}</div>`);
   }
@@ -214,7 +243,8 @@ function graphHtml(sessions) {
       const tint = node.kind === "call" && node.level ? ` flag-${node.level}` : "";
       return `<div class="row ${node.kind}${tint}">${svg}<div class="cell">${rowText(node)}</div>${rowTip(node)}</div>`;
     });
-    return `<div class="session"><span>${escapeHtml(session.agent)} · ${span}</span>${sealChip(session)}</div>${rows.join("")}`;
+    const chips = `<span class="chips">${costChip(session)}${sealChip(session)}</span>`;
+    return `<div class="session"><span>${escapeHtml(session.agent)} · ${span}</span>${chips}</div>${rows.join("")}`;
   });
   const body = blocks.length ? LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -266,6 +296,12 @@ body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -
 .dot.ask { background: ${LEVEL_COLORS.ask}; }
 .dot.deny { background: ${LEVEL_COLORS.deny}; }
 .dot.sub { border: 2px solid ${LANE_COLORS[1]}; }
+.chips { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.cost { flex: none; margin-left: auto; padding: 0 6px; border-radius: 8px; font-size: 0.85em;
+  font-variant-numeric: tabular-nums; text-transform: none; letter-spacing: 0;
+  color: var(--vscode-descriptionForeground, #9d9d9d); border: 1px solid currentColor; }
+.cost.mid { color: ${LEVEL_COLORS.ask}; }
+.cost.high { color: #1e1e1e; background: ${LEVEL_COLORS.deny}; border-color: ${LEVEL_COLORS.deny}; font-weight: 600; }
 .empty { padding: 8px 12px; color: var(--vscode-descriptionForeground, #9d9d9d); }
 </style></head><body>${body}</body></html>`;
 }
@@ -315,7 +351,7 @@ class SummaryProvider {
       const s = node.session;
       const span = `${clock(s.start).slice(0, 5)}–${clock(s.end).slice(0, 5)}`;
       const item = new vscode.TreeItem(`${s.agent} · ${span}`, node.newest ? Expanded : Collapsed);
-      item.description = plural(s.requests.length, "request");
+      item.description = plural(s.requests.length, "request") + (s.cost_text ? ` · ${s.cost_text}` : "");
       item.iconPath = new vscode.ThemeIcon("history");
       return item;
     }
@@ -323,7 +359,9 @@ class SummaryProvider {
       const r = node.request;
       const flags = r.flagged.length;
       const item = new vscode.TreeItem(r.prompt || "(no request recorded)", node.open || flags ? Expanded : Collapsed);
-      item.description = `${plural(r.calls, "call")}${flags ? ` · ${flags} flagged` : ""}`;
+      const wasted =
+        (r.cost_text ? ` · ${r.cost_text}` : "") + (r.waste && r.waste.length ? ` · ${r.waste.length} waste` : "");
+      item.description = `${plural(r.calls, "call")}${flags ? ` · ${flags} flagged` : ""}${wasted}`;
       item.tooltip = r.prompt || "";
       const denied = r.flagged.some((flag) => flag.outcome.includes("deny"));
       item.iconPath = !flags

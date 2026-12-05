@@ -126,6 +126,13 @@ def _from_cursor(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _byte_size(value: Any) -> int:
+    if value is None:
+        return 0
+    text = value if isinstance(value, str) else _canonical(value)
+    return len(text.encode("utf-8"))
+
+
 def _succeeded(response: Any) -> bool | None:
     if isinstance(response, str):
         try:
@@ -187,8 +194,12 @@ def run_hook(
         "cwd": event.get("cwd"),
         "summary": summary,
         "input_hash": _sha(tool_input),
+        "input_bytes": _byte_size(tool_input),
     }
 
+    duration = event.get("duration_ms", event.get("duration"))
+    if isinstance(duration, int | float):
+        payload["duration_ms"] = duration
     for key in ("agent_id", "agent_type"):
         if event.get(key):
             payload[key] = str(event[key])
@@ -218,8 +229,13 @@ def run_hook(
             if reason:
                 stdout = (_cursor_permission if cursor else _permission)(decision, reason)
     elif name == "PostToolUse":
-        payload |= {"action": f"result:{tool}", "output_hash": _sha(event.get("tool_response"))}
-        ok = _succeeded(event.get("tool_response"))
+        response = event.get("tool_response")
+        payload |= {
+            "action": f"result:{tool}",
+            "output_hash": _sha(response),
+            "output_bytes": _byte_size(response),
+        }
+        ok = _succeeded(response)
         if ok is not None:
             payload["ok"] = ok
     elif name == "PostToolUseFailure":

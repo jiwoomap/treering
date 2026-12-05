@@ -8,7 +8,7 @@ from typing import Any
 
 from treering.policy import DEFAULT_RULES, SHELL_TOOLS
 from treering.ringlog import Ring
-from treering.summary import NO_PROMPT, _clock, _result_key
+from treering.summary import NO_PROMPT, _clock, _result_key, summarize
 
 WIDTH = 52
 STYLES = {"prompt": "1;36", "ask": "1;33", "deny": "1;31", "fail": "31", "ok": "32", "dim": "2"}
@@ -36,7 +36,7 @@ def _ring_fields(ring: Ring) -> Node:
     return {"seq": ring.seq, "sealed": bool(ring.seal), "hash": ring.hash[:12]}
 
 
-def _call_node(ring: Ring, ok: bool | None, lane: int) -> Node:
+def _call_node(ring: Ring, result: dict[str, Any], lane: int) -> Node:
     p = ring.payload
     tool = ring.action.removeprefix("tool:")
     would = p.get("would")
@@ -56,13 +56,14 @@ def _call_node(ring: Ring, ok: bool | None, lane: int) -> Node:
         "outcome": outcome,
         "level": level,
         "blocked": p.get("decision") == "deny",
-        "ok": ok,
+        "ok": result.get("ok"),
+        "output_bytes": result.get("output_bytes"),
         "shell": tool.lower() in SHELL_TOOLS,
     }
 
 
 def session_nodes(
-    rings: list[Ring], results: dict[tuple[Any, ...], deque[bool | None]]
+    rings: list[Ring], results: dict[tuple[Any, ...], deque[dict[str, Any]]]
 ) -> list[Node]:
     nodes: list[Node] = []
     open_subagents = 0
@@ -92,10 +93,21 @@ def session_nodes(
             if in_subagent and not open_subagents:
                 open_branch(str(ring.payload.get("agent_type", "")))
             pending = results.get(_result_key(ring))
-            ok = pending.popleft() if pending else None
-            nodes.append(_call_node(ring, ok, 1 if in_subagent else 0))
+            result = pending.popleft() if pending else {}
+            nodes.append(_call_node(ring, result, 1 if in_subagent else 0))
     if open_subagents:
         nodes.append({"kind": "close", "lane": 1, "text": ""})
+    return nodes
+
+
+def _with_costs(nodes: list[Node], priced: dict[str, Any] | None) -> list[Node]:
+    requests = iter((priced or {}).get("requests", []))
+    for node in nodes:
+        if node["kind"] != "request":
+            continue
+        request = next(requests, None) or {}
+        node["cost"] = request.get("cost")
+        node["cost_text"] = request.get("cost_text", "")
     return nodes
 
 
@@ -108,12 +120,13 @@ def graph_data(
 ) -> list[dict[str, Any]]:
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
-    results: dict[tuple[Any, ...], deque[bool | None]] = defaultdict(deque)
+    results: dict[tuple[Any, ...], deque[dict[str, Any]]] = defaultdict(deque)
     sessions: dict[str | None, list[Ring]] = {}
     for ring in rings:
         if ring.action.startswith("result:"):
-            results[_result_key(ring)].append(ring.payload.get("ok"))
+            results[_result_key(ring)].append(ring.payload)
         sessions.setdefault(ring.run_id, []).append(ring)
+    priced = {s["run"]: s for s in summarize(rings, 0, run, last=0)}
     ordered = sorted(sessions.values(), key=lambda session: session[-1].ts)
     return [
         {
@@ -123,7 +136,9 @@ def graph_data(
             "end": s[-1].ts,
             "sealed": all(bool(r.seal) for r in s),
             "integrity": integrity or {},
-            "nodes": session_nodes(s, results),
+            "nodes": _with_costs(session_nodes(s, results), priced.get(s[0].run_id)),
+            "cost": (priced.get(s[0].run_id) or {}).get("cost"),
+            "cost_text": (priced.get(s[0].run_id) or {}).get("cost_text", ""),
         }
         for s in (ordered[-last:] if last else ordered)
     ]
@@ -140,7 +155,8 @@ def _node_line(node: Node, color: bool) -> str:
     kind = node["kind"]
     if kind == "request":
         quoted = f'{node["time"]}  "{_clip(node["text"], WIDTH + 12)}"'
-        return f"{_paint('●', 'prompt', color)} {quoted if node['time'] else NO_PROMPT}"
+        cost = f"  {node['cost_text']}" if node.get("cost_text") else ""
+        return f"{_paint('●', 'prompt', color)} {quoted if node['time'] else NO_PROMPT}{cost}"
     if kind == "open":
         return f"{MAIN}├─╮ {node['text']}"
     if kind == "more":
@@ -177,7 +193,10 @@ def render_graph(
     blocks = []
     for session in sessions:
         span = f"{_clock(session['start'])}-{_clock(session['end'])}"
-        lines = [f"{session['agent']} session {session['run']}  ({span})  {seal_label(session)}"]
+        spent = f"  {session['cost_text']}" if session.get("cost_text") else ""
+        lines = [
+            f"{session['agent']} session {session['run']}  ({span})  {seal_label(session)}{spent}"
+        ]
         lines += [_node_line(node, color) for node in session["nodes"]]
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)

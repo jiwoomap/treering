@@ -66,6 +66,7 @@ const LINE_ICONS = {
   ran: "terminal",
   spawned: "organization",
   flagged: "warning",
+  model: "hubot",
   waste: "flame",
 };
 const BIG_OUTPUT_BYTES = 50000;
@@ -149,6 +150,10 @@ function rowSvg(node, first, last, branchThrough) {
   return `<svg width="46" height="${ROW}" viewBox="0 0 46 ${ROW}">${parts.join("")}</svg>`;
 }
 
+function modelsText(models) {
+  return (models || []).map((m) => `${m.model} ${m.text}`.trim()).join(" · ");
+}
+
 function costChip(item) {
   if (!item.cost_text) return "";
   const usd = item.cost ? item.cost.usd : 0;
@@ -160,10 +165,16 @@ function rowText(node) {
   if (node.kind === "request") {
     const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(earlier request, not recorded)";
     const wasted = node.waste && node.waste.length ? `<span class="wastechip">↯ ${node.waste.length}</span>` : "";
-    const chips = wasted || node.cost_text ? `<span class="chips right">${wasted}${costChip(node)}</span>` : "";
+    const swap = node.switched ? `<span class="swap" title="model switched">⇄ ${escapeHtml(node.main_model)}</span>` : "";
+    const chips =
+      swap || wasted || node.cost_text ? `<span class="chips right">${swap}${wasted}${costChip(node)}</span>` : "";
     return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>${chips}`;
   }
-  if (node.kind === "open" || node.kind === "more") return `<span class="sub">${escapeHtml(node.text)}</span>`;
+  if (node.kind === "open" || node.kind === "more") {
+    const used = modelsText(node.models);
+    const tail = used ? `<span class="submodel">${escapeHtml(used)}</span>` : "";
+    return `<span class="sub">${escapeHtml(node.text)}</span>${tail}`;
+  }
   if (node.kind === "close") return "";
   const badges = [];
   if (node.level) badges.push(`<span class="badge ${node.level}">⚠ ${escapeHtml(node.rule)}</span>`);
@@ -207,6 +218,12 @@ function rowTip(node) {
         ? "as counted by the agent itself"
         : "estimated from the size of what went in and out";
       lines.push(`<div class="ask">cost ${escapeHtml(node.cost_text)} <span class="muted">${how}</span></div>`);
+    }
+    for (const used of node.models || []) {
+      const note = node.switched && used.model === node.main_model ? " · switched to this model here" : "";
+      lines.push(`<div class="modelline">model ${escapeHtml(`${used.model} ${used.text}`.trim())}<span class="muted">${note}</span></div>`);
+    }
+    if (node.cost_text) {
       if (node.cost.context) {
         lines.push(`<div class="muted">context re-read each turn: ${Math.round(node.cost.context / 1000)}k tokens</div>`);
       }
@@ -228,6 +245,9 @@ function rowTip(node) {
     }
   } else if (node.text) {
     lines.push(`<div>${escapeHtml(node.text)}</div>`);
+    for (const used of node.models || []) {
+      lines.push(`<div class="modelline">model ${escapeHtml(`${used.model} ${used.text}`.trim())}</div>`);
+    }
   }
   if (lines.length && node.stored) {
     lines.push('<div class="muted ring">request text read from the agent\'s own history; it is not part of the sealed record</div>');
@@ -258,13 +278,23 @@ function graphHtml(sessions, nonce) {
       const tint = node.kind === "call" && node.level ? ` flag-${node.level}` : wasteful ? " flag-waste" : "";
       return `<div class="row ${node.kind}${tint}">${svg}<div class="cell">${rowText(node)}</div>${rowTip(node)}</div>`;
     });
-    const model = session.model ? `<span class="model">${escapeHtml(session.model)}</span>` : "";
+    const used = session.models || [];
+    const model =
+      used.length > 1
+        ? `<span class="model" title="${escapeHtml(modelsText(used))}">${used.length} models</span>`
+        : session.model
+          ? `<span class="model">${escapeHtml(session.model)}</span>`
+          : "";
+    const breakdown =
+      used.length > 1
+        ? `<div class="modelrow">${used.map((m) => `<span>${escapeHtml(m.model)} <b>${escapeHtml(m.text)}</b></span>`).join("")}</div>`
+        : "";
     const chips = `<span class="chips">${model}${costChip(session)}${sealChip(session)}</span>`;
     const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
     const open = index === 0 ? " open" : "";
-    return `<details class="sess" data-id="${escapeHtml(session.run)}"${open}>${title}${rows.join("")}</details>`;
+    return `<details class="sess" data-id="${escapeHtml(session.run)}"${open}>${title}${breakdown}${rows.join("")}</details>`;
   });
   const body = blocks.length ? LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -320,6 +350,13 @@ body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -
 .model { flex: none; padding: 0 6px; border-radius: 8px; font-size: 0.82em;
   text-transform: none; letter-spacing: 0; color: ${LANE_COLORS[1]}; border: 1px solid ${LANE_COLORS[1]}; }
 .chips.right { margin-left: auto; }
+.swap { flex: none; max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-size: 0.82em;
+  color: ${LANE_COLORS[1]}; }
+.submodel { flex: none; margin-left: 8px; font-size: 0.85em; color: ${LANE_COLORS[1]}; opacity: 0.85; }
+.modelrow { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 0 12px 4px 34px; font-size: 0.85em;
+  color: ${LANE_COLORS[1]}; }
+.modelrow b { font-weight: 600; color: var(--vscode-foreground, #cccccc); }
+.tip .modelline { color: ${LANE_COLORS[1]}; }
 .badge.waste, .wastechip, .wastemark, .tip .wasteline { color: ${WASTE_COLOR}; }
 .badge.waste { border: 1px solid ${WASTE_COLOR}; }
 .wastechip { flex: none; font-size: 0.85em; font-weight: 600; }
@@ -414,7 +451,10 @@ class SummaryProvider {
       const s = node.session;
       const span = `${clock(s.start).slice(0, 5)}–${clock(s.end).slice(0, 5)}`;
       const item = new vscode.TreeItem(`${s.agent} · ${span}`, node.newest ? Expanded : Collapsed);
-      item.description = plural(s.requests.length, "request") + (s.cost_text ? ` · ${s.cost_text}` : "");
+      const used = s.models || [];
+      const model = used.length > 1 ? ` · ${used.length} models` : used.length ? ` · ${used[0].model}` : "";
+      item.description = plural(s.requests.length, "request") + model + (s.cost_text ? ` · ${s.cost_text}` : "");
+      item.tooltip = used.length ? modelsText(used) : undefined;
       item.iconPath = new vscode.ThemeIcon("history");
       return item;
     }

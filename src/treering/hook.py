@@ -170,6 +170,7 @@ def _from_cursor(event: dict[str, Any]) -> dict[str, Any]:
             or child
         ),
         "agent_type": event.get("subagent_type") or event.get("agent_type"),
+        "model_id": event.get("subagent_model") or event.get("model_id"),
         "child_run": child,
         "tool_response": event.get("tool_output", event.get("tool_response")),
         "error": event.get("error_message", event.get("error")),

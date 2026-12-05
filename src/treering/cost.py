@@ -54,13 +54,14 @@ def opencode_turns(session_id: str | None, db: Path | None = None) -> list[dict[
             family = _opencode_family(connection, session_id)
             marks = ",".join("?" for _ in family)
             rows = connection.execute(
-                f"select time_created, data from message where session_id in ({marks}) "
+                f"select time_created, data, session_id from message "
+                f"where session_id in ({marks}) "
                 "order by time_created",
                 family,
             ).fetchall()
         finally:
             connection.close()
-        for created, data in rows:
+        for created, data, owner in rows:
             message = json.loads(data)
             if message.get("role") != "assistant":
                 continue
@@ -73,6 +74,7 @@ def opencode_turns(session_id: str | None, db: Path | None = None) -> list[dict[
                     "usd": float(message.get("cost") or 0),
                     "context": context,
                     "model": short_model(message.get("modelID")),
+                    "session": owner,
                 }
             )
     except (sqlite3.Error, ValueError, TypeError, AttributeError):
@@ -225,20 +227,58 @@ def _ms(ts: str) -> float:
         return 0.0
 
 
-def estimate(calls: list[dict[str, Any]]) -> float | None:
+def estimate_calls(calls: list[dict[str, Any]]) -> list[float] | None:
     sized = [c for c in calls if c.get("bytes") is not None or c.get("in_bytes") is not None]
     if not sized:
         return None
     price = ASSUMED_PRICE_PER_MTOK
     context = float(BASE_CONTEXT_TOKENS)
-    micro_dollars = 0.0
+    per_call = []
     for call in calls:
         asked = (call.get("in_bytes") or 0) / BYTES_PER_TOKEN
         answered = (call.get("bytes") or 0) / BYTES_PER_TOKEN
-        micro_dollars += context * price["cache_read"] + asked * price["output"]
+        micro_dollars = context * price["cache_read"] + asked * price["output"]
         micro_dollars += answered * price["input"]
+        per_call.append(micro_dollars / 1_000_000)
         context += asked + answered
-    return micro_dollars / 1_000_000
+    return per_call
+
+
+def estimate(calls: list[dict[str, Any]]) -> float | None:
+    per_call = estimate_calls(calls)
+    return None if per_call is None else sum(per_call)
+
+
+def by_model(pairs: list[tuple[str, float]], exact: bool) -> list[dict[str, Any]]:
+    totals: dict[str, float] = {}
+    for model, usd in pairs:
+        if model:
+            totals[model] = totals.get(model, 0.0) + usd
+    return [
+        {
+            "model": model,
+            "usd": round(usd, 4),
+            "exact": exact,
+            "text": money({"usd": usd, "exact": exact}),
+        }
+        for model, usd in totals.items()
+    ]
+
+
+def main_model(pairs: list[tuple[str, float]]) -> str:
+    best, best_usd = "", -1.0
+    for entry in by_model(pairs, True):
+        if entry["usd"] >= best_usd:
+            best, best_usd = entry["model"], entry["usd"]
+    return best
+
+
+def _by_subagent(triples: list[tuple[str, str, float]], exact: bool) -> dict[str, Any]:
+    grouped: dict[str, list[tuple[str, float]]] = {}
+    for sub, model, usd in triples:
+        if sub and model:
+            grouped.setdefault(sub, []).append((model, usd))
+    return {sub: by_model(pairs, exact) for sub, pairs in grouped.items()}
 
 
 def price_session(session: dict[str, Any], db: Path | None = None) -> None:
@@ -254,19 +294,39 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
                 "exact": True,
                 "context": max((t["context"] for t in mine), default=0),
             }
+            own = [t for t in mine if t["session"] == session.get("run")] or mine
+            request["models"] = by_model([(t["model"], t["usd"]) for t in mine], True)
+            request["main_model"] = main_model([(t["model"], t["usd"]) for t in own])
+            inside = [t for t in mine if t["session"] != session.get("run")]
+            request["sub_models"] = _by_subagent(
+                [(t["session"], t["model"], t["usd"]) for t in inside], True
+            )
         session["cost"] = {"usd": round(sum(t["usd"] for t in turns), 4), "exact": True}
-        models = [t["model"] for t in turns if t.get("model")]
-        if models:
-            session["model"] = models[-1]
+        session["models"] = by_model([(t["model"], t["usd"]) for t in turns], True)
         return
     total, priced = 0.0, False
+    spent: list[tuple[str, float]] = []
     for request in requests:
-        usd = estimate(request["_calls"])
+        calls = request["_calls"]
+        per_call = estimate_calls(calls)
+        usd_of = per_call if per_call is not None else [0.0] * len(calls)
+        priced_calls = [
+            (c.get("model") or "", c.get("sub") or "", usd)
+            for c, usd in zip(calls, usd_of, strict=True)
+        ]
+        own = [(model, usd) for model, sub, usd in priced_calls if not sub]
+        everything = [(model, usd) for model, _, usd in priced_calls]
+        request["models"] = by_model(everything, False)
+        request["main_model"] = main_model(own or everything)
+        request["sub_models"] = _by_subagent([(s, m, u) for m, s, u in priced_calls], False)
+        spent += everything
         request["cost"] = None
-        if usd is not None:
+        if per_call is not None:
+            usd = sum(per_call)
             request["cost"] = {"usd": round(usd, 4), "exact": False, "context": None}
             total, priced = total + usd, True
     session["cost"] = {"usd": round(total, 4), "exact": False} if priced else None
+    session["models"] = by_model(spent, False)
 
 
 def short_model(model: Any) -> str:

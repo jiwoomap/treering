@@ -74,8 +74,13 @@ def _new_request(prompt: str | None, ts: str) -> dict[str, Any]:
         "subagents": 0,
         "flagged": [],
         "waste": [],
+        "models": [],
+        "main_model": "",
+        "switched": False,
+        "sub_models": {},
         "_calls": [],
         "_subagents": set(),
+        "_model": "",
     }
 
 
@@ -113,6 +118,8 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
             "bytes": result.payload.get("output_bytes") if result else None,
             "in_bytes": p.get("input_bytes"),
             "seconds": _seconds(ring, result),
+            "model": str(p.get("model") or ""),
+            "sub": str(p.get("child_run") or p.get("agent_id") or ""),
         }
     )
     if kind in READ_TOOLS:
@@ -244,6 +251,7 @@ def summarize(
         requests = session["requests"]
         if ring.action == "prompt":
             requests.append(_new_request(str(ring.payload.get("summary", "")), ring.ts))
+            requests[-1]["_model"] = str(ring.payload.get("model") or "")
             continue
         if not requests:
             requests.append(_new_request(None, ring.ts))
@@ -260,6 +268,19 @@ def summarize(
 
     for session in sessions.values():
         price_session(session)
+        previous = ""
+        for request in session["requests"]:
+            request["main_model"] = request["main_model"] or request["_model"]
+            current = request["main_model"]
+            request["switched"] = bool(previous and current and current != previous)
+            previous = current or previous
+            del request["_model"]
+        session["model"] = previous or session["model"]
+        if not session.get("models") and session["model"]:
+            session["models"] = [
+                {"model": session["model"], "usd": 0.0, "exact": False, "text": ""}
+            ]
+        session["models_text"] = models_text(session.get("models") or [])
         for request in session["requests"]:
             if not request["subagents"] and request["_subagents"]:
                 request["subagents"] = len(request["_subagents"])
@@ -314,8 +335,15 @@ def _ran(run: dict[str, Any]) -> str:
     return f"{command}{times}{results}"
 
 
+def models_text(models: list[dict[str, Any]]) -> str:
+    return " · ".join(f"{m['model']} {m['text']}".strip() for m in models)
+
+
 def request_lines(request: dict[str, Any]) -> list[tuple[str, str, str]]:
     lines: list[tuple[str, str, str]] = []
+    if request.get("switched") or len(request.get("models") or []) > 1:
+        used = models_text(request["models"]) or request["main_model"]
+        lines.append(("model", f"⇄ {used}" if request["switched"] else used, ""))
     marks = request.get("marks") or {"read": [], "ran": {}}
     if request["read"]:
         files = _count(len(request["read"]), "file")
@@ -346,7 +374,13 @@ def render_summary(sessions: list[dict[str, Any]]) -> str:
         span = f"{_clock(session['start'])}-{_clock(session['end'])}"
         requests = _count(len(session["requests"]), "request")
         spent = f" · {session['cost_text']}" if session["cost_text"] else ""
-        out.append(f"{session['agent']} session {session['run']} · {span} · {requests}{spent}")
+        models = session.get("models") or []
+        single = f" · {models[0]['model']}" if len(models) == 1 else ""
+        out.append(
+            f"{session['agent']} session {session['run']} · {span} · {requests}{single}{spent}"
+        )
+        if len(models) > 1:
+            out.append(f"   models   {session['models_text']}")
         for request in session["requests"]:
             prompt = f'"{request["prompt"]}"' if request["prompt"] else NO_PROMPT
             took = _minutes(request["start"], request["end"])

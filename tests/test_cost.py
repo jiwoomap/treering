@@ -360,3 +360,115 @@ def test_cursor_tool_calls_record_the_model_from_the_hook(tmp_path):
     assert RingLog(log_path).rings()[0].payload["model"] == "claude-opus-4-7"
     (session,) = summarize(RingLog(log_path).rings())
     assert session["model"] == "claude-opus-4-7"
+
+
+def _multi_model_store(tmp_path, monkeypatch, rings):
+    prompts = [_ms(r.ts) for r in rings if r.action == "prompt"]
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    db = cost.opencode_db()
+    db.parent.mkdir(parents=True)
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "create table message (id text, session_id text, time_created integer, data text)"
+    )
+    connection.execute("create table session (id text, parent_id text, title text)")
+    connection.execute("insert into session values ('ses_demo', null, 'main')")
+    connection.execute("insert into session values ('ses_kid', 'ses_demo', 'explore: dig')")
+    turns = [
+        ("ses_demo", prompts[0] + 1, "claude-fable-5-2@default", 1.00),
+        ("ses_demo", prompts[0] + 2, "claude-fable-5-2@default", 0.50),
+        ("ses_kid", prompts[0] + 3, "claude-haiku-4-5", 0.02),
+        ("ses_demo", prompts[1] + 1, "anthropic/claude-opus-4-8@default", 4.00),
+        ("ses_demo", prompts[1] + 2, "claude-fable-5-2@default", 0.25),
+        ("ses_demo", prompts[2] + 1, "anthropic/claude-opus-4-8@default", 2.00),
+    ]
+    for index, (owner, created, model, usd) in enumerate(turns):
+        data = json.dumps(
+            {"role": "assistant", "cost": usd, "tokens": {"input": 1}, "modelID": model}
+        )
+        connection.execute(
+            "insert into message values (?, ?, ?, ?)", (f"m{index}", owner, created, data)
+        )
+    connection.commit()
+    connection.close()
+
+
+def test_cost_is_split_by_model_per_session_request_and_subagent(tmp_path, monkeypatch):
+    log_path = tmp_path / "rings.jsonl"
+    for index, prompt in enumerate(("first", "second", "third")):
+        time.sleep(0.03)
+        run_hook(_event("UserPromptSubmit", prompt=prompt) | {"agent": "opencode"}, log_path)
+        _call(log_path, f"echo {index}", f"t{index}")
+        if index == 0:
+            inside = {"tool_name": "grep", "tool_input": {"pattern": "x"}, "tool_use_id": "k1"}
+            child = _event("PreToolUse", "ses_kid", **inside) | {"agent": "opencode"}
+            run_hook(
+                child | {"parent_session_id": "ses_demo", "agent_type": "explore: dig"}, log_path
+            )
+    rings = RingLog(log_path).rings()
+    _multi_model_store(tmp_path, monkeypatch, rings)
+
+    (session,) = summarize(rings, newest_first=False)
+    assert [(m["model"], m["text"]) for m in session["models"]] == [
+        ("claude-fable-5-2", "$1.75"),
+        ("claude-haiku-4-5", "$0.02"),
+        ("claude-opus-4-8", "$6.00"),
+    ]
+    assert session["cost_text"] == "$7.77" and session["model"] == "claude-opus-4-8"
+    first, second, third = session["requests"]
+    assert [r["main_model"] for r in (first, second, third)] == [
+        "claude-fable-5-2",
+        "claude-opus-4-8",
+        "claude-opus-4-8",
+    ]
+    assert [r["switched"] for r in (first, second, third)] == [False, True, False]
+    assert first["sub_models"] == {
+        "ses_kid": [{"model": "claude-haiku-4-5", "usd": 0.02, "exact": True, "text": "$0.02"}]
+    }
+    assert ["model", "claude-fable-5-2 $1.50 · claude-haiku-4-5 $0.02", ""] in first["lines"]
+    assert ["model", "⇄ claude-opus-4-8 $4.00 · claude-fable-5-2 $0.25", ""] in second["lines"]
+    assert not any(line[0] == "model" for line in third["lines"])
+
+    text = render_summary([session])
+    assert (
+        "   models   claude-fable-5-2 $1.75 · claude-haiku-4-5 $0.02 · claude-opus-4-8 $6.00"
+        in text
+    )
+
+    lines = [
+        " ".join(line.split()) for line in render_graph(rings, newest_first=False).splitlines()
+    ]
+    assert "claude-fable-5-2 $1.75 · claude-haiku-4-5 $0.02 · claude-opus-4-8 $6.00" in lines[0]
+    assert any(line.endswith('"second" $4.25 ⇄ claude-opus-4-8') for line in lines)
+    assert "│ ├─╮ subagent explore: dig claude-haiku-4-5 $0.02" in lines
+
+    (graph,) = graph_data(rings)
+    branch = next(n for n in graph["nodes"] if n["kind"] == "open")
+    assert (
+        branch["text"] == "subagent explore: dig"
+        and branch["models"][0]["model"] == "claude-haiku-4-5"
+    )
+    requests = [n for n in graph["nodes"] if n["kind"] == "request"]
+    assert [n["switched"] for n in requests] == [False, True, False]
+
+
+def test_models_seen_on_hook_events_are_estimated_per_model(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+
+    def cursor(name, model, **fields):
+        return {"hook_event_name": name, "conversation_id": "c1", "model_id": model, **fields}
+
+    run_hook(cursor("beforeSubmitPrompt", "gpt-5", prompt="one"), log_path)
+    big = {"tool_name": "Shell", "tool_input": {"command": "cat big"}, "tool_use_id": "a"}
+    run_hook(cursor("preToolUse", "gpt-5", **big), log_path)
+    run_hook(cursor("postToolUse", "gpt-5", **big, tool_output="x" * 400_000), log_path)
+    run_hook(cursor("beforeSubmitPrompt", "sonnet-4", prompt="two"), log_path)
+    small = {"tool_name": "Shell", "tool_input": {"command": "ls"}, "tool_use_id": "b"}
+    run_hook(cursor("preToolUse", "sonnet-4", **small), log_path)
+
+    (session,) = summarize(RingLog(log_path).rings(), newest_first=False)
+    one, two = session["requests"]
+    assert (one["main_model"], two["main_model"], two["switched"]) == ("gpt-5", "sonnet-4", True)
+    assert one["models"][0]["model"] == "gpt-5" and one["models"][0]["text"].startswith("~$")
+    assert [m["model"] for m in session["models"]] == ["gpt-5", "sonnet-4"]
+    assert ["model", "⇄ sonnet-4", ""] in two["lines"]

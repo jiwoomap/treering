@@ -18,6 +18,7 @@ from treering.summary import (
     _result_key,
     _size,
     agent_of,
+    models_text,
     summarize,
     with_stored_requests,
 )
@@ -31,6 +32,7 @@ STYLES = {
     "ok": "32",
     "dim": "2",
     "waste": "38;5;208",
+    "model": "35",
 }
 MAIN = "│ "
 BRANCH = "│ │ "
@@ -123,11 +125,12 @@ def session_nodes(
     repeats: Counter[str] = Counter()
     failures = 0
 
-    def open_branch(name: str) -> None:
+    def open_branch(name: str, ring: Ring) -> None:
         nonlocal open_subagents
         open_subagents += 1
         kind = "open" if open_subagents == 1 else "more"
-        nodes.append({"kind": kind, "lane": 1, "text": f"subagent {name}".rstrip()})
+        sub = str(ring.payload.get("child_run") or ring.payload.get("agent_id") or "")
+        nodes.append({"kind": kind, "lane": 1, "text": f"subagent {name}".rstrip(), "sub": sub})
 
     for ring in rings:
         if ring.action == "prompt":
@@ -142,7 +145,7 @@ def session_nodes(
         if not nodes:
             nodes.append({"kind": "request", "lane": 0, "time": "", "text": ""})
         if ring.action == "event:SubagentStart":
-            open_branch(_label(ring))
+            open_branch(_label(ring), ring)
         elif ring.action == "event:SubagentStop":
             if open_subagents:
                 open_subagents -= 1
@@ -151,7 +154,7 @@ def session_nodes(
         elif ring.action.startswith("tool:"):
             in_subagent = bool(ring.payload.get("agent_id") or ring.payload.get("child_run"))
             if in_subagent and not open_subagents:
-                open_branch(str(ring.payload.get("agent_type", "")))
+                open_branch(str(ring.payload.get("agent_type", "")), ring)
             pending = results.get(_result_key(ring))
             result = pending.popleft() if pending else {}
             failures = failures + 1 if result.get("ok") is False else 0
@@ -172,18 +175,18 @@ def _newest_first(nodes: list[Node]) -> list[Node]:
     out: list[Node] = []
     for group in reversed(groups):
         body = group[1:] if group[0]["kind"] == "request" else group
-        labels: list[str] = []
-        titles: dict[int, str] = {}
+        labels: list[Node] = []
+        titles: dict[int, Node] = {}
         for index, node in enumerate(body):
             if node["kind"] == "open":
-                labels.append(node["text"])
+                labels.append(node)
             elif node["kind"] == "close":
-                titles[index] = labels.pop() if labels else "subagent"
+                titles[index] = labels.pop() if labels else {"text": "subagent"}
         flipped = []
         for index in range(len(body) - 1, -1, -1):
             node = body[index]
             if node["kind"] == "close":
-                node = {**node, "kind": "open", "text": titles[index]}
+                node = {**node, **titles[index], "kind": "open"}
             elif node["kind"] == "open":
                 node = {**node, "kind": "close", "text": ""}
             flipped.append(node)
@@ -193,13 +196,19 @@ def _newest_first(nodes: list[Node]) -> list[Node]:
 
 def _with_costs(nodes: list[Node], priced: dict[str, Any] | None) -> list[Node]:
     requests = iter((priced or {}).get("requests", []))
+    request: dict[str, Any] = {}
     for node in nodes:
+        if node["kind"] in ("open", "more"):
+            node["models"] = (request.get("sub_models") or {}).get(node.get("sub") or "", [])
         if node["kind"] != "request":
             continue
         request = next(requests, None) or {}
         node["cost"] = request.get("cost")
         node["cost_text"] = request.get("cost_text", "")
         node["waste"] = request.get("waste", [])
+        node["models"] = request.get("models", [])
+        node["main_model"] = request.get("main_model", "")
+        node["switched"] = request.get("switched", False)
     return nodes
 
 
@@ -234,6 +243,7 @@ def graph_data(
             "cost": (priced.get(s[0].run_id) or {}).get("cost"),
             "cost_text": (priced.get(s[0].run_id) or {}).get("cost_text", ""),
             "model": (priced.get(s[0].run_id) or {}).get("model", ""),
+            "models": (priced.get(s[0].run_id) or {}).get("models", []),
         }
         for s in (ordered[-last:] if last else ordered)
     ]
@@ -256,13 +266,17 @@ def _node_line(node: Node, color: bool) -> str:
     if kind == "request":
         quoted = f'{node["time"]}  "{_clip(node["text"], WIDTH + 12)}"'
         cost = f"  {node['cost_text']}" if node.get("cost_text") else ""
+        if node.get("switched"):
+            cost += "  " + _paint(f"⇄ {node['main_model']}", "model", color)
         if node.get("waste"):
             cost += "  " + _paint(f"↯ {len(node['waste'])} waste", "waste", color)
         return f"{_paint('●', 'prompt', color)} {quoted if node['time'] else NO_PROMPT}{cost}"
+    used = models_text(node.get("models") or []) if kind in ("open", "more") else ""
+    used = "  " + _paint(used, "model", color) if used else ""
     if kind == "open":
-        return f"{MAIN}├─╮ {node['text']}"
+        return f"{MAIN}├─╮ {_clip(node['text'], WIDTH + 8)}{used}"
     if kind == "more":
-        return f"{BRANCH}+ {node['text']}"
+        return f"{BRANCH}+ {_clip(node['text'], WIDTH + 8)}{used}"
     if kind == "close":
         return f"{MAIN}├─╯"
     notes = []
@@ -298,7 +312,9 @@ def render_graph(
     for session in sessions:
         span = f"{_clock(session['start'])}-{_clock(session['end'])}"
         spent = f"  {session['cost_text']}" if session.get("cost_text") else ""
-        model = f"  {session['model']}" if session.get("model") else ""
+        used = session.get("models") or []
+        model = models_text(used) if len(used) > 1 else session.get("model", "")
+        model = f"  {model}" if model else ""
         lines = [
             f"{session['agent']} session {session['run']}  ({span}){model}  "
             f"{seal_label(session)}{spent}"

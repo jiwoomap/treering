@@ -86,3 +86,13 @@ Each request and session carries a dollar figure.
 - **Claude Code and Cursor**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Estimates under $0.05 are not shown.
 
 The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
+
+## Models
+
+When the agent reports which model it used, TreeRing keeps it and splits the cost by model at every level of the tree:
+
+- **session**: every model used with what each cost, for example `claude-fable-5-2 $235.06 · claude-opus-4-8 $21.74`. In the sidebar the header shows the model, or `N models` with the breakdown on the line below.
+- **request**: a `model` line when a request used more than one model, and a `⇄ model` marker on the request where the model changed from the one before.
+- **subagent**: the branch label carries the model the subagent ran on and what it cost, so a cheap helper model is not mixed up with the main one.
+
+opencode gives exact figures per model from its own store. Cursor reports the model on each hook event, so its split is an estimate. Claude Code's hooks do not report the model, so nothing is shown there.

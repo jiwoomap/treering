@@ -129,6 +129,15 @@ The `↯` marks are about cost. Tokens are spent on what goes into the conversat
 | a slow call | one call took a minute or more |
 | too many calls | 40 or more calls for one request |
 | too many subagents | 3 or more for one request |
+| a large context | every turn re-reads 200k tokens or more (opencode only) |
+
+How the `↯` mark is decided:
+
+- **In the graph** it sits on the call that crossed the line: the 3rd and later run of the same call (`↯ same call ×3`), the 3rd and later failure in a row, a call whose output is 50 KB or more, a call that took a minute or more. The request row shows how many signals it collected (`↯ 2`), at most five.
+- **"The same call" means the whole input is identical.** Reading the same file at a different range does not count. Only reads and shell commands are counted as repeats; editing a file several times is not waste.
+- **Counting starts again with each request.**
+- **Output size and duration exist only for calls recorded by 0.0.8 or later.** Older rings cannot trip those two signals. "Too many calls" is judged only when the request itself was recorded.
+- **The thresholds are fixed rules of thumb, not measurements, and cannot be configured yet.** They will misfire: running a test three times while fixing it is normal work and still gets `↯ same call ×3`; a long build passes a minute easily; 50 KB is ordinary output in a large repository.
 
 `treering report` lists the requests with the most waste for the week. These are signs to look at, not a bill: TreeRing records the size of each output, not token counts or prices.
 

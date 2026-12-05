@@ -13,6 +13,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from treering.protect import state as protect_state
 from treering.ringlog import key_file_for
 from treering.sidebar import find_cursor_cli, install_sidebar, remove_sidebar
 
@@ -283,6 +284,11 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
     else:
         lines.append("seal      OFF. Turning it on is a job for a person, not for the agent:")
         lines.append("          open your own terminal, run `treering seal`, and type a passphrase")
+    level = protect_state(plan.log_path)
+    if level == "off":
+        lines.append("protect   off: run `treering protect` yourself so the log cannot be deleted")
+    elif level != "unsupported":
+        lines.append(f"protect   on ({level} level)")
     mode = "log only (nothing is blocked)" if plan.observe else "enforcing"
     lines.append(f"policy    default pack, {mode}; see `treering rules`")
     lines.append(

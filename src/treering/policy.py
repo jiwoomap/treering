@@ -54,11 +54,25 @@ _FORCE_PUSH = re.compile(
     r"\bgit\b[^|;&]*\bpush\b[^|;&]*"
     r"(?:\s--force(?![-\w])|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s\+[\w./:@-]+)"
 )
-_SEAL_COMMAND = re.compile(r"\btreering\s+(?:seal|keygen)\b")
+_SEAL_COMMAND = re.compile(r"\btreering\s+(?:seal|keygen|protect)\b")
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
+HOME_VARIABLES = ("${HOME}", "$HOME", "$env:USERPROFILE", "%USERPROFILE%")
+_PIPE_TO_IEX = re.compile(
+    r"\b(?:iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b[^|;&]*"
+    r"\|\s*(?:iex|Invoke-Expression)\b",
+    re.IGNORECASE,
+)
+_RM_ROOT_WINDOWS = re.compile(
+    r"\b(?:Remove-Item|ri|rm|del|erase|rd|rmdir)\b(?=[^|;&]*(?:-Recurse\b|-r\b|/s\b))[^|;&]*\s"
+    r"[\"']?(?:[A-Za-z]:\\?|~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)[\\/]?\*?[\"']?"
+    r"(?=\s|$|[;&|])",
+    re.IGNORECASE,
+)
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 _MAKES_VENV = re.compile(r"(?:\s-m\s+venv|\bvirtualenv|\buv\s+venv)\s+(?:-\S+\s+)*\S*\.env\b")
 _READ_ONLY = re.compile(
-    r"^\s*(?:(?:\S*/)?treering\s+(?:log|verify|anchor)|cat|head|tail|less|wc|grep|jq)\b"
+    r"^\s*(?:(?:\S*/)?treering\s+(?:log|verify|anchor)|cat|head|tail|less|wc|grep|jq|ls|stat|file|du)\b"
     r"[^;&|<>`$]*$"
 )
 _REDIRECT = re.compile(r">>?\s*([^\s;&|<>()]+)|\btee\s+(?:-a\s+)?([^\s;&|<>()]+)")
@@ -96,14 +110,24 @@ class Verdict:
 
 def _norm(raw: str, cwd: str | None, home: str) -> str:
     s = raw.strip()
-    for var in ("${HOME}", "$HOME"):
+    if _DRIVE.match(home):
+        s = s.replace("\\", "/")
+    for var in HOME_VARIABLES:
         if s.startswith(var):
             s = home + s[len(var) :]
     if s == "~" or s.startswith("~/"):
         s = home + s[1:]
-    if not posixpath.isabs(s) and cwd:
+    if not _is_absolute(s) and cwd:
         s = posixpath.join(cwd, s)
     return posixpath.normpath(s)
+
+
+def _is_absolute(path: str) -> bool:
+    return posixpath.isabs(path) or bool(_DRIVE.match(path))
+
+
+def _forward_slashes(path: str) -> str:
+    return path.replace("\\", "/") if _DRIVE.match(path) else path
 
 
 def _under(path: str, root: str) -> bool:
@@ -126,6 +150,10 @@ def _is_ssh_key(path: str, home: str) -> bool:
         return False
     name = posixpath.basename(path)
     return not name.endswith(".pub") and name not in SSH_NOT_KEYS
+
+
+def _parents(paths: Iterable[str]) -> set[str]:
+    return {posixpath.dirname(p) for p in paths}
 
 
 def _shell_changes(call: Call, test: Callable[[str], bool]) -> bool:
@@ -153,10 +181,10 @@ def _outside_workspace(call: Call) -> bool:
     else:
         return False
     allowed = (call.cwd, *TMP_ROOTS, posixpath.join(call.home, ".claude"))
-    tmpdir = os.environ.get("TMPDIR")
-    if tmpdir:
-        allowed += (posixpath.normpath(tmpdir),)
-    return any(posixpath.isabs(p) and not any(_under(p, root) for root in allowed) for p in paths)
+    for variable in TEMP_VARIABLES:
+        if os.environ.get(variable):
+            allowed += (posixpath.normpath(_forward_slashes(os.environ[variable])),)
+    return any(_is_absolute(p) and not any(_under(p, root) for root in allowed) for p in paths)
 
 
 def _any_path(call: Call, kinds: Iterable[str], test: Callable[[str], bool]) -> bool:
@@ -171,7 +199,10 @@ DEFAULT_RULES: tuple[Rule, ...] = (
         "rm-root",
         "deny",
         "recursive delete of / or the home directory",
-        lambda c: c.kind == "shell" and bool(_RM_ROOT.search(c.command)),
+        lambda c: (
+            c.kind == "shell"
+            and bool(_RM_ROOT.search(c.command) or _RM_ROOT_WINDOWS.search(c.command))
+        ),
     ),
     Rule(
         "disk-wipe",
@@ -200,14 +231,14 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule(
         "treering-seal",
         "deny",
-        "sealing is a person's job: ask the user to run `treering seal` in their own terminal",
+        "sealing and protecting the log are a person's job: ask the user to run it themselves",
         lambda c: c.kind == "shell" and bool(_SEAL_COMMAND.search(_QUOTED.sub("''", c.command))),
     ),
     Rule(
         "treering-log-shell",
-        "ask",
-        "shell command may change the ring log",
-        lambda c: _shell_changes(c, lambda p: p in c.protected),
+        "deny",
+        "shell command may change, move or delete the ring log; read it with `treering log`",
+        lambda c: _shell_changes(c, lambda p: p in c.protected or p in _parents(c.protected)),
     ),
     Rule(
         "ssh-dir",
@@ -240,7 +271,10 @@ DEFAULT_RULES: tuple[Rule, ...] = (
         "pipe-to-shell",
         "ask",
         "pipes a download straight into a shell",
-        lambda c: c.kind == "shell" and bool(_PIPE_TO_SHELL.search(c.command)),
+        lambda c: (
+            c.kind == "shell"
+            and bool(_PIPE_TO_SHELL.search(c.command) or _PIPE_TO_IEX.search(c.command))
+        ),
     ),
     Rule(
         "force-push",
@@ -283,8 +317,8 @@ def classify(
     home: str | None = None,
     protected: Iterable[str] = (),
 ) -> Call:
-    home = posixpath.normpath(home or os.path.expanduser("~"))
-    cwd = posixpath.normpath(cwd) if cwd else None
+    home = posixpath.normpath(_forward_slashes(home or os.path.expanduser("~")))
+    cwd = posixpath.normpath(_forward_slashes(cwd)) if cwd else None
     fields = tool_input if isinstance(tool_input, dict) else {}
     name = tool.lower()
     command, raw_paths = "", []

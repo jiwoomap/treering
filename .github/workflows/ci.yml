@@ -22,3 +22,16 @@ jobs:
       - run: uv run pytest -q
       - run: uv run treering validate examples/meeting_notes.yaml
       - run: uv run treering demo
+      - name: Append-only log on Linux (needs root)
+        run: |
+          log="$(mktemp -d)/rings.jsonl"
+          py="$(pwd)/.venv/bin/python"
+          on='import sys; from pathlib import Path; from treering import protect as p; f = Path(sys.argv[1]); print("\n".join(p.protect(f))); assert p.state(f) == "system"'
+          off='import sys; from pathlib import Path; from treering import protect as p; p.unprotect(Path(sys.argv[1]))'
+          sudo "$py" -c "$on" "$log"
+          echo '{"seq":0}' >> "$log"
+          if rm -f "$log" 2>/dev/null; then echo "delete was allowed"; exit 1; fi
+          if (echo x > "$log") 2>/dev/null; then echo "overwrite was allowed"; exit 1; fi
+          test "$(wc -l < "$log")" = 1
+          sudo "$py" -c "$off" "$log"
+          rm -f "$log" && echo "append-only attribute works on Linux"

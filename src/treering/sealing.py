@@ -69,7 +69,12 @@ def seal(log_path: Path, ask: Ask) -> list[str]:
         if log_path.exists() and log_path.stat().st_size > 0:
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             archive = log_path.with_name(f"{log_path.name}.unsealed-{stamp}")
-            os.replace(log_path, archive)
+            try:
+                os.replace(log_path, archive)
+            except PermissionError as e:
+                raise SealError(
+                    "the log is protected; run `treering protect --off` first; nothing was changed"
+                ) from e
             lines.append(f"earlier unsealed rings kept in {archive}")
         init_key_file(log_path, root)
         seal_file_for(log_path).write_text(json.dumps(params) + "\n", encoding="utf-8")

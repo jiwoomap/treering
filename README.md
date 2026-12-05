@@ -49,6 +49,8 @@ treering init              # log only, nothing is blocked; `treering init --remo
 treering report            # after a few sessions
 ```
 
+Works on macOS and Linux. Windows is not supported yet.
+
 Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that arrives twice is recorded once):
 
 ```
@@ -158,7 +160,8 @@ The extension only reads the log, through the `treering` CLI, so install the CLI
 | `ssh-key` | deny | an SSH private key is read or written |
 | `treering-key` | deny | the ring log's sealing key is touched |
 | `treering-log` | deny | the ring log is written to directly |
-| `treering-seal` | deny | the agent tries to run `treering seal` or `treering keygen` itself |
+| `treering-seal` | deny | the agent tries to run `treering seal`, `keygen` or `protect` itself |
+| `treering-log-shell` | deny | a shell command may change, move or delete the ring log or its folder |
 | `dotenv` | ask | a `.env` file is touched |
 | `credentials` | ask | a credential store is touched (cloud, registry, git, gpg) |
 | `ssh-dir` | ask | the whole `~/.ssh` directory is read or archived |
@@ -167,9 +170,8 @@ The extension only reads the log, through the `treering` CLI, so install the CLI
 | `force-push` | ask | `git push --force`, `-f` or a `+` refspec |
 | `agent-config` | ask | the agent's own hook or plugin configuration is edited |
 | `outside-workspace` | ask | a file is written outside the working directory |
-| `treering-log-shell` | ask | a shell command may change the ring log |
 
-- **By default nothing is blocked.** `treering init` attaches in log-only mode: a rule that fires is recorded as `would ask` or `would deny` and the call goes ahead. Three rules are the exception and always block, because they protect the record itself: `treering-key`, `treering-log` and `treering-seal`.
+- **By default nothing is blocked.** `treering init` attaches in log-only mode: a rule that fires is recorded as `would ask` or `would deny` and the call goes ahead. Four rules are the exception and always block, because they protect the record itself: `treering-key`, `treering-log`, `treering-log-shell` and `treering-seal`.
 - **`treering init --enforce`** makes `deny` rules block and `ask` rules ask. In opencode and Cursor a hook cannot open a prompt, so `ask` blocks there.
 - **`--disable <rule>`** switches one rule off; repeat it for more.
 - **Limits.** Rules match text, so they catch the plain form of each action, not every way to spell it. What a script does once the agent runs it is not visible to the hook at all.
@@ -185,6 +187,22 @@ A seal is only worth something if the agent never held the key. So the agent is 
 5. To check the record later, run `treering verify` yourself. It asks for the passphrase.
 
 `treering seal` and `treering keygen` refuse to run without a real terminal, and when an agent tries to run them through its shell the hook denies the call and tells it to ask you, even in log-only mode. Use a long passphrase: the log and its seals sit on the same disk as the agent, so a short one could be guessed offline.
+
+## Stop the log being deleted
+
+Sealing makes edits show; it does not stop someone deleting the file. `treering protect` does: it sets the operating system's append-only attribute on the log, so it can still grow but cannot be deleted, renamed, truncated or overwritten, even from inside a script the hook never sees.
+
+```sh
+treering protect                       # user level: no administrator needed
+sudo "$(which treering)" protect       # system level: only an administrator can lift it
+treering protect --off                 # lift it again (needed before re-sealing)
+```
+
+Like sealing, this is for you to run in your own terminal; the hook denies an agent that tries, and it also denies shell commands that would remove or move the log or its folder.
+
+- **User level** can be lifted by anyone running as you, which includes the agent. The hook blocks the attempt, but a process without the hook could do it. Use the system level when that matters.
+- **The key file cannot be protected this way**, because it has to change with every ring. If it is deleted the log survives but later rings are unsealed.
+- **macOS and Linux only.** Linux needs the `sudo` form. Windows has no equivalent attribute; there the record is protected by the hook rules alone.
 
 ## What is recorded
 

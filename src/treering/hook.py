@@ -27,7 +27,7 @@ SUMMARY_KEYS = (
     "prompt",
 )
 SUMMARY_LIMIT = 200
-ALWAYS_ENFORCED = frozenset({"treering-key", "treering-log", "treering-seal"})
+ALWAYS_ENFORCED = frozenset({"treering-key", "treering-log", "treering-log-shell", "treering-seal"})
 CURSOR_EVENTS = {
     "preToolUse": "PreToolUse",
     "postToolUse": "PostToolUse",
@@ -63,6 +63,15 @@ def summarize(tool_input: Any) -> str:
     return _canonical(tool_input)[:SUMMARY_LIMIT]
 
 
+def _lock_on_windows(lock: Any) -> None:
+    try:
+        import msvcrt
+
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+    except (ImportError, OSError):
+        return
+
+
 @contextmanager
 def _locked(log_path: Path):
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,7 +81,7 @@ def _locked(log_path: Path):
 
         fcntl.flock(lock, fcntl.LOCK_EX)
     except ImportError:
-        pass
+        _lock_on_windows(lock)
     try:
         yield
     finally:

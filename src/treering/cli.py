@@ -168,6 +168,10 @@ def main(argv: list[str] | None = None) -> int:
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
     sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
 
+    pr = sub.add_parser("protect", help="make the log append-only so it cannot be deleted")
+    pr.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    pr.add_argument("--off", action="store_true", help="lift the protection again")
+
     u = sub.add_parser("ui", help="full-screen dashboard: live calls, flagged calls, totals")
     u.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
 
@@ -221,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
         return _watch(args)
     if args.cmd == "seal":
         return _seal(args)
+    if args.cmd == "protect":
+        return _protect(args)
     if args.cmd == "ui":
         return _ui(args)
     if args.cmd == "rules":
@@ -290,6 +296,23 @@ def _seal(args: argparse.Namespace) -> int:
         lines = sealing.seal(Path(args.path) if args.path else DEFAULT_LOG, getpass.getpass)
     except sealing.SealError as e:
         print(f"treering seal: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+def _protect(args: argparse.Namespace) -> int:
+    from treering import protect, sealing
+
+    if not _is_person():
+        print(sealing.HUMAN_ONLY.replace("treering seal", "treering protect"), file=sys.stderr)
+        return 2
+    default = protect.invoking_user_home() / ".treering" / "rings.jsonl"
+    path = Path(args.path) if args.path else default
+    try:
+        lines = protect.unprotect(path) if args.off else protect.protect(path)
+    except (protect.ProtectError, OSError) as e:
+        print(f"treering protect: {e}", file=sys.stderr)
         return 1
     print("\n".join(lines))
     return 0

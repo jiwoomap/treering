@@ -9,7 +9,7 @@
 > A tree does not grow in order to keep records. Growing *is* the record.
 > If we can build AI agents the same way, we can cut them open later and read what happened.
 
-**Status**: early prototype (v0.0.9, 2026-12) · **License**: [Apache-2.0](LICENSE) · **Keywords**: AI agent security, LLM security, prompt injection defense, information flow control, capability-based security, provenance, audit log, AI safety, MCP
+**Status**: early prototype (v0.0.10, 2026-12) · **License**: [Apache-2.0](LICENSE) · **Keywords**: AI agent security, LLM security, prompt injection defense, information flow control, capability-based security, provenance, audit log, AI safety, MCP
 
 ## Reverse-engineer your agent
 

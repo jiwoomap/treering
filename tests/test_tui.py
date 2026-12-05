@@ -1,7 +1,7 @@
 from treering.hook import run_hook
 from treering.policy import DEFAULT_RULES
 from treering.ringlog import RingLog
-from treering.tui import build_screen
+from treering.tui import UiState, _disp_width, build_screen
 
 HOME = "/home/u"
 CWD = "/home/u/app"
@@ -24,6 +24,60 @@ def _rings(tmp_path, observe=True):
             "cwd": CWD,
         }
         run_hook(event, log_path, rules=DEFAULT_RULES, observe=observe, home=HOME)
+    return RingLog(log_path).rings()
+
+
+def _rich_rings(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        {
+            "hook_event_name": "beforeSubmitPrompt",
+            "conversation_id": "conv-1",
+            "prompt": "커서 UI처럼 터미널 대시보드를 깔끔하게 바꿔줘",
+            "model": "gemini-4-neon",
+            "cwd": CWD,
+        },
+        log_path,
+    )
+    run_hook(
+        {
+            "hook_event_name": "subagentStart",
+            "conversation_id": "child-1",
+            "parent_conversation_id": "conv-1",
+            "subagent_id": "sub-1",
+            "subagent_type": "explore",
+            "task": "find tui layout",
+            "subagent_model": "gemini-4-argon",
+            "cwd": CWD,
+        },
+        log_path,
+    )
+    run_hook(
+        {
+            "hook_event_name": "preToolUse",
+            "conversation_id": "child-1",
+            "parent_conversation_id": "conv-1",
+            "tool_name": "Read",
+            "tool_input": {"file_path": ".env"},
+            "tool_use_id": "t1",
+            "model": "gemini-4-argon",
+            "cwd": CWD,
+        },
+        log_path,
+        rules=DEFAULT_RULES,
+        observe=True,
+        home=HOME,
+    )
+    run_hook(
+        {
+            "hook_event_name": "subagentStop",
+            "parent_conversation_id": "conv-1",
+            "child_conversation_id": "child-1",
+            "subagent_type": "explore",
+            "cwd": CWD,
+        },
+        log_path,
+    )
     return RingLog(log_path).rings()
 
 
@@ -50,7 +104,8 @@ def test_screen_fits_small_terminals_and_filters(tmp_path):
     rings = _rings(tmp_path, observe=False)
     for width, height in [(80, 10), (40, 6), (20, 3)]:
         rows = build_screen(rings, width, height)
-        assert all(x + len(text) <= width for row in rows for x, text, _ in row)
+        assert len(rows) == height
+        assert all(x + _disp_width(text) <= width for row in rows for x, text, _ in row)
 
     lines = _text(build_screen(rings, 120, 20, flagged_only=True))
     assert "1 blocked" in lines[0]
@@ -59,3 +114,31 @@ def test_screen_fits_small_terminals_and_filters(tmp_path):
     assert _text(build_screen([], 100, 12))[0].endswith(
         "0 sessions · 0 calls · 0 flagged · 0 blocked"
     )
+
+
+def test_graph_summary_live_inspector_and_folding(tmp_path):
+    rings = _rich_rings(tmp_path)
+    state = UiState(tab="graph", cursor=2)
+    rows = build_screen(rings, width=120, height=24, state=state)
+    assert all(x + _disp_width(text) <= 120 for row in rows for x, text, _ in row)
+    rendered = "\n".join(_text(rows))
+    assert "1 Graph" in rendered and "2 Summary" in rendered and "3 Flagged(1)" in rendered
+    assert "├─╮" in rendered and "├─╯" in rendered
+    assert "INSPECTOR" in rendered and "커서 UI처럼" in rendered
+
+    state.open_sessions["conv-1"] = False
+    folded = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))
+    assert "▸" in folded and "├─╮" not in folded
+
+    state.open_sessions["conv-1"] = True
+    state.switch_tab("summary")
+    summary_text = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))
+    assert "SUMMARY" in summary_text and "spawned" in summary_text and "flagged" in summary_text
+
+    state.switch_tab("live")
+    live_text = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))
+    assert "LIVE STREAM" in live_text and "⚠ dotenv" in live_text
+
+    state.show_inspector = False
+    no_insp = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))
+    assert "INSPECTOR" not in no_insp

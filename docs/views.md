@@ -54,9 +54,9 @@ Four views in the activity bar, updated while the agent works: **Graph**, **Summ
 
 ## Live dashboard
 
-<div class="tr-shot"><img src="../media/ui.png" alt="treering ui"></div>
+<div class="tr-shot"><img src="../media/ui.png" alt="treering ui: Graph, Summary, Flagged and Live views with a live inspector"></div>
 
-`treering ui` in a second terminal (`f` shows only flagged calls, `q` quits), or `treering watch` for the same feed as plain lines.
+`treering ui` in a second terminal mirrors the sidebar: switch between **Graph**, **Summary**, **Flagged** and **Live** (`1`-`4` or `Tab`), move through rows (`↑`/`↓` or `j`/`k`) to inspect full commands, rules, models and ring hashes on the right, fold sessions (`Enter`), or toggle the inspector (`i`). Use `treering watch` for the same feed as plain lines.
 
 ## Waste
 

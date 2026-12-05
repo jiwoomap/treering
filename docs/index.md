@@ -86,7 +86,7 @@ $ treering summary
 `treering report` for the week, `treering summary` per request, `treering graph` as a git-style tree.
 
 </div>
-<div class="tr-shot"><img src="media/ui.png" alt="treering ui: live tool calls on the left, flagged calls on the right, totals on top"></div>
+<div class="tr-shot"><img src="media/ui.png" alt="treering ui: live Graph, Summary, Flagged and Live tabs with subagent branches, cost chips, model switches and a row inspector"></div>
 </div>
 
 <div class="grid cards" markdown>
@@ -107,7 +107,7 @@ $ treering summary
 
     ---
 
-    `treering ui` in a second terminal: calls as they happen on the left, flagged ones on the right.
+    `treering ui` in a second terminal: the same Graph, Summary, Flagged and Live views with foldable sessions, subagent branches and a live inspector pane.
 
 </div>
 

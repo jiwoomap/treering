@@ -1,25 +1,119 @@
-"""`treering ui`: a full-screen terminal dashboard over the ring log."""
+"""`treering ui`: full-screen terminal dashboard mirroring the Cursor sidebar."""
 
 from __future__ import annotations
 
 import locale
+import unicodedata
 from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from treering.ringlog import Ring
-from treering.summary import agent_of
+from treering.graph import graph_data
+from treering.policy import DEFAULT_RULES
+from treering.ringlog import Ring, RingLog
+from treering.summary import BIG_OUTPUT_BYTES, NO_PROMPT, _clock, agent_of, models_text, summarize
 from treering.watch import _local_clock, _rings, is_flagged
 
 Segment = tuple[int, str, str]
-MIN_LEFT = 30
-LEFT_MARGIN = 4
-KEYS_HELP = "q quit   f flagged only   live: updates as the agent works"
+Token = tuple[str, str]
+TABS = (
+    ("graph", "1 Graph"),
+    ("summary", "2 Summary"),
+    ("flagged", "3 Flagged"),
+    ("live", "4 Live"),
+)
+MIN_SPLIT_WIDTH = 90
+MIN_LEFT_WIDTH = 44
+KEYS_HELP = "1-4 views  ↑↓/jk move  Enter fold  f flagged  i inspector  a all  q quit   ● live"
+_WHY = {rule.id: rule.why for rule in DEFAULT_RULES}
+
+
+@dataclass
+class UiState:
+    """Interactive state for the terminal dashboard."""
+
+    tab: str = "graph"
+    cursor: int = 0
+    scroll: int = 0
+    show_inspector: bool = True
+    open_sessions: dict[str, bool] = field(default_factory=dict)
+    open_requests: dict[tuple[str, int], bool] = field(default_factory=dict)
+    tab_cursors: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+    def switch_tab(self, tab: str) -> None:
+        if tab == self.tab:
+            return
+        self.tab_cursors[self.tab] = (self.cursor, self.scroll)
+        self.tab = tab
+        self.cursor, self.scroll = self.tab_cursors.get(tab, (0, 0))
+
+
+@dataclass
+class RowItem:
+    """One selectable row in the main pane."""
+
+    kind: str
+    left: list[Token]
+    right: list[Token] = field(default_factory=list)
+    data: dict[str, Any] = field(default_factory=dict)
+    toggle_key: Any = None
+    accent: str | None = None
+
+
+def _char_width(ch: str) -> int:
+    if unicodedata.combining(ch) or unicodedata.category(ch) == "Cf":
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def _disp_width(text: str) -> int:
+    return sum(_char_width(ch) for ch in text)
 
 
 def _clip(text: str, width: int) -> str:
-    if len(text) <= width:
+    text = text.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    if width <= 0:
+        return ""
+    if _disp_width(text) <= width:
         return text
-    return text[: max(width - 1, 0)] + "…" if width > 0 else ""
+    if width == 1:
+        return "…"
+    out: list[str] = []
+    used = 0
+    limit = width - 1
+    for ch in text:
+        w = _char_width(ch)
+        if used + w > limit:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out) + "…"
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    if width <= 0:
+        return []
+    lines: list[str] = []
+    for raw in text.replace("\r", "").split("\n"):
+        if not raw:
+            lines.append("")
+            continue
+        cur: list[str] = []
+        used = 0
+        for ch in raw.replace("\t", "  "):
+            w = _char_width(ch)
+            if used + w > width and cur:
+                lines.append("".join(cur))
+                cur = [ch]
+                used = w
+            else:
+                cur.append(ch)
+                used += w
+        if cur:
+            lines.append("".join(cur))
+    return lines or [""]
 
 
 def _tool(ring: Ring) -> str:
@@ -35,10 +129,712 @@ def _outcome(ring: Ring) -> str:
     return f"would {would}" if would else str(ring.payload.get("decision"))
 
 
-def _style(ring: Ring) -> str:
+def _flag_style(ring: Ring) -> str:
     if not is_flagged(ring):
         return "dim"
     return "deny" if "deny" in _outcome(ring) else "ask"
+
+
+def _day_prefix(ts: str) -> str:
+    try:
+        date = datetime.fromisoformat(ts).astimezone()
+    except ValueError:
+        return ""
+    if date.date() == datetime.now().astimezone().date():
+        return ""
+    return f"{date.month}/{date.day} "
+
+
+def _cost_style(item: dict[str, Any]) -> str:
+    usd = (item.get("cost") or {}).get("usd") or 0
+    if usd >= 5:
+        return "high"
+    if usd >= 1:
+        return "ask"
+    return "dim"
+
+
+def _seal_token(session: dict[str, Any]) -> Token:
+    integrity = session.get("integrity") or {}
+    if integrity.get("chain_ok") is False:
+        return (f"⚠ tampered #{integrity.get('tampered_at')}", "high")
+    if session.get("sealed"):
+        return ("🔒 sealed", "ok")
+    return ("🔓 unsealed", "dim")
+
+
+def _session_open(session: dict[str, Any], index: int, state: UiState, auto_open: set[str]) -> bool:
+    key = str(session.get("run") or index)
+    if key in state.open_sessions:
+        return state.open_sessions[key]
+    return key in auto_open
+
+
+def _auto_open_sessions(sessions: list[dict[str, Any]], body_height: int) -> set[str]:
+    opened: set[str] = set()
+    used = 0
+    for idx, session in enumerate(sessions):
+        key = str(session.get("run") or idx)
+        extra = 1 + (1 if len(session.get("models") or []) > 1 else 0)
+        size = extra + len(session.get("nodes", session.get("requests", [])))
+        if idx == 0 or used + size <= max(body_height - 1, 6):
+            opened.add(key)
+            used += size
+        else:
+            break
+    return opened
+
+
+def _place_tokens(
+    x_start: int,
+    max_width: int,
+    left: list[Token],
+    right: list[Token] | None = None,
+) -> list[Segment]:
+    if max_width <= 0:
+        return []
+    right_tokens = [t for t in (right or []) if t[0]]
+    right_width = sum(_disp_width(t) for t, _ in right_tokens)
+    show_right = bool(right_tokens) and right_width + 6 <= max_width
+    left_budget = max_width - right_width - 1 if show_right else max_width
+
+    segs: list[Segment] = []
+    cur = 0
+    for text, style in left:
+        if not text:
+            continue
+        rem = left_budget - cur
+        if rem <= 0:
+            break
+        piece = _clip(text, rem)
+        w = _disp_width(piece)
+        if piece and cur + w <= left_budget:
+            segs.append((x_start + cur, piece, style))
+            cur += w
+
+    if show_right:
+        rx = x_start + max_width - right_width
+        for text, style in right_tokens:
+            w = _disp_width(text)
+            if rx + w <= x_start + max_width:
+                segs.append((rx, text, style))
+                rx += w
+    return segs
+
+
+def _build_graph_items(
+    sessions: list[dict[str, Any]],
+    state: UiState,
+    body_height: int,
+) -> list[RowItem]:
+    if not sessions:
+        return [RowItem("empty", [("  No sessions recorded yet.", "dim")])]
+    auto_open = _auto_open_sessions(sessions, body_height)
+    items: list[RowItem] = []
+
+    for idx, session in enumerate(sessions):
+        run_key = str(session.get("run") or idx)
+        is_open = _session_open(session, idx, state, auto_open)
+        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        arrow = "▾ " if is_open else "▸ "
+        when = f"{session['agent']} · {_day_prefix(session['end'])}{span}"
+        used = session.get("models") or []
+        right: list[Token] = []
+        if len(used) > 1:
+            right.append((f"[{len(used)} models] ", "model"))
+        elif session.get("model"):
+            right.append((f"[{_clip(str(session['model']), 20)}] ", "model"))
+        if session.get("cost_text"):
+            right.append((f"{session['cost_text']} ", _cost_style(session)))
+        right.append(_seal_token(session))
+
+        items.append(
+            RowItem(
+                kind="session",
+                left=[(arrow, "lane0"), (when, "head" if is_open else "dim")],
+                right=right,
+                data={"session": session},
+                toggle_key=("session", run_key),
+            )
+        )
+        if not is_open:
+            continue
+
+        if len(used) > 1:
+            parts: list[Token] = [("   ", "dim")]
+            for m_idx, model in enumerate(used):
+                if m_idx:
+                    parts.append((" · ", "dim"))
+                parts.append((str(model["model"]), "model"))
+                if model.get("text"):
+                    parts.append((f" {model['text']}", "text"))
+            items.append(RowItem("modelrow", parts, data={"session": session}))
+
+        for node in session.get("nodes", []):
+            kind = node["kind"]
+            if kind == "request":
+                prompt = f'"{node["text"]}"' if node.get("time") else NO_PROMPT
+                left: list[Token] = [(" ", "dim"), ("● ", "lane0")]
+                if node.get("time"):
+                    left.append((f"{node['time']} ", "dim"))
+                left.append((prompt, "head"))
+                rchips: list[Token] = []
+                if node.get("switched") and node.get("main_model"):
+                    rchips.append((f"⇄ {_clip(str(node['main_model']), 16)} ", "model"))
+                if node.get("waste"):
+                    rchips.append((f"↯ {len(node['waste'])} ", "waste"))
+                if node.get("cost_text"):
+                    rchips.append((str(node["cost_text"]), _cost_style(node)))
+                items.append(RowItem("node", left, rchips, data={"node": node, "session": session}))
+            elif kind == "open":
+                used_sub = models_text(node.get("models") or [])
+                right_sub = [(f" {used_sub}", "model")] if used_sub else []
+                items.append(
+                    RowItem(
+                        "node",
+                        [(" ", "dim"), ("│ ", "lane0"), ("├─╮ ", "lane1"), (node["text"], "lane1")],
+                        right_sub,
+                        data={"node": node, "session": session},
+                    )
+                )
+            elif kind == "more":
+                used_sub = models_text(node.get("models") or [])
+                right_sub = [(f" {used_sub}", "model")] if used_sub else []
+                items.append(
+                    RowItem(
+                        "node",
+                        [
+                            (" ", "dim"),
+                            ("│ ", "lane0"),
+                            ("│ + ", "lane1"),
+                            (node["text"], "lane1"),
+                        ],
+                        right_sub,
+                        data={"node": node, "session": session},
+                    )
+                )
+            elif kind == "close":
+                items.append(
+                    RowItem(
+                        "node",
+                        [(" ", "dim"), ("│ ", "lane0"), ("├─╯", "lane1")],
+                        data={"node": node, "session": session},
+                    )
+                )
+            elif kind == "call":
+                level = node.get("level")
+                waste = node.get("waste") or []
+                accent = level if level else ("waste" if waste else None)
+                gutter = ("▎", accent) if accent else (" ", "dim")
+                lane = node.get("lane", 0)
+                if level:
+                    glyph = "✖ " if node.get("blocked") else "● "
+                    g_style = level
+                elif node.get("ok") is False:
+                    glyph = "○ "
+                    g_style = "deny"
+                else:
+                    glyph = "○ "
+                    g_style = "lane1" if lane else "lane0"
+
+                left_call: list[Token] = [gutter, ("│ ", "lane0")]
+                if lane:
+                    left_call.append(("│ ", "lane1"))
+                left_call.append((glyph, g_style))
+                left_call.append((f"{node['tool']} ", "head" if level else "text"))
+                if node.get("text"):
+                    left_call.append((str(node["text"]), "text" if level else "dim"))
+
+                badges: list[Token] = []
+                if level:
+                    badges.append((f" ⚠ {node['rule']}", level))
+                if node.get("ok") is False:
+                    badges.append((" ✗ failed", "deny"))
+                elif node.get("ok") and node.get("shell"):
+                    badges.append((" ✓", "ok"))
+                if waste:
+                    more = f" +{len(waste) - 1}" if len(waste) > 1 else ""
+                    badges.append((f" ↯ {waste[0]}{more}", "waste"))
+
+                items.append(
+                    RowItem(
+                        "node",
+                        left_call,
+                        badges,
+                        data={"node": node, "session": session},
+                        accent=accent,
+                    )
+                )
+    return items
+
+
+def _build_summary_items(
+    sessions: list[dict[str, Any]],
+    state: UiState,
+    body_height: int,
+) -> list[RowItem]:
+    if not sessions:
+        return [RowItem("empty", [("  No sessions recorded yet.", "dim")])]
+    auto_open = _auto_open_sessions(sessions, body_height)
+    items: list[RowItem] = []
+
+    for idx, session in enumerate(sessions):
+        run_key = str(session.get("run") or idx)
+        is_open = _session_open(session, idx, state, auto_open)
+        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        arrow = "▾ " if is_open else "▸ "
+        reqs = len(session.get("requests") or [])
+        used = session.get("models") or []
+        right: list[Token] = [(f"{reqs} req ", "dim")]
+        if len(used) > 1:
+            right.append((f"[{len(used)} models] ", "model"))
+        elif used:
+            right.append((f"[{_clip(str(used[0]['model']), 18)}] ", "model"))
+        if session.get("cost_text"):
+            right.append((str(session["cost_text"]), _cost_style(session)))
+        items.append(
+            RowItem(
+                "summary_session",
+                [(arrow, "lane0"), (f"{session['agent']} · {span}", "head" if is_open else "dim")],
+                right,
+                data={"session": session},
+                toggle_key=("session", run_key),
+            )
+        )
+        if not is_open:
+            continue
+
+        for req in session.get("requests") or []:
+            req_num = int(req.get("number") or 0)
+            req_key = (run_key, req_num)
+            flags = len(req.get("flagged") or [])
+            req_open = state.open_requests.get(req_key, idx == 0 or flags > 0)
+            r_arrow = "  ▾ " if req_open else "  ▸ "
+            prompt = f'"{req["prompt"]}"' if req.get("prompt") else NO_PROMPT
+            r_right: list[Token] = [(f"{req.get('calls', 0)} calls", "dim")]
+            if flags:
+                denied = any("deny" in str(f.get("outcome")) for f in req["flagged"])
+                r_right.append((f" · {flags} flagged", "deny" if denied else "ask"))
+            if req.get("waste"):
+                r_right.append((f" · ↯ {len(req['waste'])}", "waste"))
+            if req.get("cost_text"):
+                r_right.append((f" · {req['cost_text']}", _cost_style(req)))
+
+            items.append(
+                RowItem(
+                    "summary_request",
+                    [(r_arrow, "lane0"), (f"{req_num}. ", "dim"), (prompt, "head")],
+                    r_right,
+                    data={"request": req, "session": session},
+                    toggle_key=("request", req_key),
+                )
+            )
+            if not req_open:
+                continue
+
+            for label, text, mark in req.get("lines") or []:
+                l_style = (
+                    "deny"
+                    if label == "flagged" and "deny" in text
+                    else "ask"
+                    if label == "flagged"
+                    else "waste"
+                    if label == "waste"
+                    else "model"
+                    if label == "model"
+                    else "lane1"
+                    if label == "spawned"
+                    else "lane0"
+                )
+                left_line: list[Token] = [
+                    ("     ", "dim"),
+                    (f"{label:<8} ", l_style),
+                    (text, l_style if label in ("flagged", "waste", "model") else "text"),
+                ]
+                right_line: list[Token] = [(f" ↯ {_clip(mark, 32)}", "waste")] if mark else []
+                items.append(
+                    RowItem(
+                        "summary_line",
+                        left_line,
+                        right_line,
+                        data={"line": (label, text, mark), "request": req, "session": session},
+                    )
+                )
+    return items
+
+
+def _build_flagged_items(flagged: list[Ring]) -> list[RowItem]:
+    if not flagged:
+        return [RowItem("empty", [("  No flagged calls.", "ok")])]
+    items: list[RowItem] = []
+    for ring in reversed(flagged):
+        style = _flag_style(ring)
+        rule = str(ring.payload["rule"])
+        outcome = _outcome(ring)
+        left: list[Token] = [
+            ("▎", style),
+            (f"{_local_clock(ring.ts)} ", "dim"),
+            (f"{rule} ({outcome}) ", style),
+            (f"{_tool(ring)} ", "head"),
+            (_summary(ring), "text"),
+        ]
+        right: list[Token] = [(f" {agent_of(ring)}", "dim")]
+        items.append(RowItem("flagged_call", left, right, data={"ring": ring}, accent=style))
+    return items
+
+
+def _build_live_items(calls: list[Ring]) -> list[RowItem]:
+    if not calls:
+        return [RowItem("empty", [("  No tool calls recorded yet.", "dim")])]
+    items: list[RowItem] = []
+    for ring in reversed(calls):
+        flagged = is_flagged(ring)
+        style = _flag_style(ring)
+        gutter = ("▎", style) if flagged else (" ", "dim")
+        left: list[Token] = [
+            gutter,
+            (f"{_local_clock(ring.ts)} ", "dim"),
+            (f"{agent_of(ring):<11} ", "lane0" if not flagged else style),
+            (f"{_tool(ring):<8} ", "head" if flagged else "text"),
+            (_summary(ring), style if flagged else "dim"),
+        ]
+        right: list[Token] = [(f" ⚠ {ring.payload['rule']}", style)] if flagged else []
+        items.append(
+            RowItem(
+                "live_call",
+                left,
+                right,
+                data={"ring": ring},
+                accent=style if flagged else None,
+            )
+        )
+    return items
+
+
+def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
+    if item is None or width <= 4:
+        return [[("Select a row to inspect details.", "dim")]]
+    lines: list[list[Token]] = []
+
+    def add_wrapped(text: str, style: str = "text", prefix: str = "") -> None:
+        p_w = _disp_width(prefix)
+        for idx, part in enumerate(_wrap(text, max(width - p_w, 4))):
+            lead = prefix if idx == 0 else " " * p_w
+            row: list[Token] = []
+            if lead:
+                row.append((lead, "dim"))
+            row.append((part, style))
+            lines.append(row)
+
+    data = item.data
+    if item.kind in ("session", "modelrow", "summary_session"):
+        session = data["session"]
+        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        lines.append([(f"SESSION · {session['agent']}", "lane0")])
+        add_wrapped(f"id: {session.get('run') or '-'}  ({span})", "dim")
+        seal_text, seal_style = _seal_token(session)
+        lines.append([(seal_text, seal_style)])
+        integrity = session.get("integrity") or {}
+        if integrity.get("chain_ok") is False:
+            add_wrapped("Hash chain mismatch: a ring was modified after it was written.", "deny")
+        elif session.get("sealed"):
+            add_wrapped(
+                "Hash-chained and sealed with a ratcheted key. Verify with `treering verify`.",
+                "dim",
+            )
+        else:
+            add_wrapped("Hash-chained but not sealed. Run `treering seal` yourself.", "dim")
+        if session.get("cost_text"):
+            exact = (session.get("cost") or {}).get("exact")
+            note = "exact (agent store)" if exact else "estimated from sizes"
+            lines.append([(f"cost {session['cost_text']} ", _cost_style(session)), (note, "dim")])
+        used = session.get("models") or []
+        if used:
+            lines.append([("models:", "head")])
+            for model in used:
+                cost_part = f"  {model['text']}" if model.get("text") else ""
+                add_wrapped(f"{model['model']}{cost_part}", "model", prefix="  ")
+
+    elif item.kind == "node":
+        node = data["node"]
+        kind = node["kind"]
+        if kind == "request":
+            title = f"REQUEST · {node['time']}" if node.get("time") else "EARLIER REQUEST"
+            lines.append([(title, "lane0")])
+            if node.get("text"):
+                add_wrapped(str(node["text"]), "head")
+            if node.get("cost_text"):
+                how = (
+                    "counted by the agent"
+                    if (node.get("cost") or {}).get("exact")
+                    else "estimated from call sizes"
+                )
+                lines.append([(f"cost {node['cost_text']} ", "ask"), (how, "dim")])
+            for used in node.get("models") or []:
+                switched = node.get("switched") and used["model"] == node.get("main_model")
+                note = " · switched here" if switched else ""
+                m_text = f"{used['model']} {used.get('text', '')}".strip()
+                lines.append([(f"model {m_text}", "model"), (note, "dim")])
+            context = (node.get("cost") or {}).get("context") or 0
+            if context:
+                lines.append([(f"context/turn: {round(context / 1000)}k tokens", "dim")])
+            for w in node.get("waste") or []:
+                add_wrapped(f"↯ waste: {w}", "waste")
+            if node.get("stored"):
+                add_wrapped("Read from agent history; not part of the sealed record.", "dim")
+            if "seq" in node:
+                lock = "🔒 sealed" if node.get("sealed") else "🔓 unsealed"
+                lines.append([(f"{lock} ring #{node['seq']} · {node['hash']}…", "dim")])
+        elif kind == "call":
+            where = " · in subagent" if node.get("lane") else ""
+            lines.append([(f"{node['tool']} · {node['time']}{where}", "lane0")])
+            if node.get("text"):
+                add_wrapped(str(node["text"]), "text", prefix="  ")
+            if node.get("level"):
+                level = node["level"]
+                add_wrapped(f"⚠ {node['rule']} — {node['outcome']}", level)
+                if node.get("why"):
+                    add_wrapped(str(node["why"]), "dim")
+            if node.get("ok") is False:
+                lines.append([("✗ failed", "deny")])
+            elif node.get("ok"):
+                lines.append([("✓ succeeded", "ok")])
+            for w in node.get("waste") or []:
+                add_wrapped(f"↯ waste: {w}", "waste")
+            size = node.get("output_bytes")
+            if isinstance(size, int) and size >= BIG_OUTPUT_BYTES:
+                add_wrapped(f"large output: {round(size / 1000)} KB added to conversation", "ask")
+            if "seq" in node:
+                lock = "🔒 sealed" if node.get("sealed") else "🔓 unsealed"
+                lines.append([(f"{lock} ring #{node['seq']} · {node['hash']}…", "dim")])
+        else:
+            lines.append([("SUBAGENT", "lane1")])
+            if node.get("text"):
+                add_wrapped(str(node["text"]), "lane1")
+            for used in node.get("models") or []:
+                m_text = f"{used['model']} {used.get('text', '')}".strip()
+                lines.append([(f"model {m_text}", "model")])
+
+    elif item.kind in ("summary_request", "summary_line"):
+        req = data["request"]
+        lines.append([(f"REQUEST #{req.get('number', 0)}", "lane0")])
+        if req.get("prompt"):
+            add_wrapped(str(req["prompt"]), "head")
+        if req.get("cost_text"):
+            lines.append([(f"cost {req['cost_text']}", _cost_style(req))])
+        if item.kind == "summary_line":
+            label, text, mark = data["line"]
+            add_wrapped(f"{label}: {text}", "text")
+            if mark:
+                add_wrapped(f"↯ waste: {mark}", "waste")
+        for w in req.get("waste") or []:
+            add_wrapped(f"↯ waste: {w}", "waste")
+
+    elif item.kind in ("flagged_call", "live_call"):
+        ring: Ring = data["ring"]
+        lines.append([(f"{_tool(ring)} · {_local_clock(ring.ts)} · {agent_of(ring)}", "lane0")])
+        add_wrapped(_summary(ring), "text", prefix="  ")
+        if is_flagged(ring):
+            style = _flag_style(ring)
+            rule = str(ring.payload["rule"])
+            add_wrapped(f"⚠ {rule} ({_outcome(ring)})", style)
+            if _WHY.get(rule):
+                add_wrapped(_WHY[rule], "dim")
+        else:
+            lines.append([(f"decision: {_outcome(ring)}", "dim")])
+        lock = "🔒 sealed" if ring.seal else "🔓 unsealed"
+        lines.append([(f"{lock} ring #{ring.seq} · {ring.hash[:12]}…", "dim")])
+
+    return lines
+
+
+def _build_layout(
+    rings: list[Ring],
+    width: int,
+    height: int,
+    title: str = "",
+    flagged_only: bool = False,
+    *,
+    state: UiState | None = None,
+    integrity: dict[str, Any] | None = None,
+    graph_sessions: list[dict[str, Any]] | None = None,
+    summary_sessions: list[dict[str, Any]] | None = None,
+) -> tuple[list[list[Segment]], list[RowItem], int | None, int, int]:
+    st = state or UiState(tab="flagged" if flagged_only else "graph")
+    if flagged_only and state is None:
+        st.tab = "flagged"
+
+    calls = [r for r in rings if r.action.startswith("tool:")]
+    flagged = [r for r in calls if is_flagged(r)]
+    blocked = sum(1 for r in flagged if r.payload.get("decision") == "deny")
+    sessions_count = len({r.run_id for r in calls})
+    stats = (
+        f"{sessions_count} sessions · {len(calls)} calls · "
+        f"{len(flagged)} flagged · {blocked} blocked"
+    )
+
+    rows: list[list[Segment]] = []
+    if height <= 0 or width <= 0:
+        return [], [], None, 0, 0
+
+    title_left: list[Token] = [("◉ TreeRing", "title")]
+    if width >= 72:
+        title_left.append(("  ", "dim"))
+        for tab_id, label in TABS:
+            if tab_id == "flagged" and flagged:
+                label = f"{label}({len(flagged)})"
+            style = "tab_active" if st.tab == tab_id else "dim"
+            title_left.append((f" {label} ", style))
+            title_left.append((" ", "dim"))
+    elif title:
+        title_left.append((f" {title}", "title"))
+
+    stats_clipped = _clip(stats, max(width - 2, 0))
+    stats_w = _disp_width(stats_clipped)
+    stats_x = max(width - stats_w - 1, 1)
+    header_segs = _place_tokens(1, max(stats_x - 2, 0), title_left)
+    if stats_clipped and stats_x + stats_w <= width:
+        header_segs.append((stats_x, stats_clipped, "title"))
+    rows.append(header_segs)
+
+    if height == 1:
+        return rows, [], None, 0, 1
+
+    show_subbar = height >= 5
+    show_footer = height >= 3
+    chrome = (
+        1
+        + (2 if show_subbar else 0)
+        + (2 if show_footer and height >= 5 else (1 if show_footer else 0))
+    )
+    body_h = max(height - chrome, 0)
+
+    if show_subbar:
+        by_rule = Counter(str(r.payload["rule"]) for r in flagged)
+        rule_summary = " · ".join(f"{k} {n}" for k, n in by_rule.most_common())
+        if st.tab == "graph":
+            legend: list[Token] = [
+                ("● ", "lane0"),
+                ("request  ", "dim"),
+                ("○ ", "lane0"),
+                ("call  ", "dim"),
+                ("● ", "ask"),
+                ("flagged  ", "dim"),
+                ("✖ ", "deny"),
+                ("blocked/failed  ", "dim"),
+                ("○ ", "lane1"),
+                ("subagent  ", "dim"),
+                ("↯ ", "waste"),
+                ("waste  ", "dim"),
+                ("$ ", "ask"),
+                ("cost", "dim"),
+            ]
+            rows.append(_place_tokens(1, max(width - 2, 0), legend))
+        elif st.tab == "flagged":
+            left_bar: list[Token] = [("FLAGGED CALLS", "head")]
+            if rule_summary:
+                left_bar += [("   ", "dim"), (rule_summary, "dim")]
+            rows.append(_place_tokens(1, max(width - 2, 0), left_bar))
+        elif st.tab == "summary":
+            rows.append(
+                _place_tokens(1, max(width - 2, 0), [("SUMMARY  ", "head"), (title, "dim")])
+            )
+        else:
+            rows.append(
+                _place_tokens(1, max(width - 2, 0), [("LIVE STREAM  ", "head"), (title, "dim")])
+            )
+        rows.append([(0, "─" * width, "line")])
+
+    if st.tab == "graph":
+        g_sessions = (
+            graph_sessions
+            if graph_sessions is not None
+            else graph_data(rings, days=0, last=8, integrity=integrity, newest_first=True)
+        )
+        items = _build_graph_items(g_sessions, st, body_h)
+    elif st.tab == "summary":
+        s_sessions = (
+            summary_sessions
+            if summary_sessions is not None
+            else summarize(rings, days=0, last=8, newest_first=True)
+        )
+        items = _build_summary_items(s_sessions, st, body_h)
+    elif st.tab == "flagged":
+        items = _build_flagged_items(flagged)
+    else:
+        items = _build_live_items(calls)
+
+    if items:
+        st.cursor = max(0, min(st.cursor, len(items) - 1))
+        if body_h > 0:
+            if st.cursor < st.scroll:
+                st.scroll = st.cursor
+            elif st.cursor >= st.scroll + body_h:
+                st.scroll = st.cursor - body_h + 1
+            st.scroll = max(0, min(st.scroll, max(len(items) - body_h, 0)))
+    else:
+        st.cursor = 0
+        st.scroll = 0
+
+    has_inspector = st.show_inspector and width >= MIN_SPLIT_WIDTH and body_h >= 4
+    split = min(max(width * 62 // 100, MIN_LEFT_WIDTH), width - 28) if has_inspector else width
+    left_w = max(split - 3, 1) if has_inspector else max(width - 2, 1)
+    right_w = max(width - split - 2, 0) if has_inspector else 0
+
+    right_rows: list[list[Segment]] = []
+    if has_inspector:
+        selected = items[st.cursor] if items else None
+        right_rows.append([(split + 1, _clip("INSPECTOR", right_w), "head")])
+        insp = _inspector_lines(selected, right_w)
+        show_flagged_box = bool(flagged) and st.tab != "flagged"
+        flagged_min = min(len(flagged) + 3, max(body_h // 3, 5)) if show_flagged_box else 0
+        insp_limit = max(body_h - 1 - flagged_min, 2)
+        for tokens in insp[:insp_limit]:
+            right_rows.append(_place_tokens(split + 1, right_w, tokens))
+        if show_flagged_box and len(right_rows) + 3 <= body_h:
+            right_rows.append([(split + 1, "─" * right_w, "line")])
+            by_rule = Counter(str(r.payload["rule"]) for r in flagged)
+            counts = " · ".join(f"{k} {n}" for k, n in by_rule.most_common())
+            right_rows.append([(split + 1, _clip("FLAGGED", right_w), "head")])
+            if len(right_rows) < body_h and counts:
+                right_rows.append([(split + 1, _clip(counts, right_w), "dim")])
+            for ring in reversed(flagged):
+                if len(right_rows) >= body_h:
+                    break
+                text = (
+                    f"{_local_clock(ring.ts)} {ring.payload['rule']} "
+                    f"({_outcome(ring)})  {_summary(ring)}"
+                )
+                right_rows.append([(split + 1, _clip(text, right_w), _flag_style(ring))])
+
+    selected_screen_y: int | None = None
+    body_start_y = len(rows)
+    for offset in range(body_h):
+        row_segs: list[Segment] = []
+        idx = st.scroll + offset
+        if idx < len(items):
+            item = items[idx]
+            if idx == st.cursor:
+                selected_screen_y = body_start_y + offset
+            row_segs.extend(_place_tokens(1, left_w, item.left, item.right))
+        if has_inspector:
+            row_segs.append((split - 1, "│", "line"))
+            if offset < len(right_rows):
+                row_segs.extend(right_rows[offset])
+        rows.append(row_segs)
+
+    if show_footer:
+        if len(rows) + 2 <= height:
+            rows.append([(0, "─" * width, "line")])
+        if len(rows) < height:
+            pos = f"{st.cursor + 1}/{len(items)}" if items else "0/0"
+            rows.append(_place_tokens(1, max(width - 2, 0), [(KEYS_HELP, "dim")], [(pos, "dim")]))
+
+    while len(rows) < height:
+        rows.append([])
+    rows = rows[:height]
+    cleaned = [[seg for seg in row if seg[1]] for row in rows]
+    return cleaned, items, selected_screen_y, split, body_start_y
 
 
 def build_screen(
@@ -47,64 +843,115 @@ def build_screen(
     height: int,
     title: str = "",
     flagged_only: bool = False,
+    *,
+    state: UiState | None = None,
+    integrity: dict[str, Any] | None = None,
+    graph_sessions: list[dict[str, Any]] | None = None,
+    summary_sessions: list[dict[str, Any]] | None = None,
 ) -> list[list[Segment]]:
-    calls = [r for r in rings if r.action.startswith("tool:")]
-    flagged = [r for r in calls if is_flagged(r)]
-    blocked = sum(1 for r in flagged if r.payload.get("decision") == "deny")
-    sessions = len({r.run_id for r in calls})
-    split = min(max(width * 11 // 20, MIN_LEFT), width)
-    right_width = max(width - split - 2, 0)
-    body = max(height - 4, 1)
+    rows, _, _, _, _ = _build_layout(
+        rings,
+        width,
+        height,
+        title,
+        flagged_only,
+        state=state,
+        integrity=integrity,
+        graph_sessions=graph_sessions,
+        summary_sessions=summary_sessions,
+    )
+    return rows
 
-    stats = f"{sessions} sessions · {len(calls)} calls · {len(flagged)} flagged · {blocked} blocked"
-    stats = _clip(stats, max(width - 2, 0))
-    stats_x = max(width - len(stats) - 1, 1)
-    rows: list[list[Segment]] = [
-        [
-            (1, _clip(f"TreeRing  {title}", stats_x - 3), "title"),
-            (stats_x, stats, "title"),
-        ],
-        [(0, "─" * width, "line")],
-    ]
 
-    shown = flagged if flagged_only else calls
-    left: list[Segment] = [(1, "FLAGGED CALLS" if flagged_only else "LIVE", "head")]
-    left_rows = [left]
-    for ring in shown[-(body - 1) :] if body > 1 else []:
-        text = f"{_local_clock(ring.ts)} {agent_of(ring):<11} {_tool(ring):<8} {_summary(ring)}"
-        mark = f"  ⚠ {ring.payload['rule']}" if is_flagged(ring) else ""
-        room = split - LEFT_MARGIN - len(mark)
-        line = _clip(_clip(text, room) + mark, split - LEFT_MARGIN)
-        left_rows.append([(1, line, _style(ring))])
-
-    by_rule = Counter(str(r.payload["rule"]) for r in flagged)
-    right_rows: list[list[Segment]] = [
-        [(split + 1, _clip("FLAGGED", right_width), "head")],
-        [
-            (
-                split + 1,
-                _clip(" · ".join(f"{k} {n}" for k, n in by_rule.most_common()), right_width),
-                "dim",
-            )
-        ],
-    ]
-    for ring in reversed(flagged[-(body - 2) :] if body > 2 else []):
-        text = (
-            f"{_local_clock(ring.ts)} {ring.payload['rule']} ({_outcome(ring)})  {_summary(ring)}"
+def _init_attrs(curses_mod: Any) -> tuple[dict[str, int], dict[str, int], int]:
+    curses_mod.use_default_colors()
+    rich = curses_mod.has_colors() and curses_mod.COLORS >= 256
+    if rich:
+        fg_map = {
+            "title": (75, True),
+            "lane0": (75, False),
+            "lane1": (176, False),
+            "model": (176, False),
+            "ask": (222, True),
+            "deny": (204, True),
+            "ok": (114, False),
+            "waste": (209, False),
+            "dim": (246, False),
+            "line": (238, False),
+            "text": (-1, False),
+            "head": (-1, True),
+        }
+        attrs: dict[str, int] = {}
+        sel_attrs: dict[str, int] = {}
+        pair_id = 1
+        for name, (fg, bold) in fg_map.items():
+            curses_mod.init_pair(pair_id, fg, -1)
+            attrs[name] = curses_mod.color_pair(pair_id) | (curses_mod.A_BOLD if bold else 0)
+            pair_id += 1
+            sel_fg = 255 if fg == -1 else (250 if name in ("dim", "line") else fg)
+            curses_mod.init_pair(pair_id, sel_fg, 236)
+            sel_attrs[name] = curses_mod.color_pair(pair_id) | (curses_mod.A_BOLD if bold else 0)
+            pair_id += 1
+        curses_mod.init_pair(pair_id, 232, 204)
+        attrs["high"] = sel_attrs["high"] = curses_mod.color_pair(pair_id) | curses_mod.A_BOLD
+        pair_id += 1
+        curses_mod.init_pair(pair_id, 232, 75)
+        attrs["tab_active"] = sel_attrs["tab_active"] = (
+            curses_mod.color_pair(pair_id) | curses_mod.A_BOLD
         )
-        right_rows.append([(split + 1, _clip(text, right_width), _style(ring))])
+        pair_id += 1
+        curses_mod.init_pair(pair_id, 255, 236)
+        sel_bg = curses_mod.color_pair(pair_id)
+        return attrs, sel_attrs, sel_bg
 
-    for i in range(body):
-        row: list[Segment] = [(split - 1, "│", "line")]
-        if i < len(left_rows):
-            row += left_rows[i]
-        if i < len(right_rows):
-            row += right_rows[i]
-        rows.append(row)
+    palette = [
+        ("ask", curses_mod.COLOR_YELLOW, True),
+        ("deny", curses_mod.COLOR_RED, True),
+        ("title", curses_mod.COLOR_CYAN, True),
+        ("lane0", curses_mod.COLOR_CYAN, False),
+        ("lane1", curses_mod.COLOR_MAGENTA, False),
+        ("model", curses_mod.COLOR_MAGENTA, False),
+        ("ok", curses_mod.COLOR_GREEN, False),
+        ("waste", curses_mod.COLOR_YELLOW, False),
+    ]
+    attrs = {
+        "head": curses_mod.A_BOLD,
+        "line": curses_mod.A_DIM,
+        "dim": curses_mod.A_DIM,
+        "text": 0,
+        "high": curses_mod.A_REVERSE | curses_mod.A_BOLD,
+        "tab_active": curses_mod.A_REVERSE | curses_mod.A_BOLD,
+    }
+    for idx, (name, colour, bold) in enumerate(palette, 1):
+        curses_mod.init_pair(idx, colour, -1)
+        attrs[name] = curses_mod.color_pair(idx) | (curses_mod.A_BOLD if bold else 0)
+    sel_attrs = {k: v | curses_mod.A_REVERSE for k, v in attrs.items()}
+    return attrs, sel_attrs, curses_mod.A_REVERSE
 
-    rows.append([(0, "─" * width, "line")])
-    rows.append([(1, _clip(KEYS_HELP, width - 2), "dim")])
-    return [[segment for segment in row if segment[1]] for row in rows]
+
+def _toggle_item(
+    item: RowItem, state: UiState, auto_open: set[str], sessions: list[dict[str, Any]]
+) -> None:
+    if not item.toggle_key:
+        return
+    kind, key = item.toggle_key
+    if kind == "session":
+        current = state.open_sessions.get(key, key in auto_open)
+        state.open_sessions[key] = not current
+    elif kind == "request":
+        run_key, _ = key
+        newest = str((sessions[0].get("run") if sessions else "") or 0)
+        req = item.data.get("request") or {}
+        default = run_key == newest or bool(req.get("flagged"))
+        state.open_requests[key] = not state.open_requests.get(key, default)
+
+
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
 
 
 def run(path: Path, poll: float = 0.5) -> None:
@@ -114,39 +961,149 @@ def run(path: Path, poll: float = 0.5) -> None:
 
     def loop(screen: curses.window) -> None:
         curses.curs_set(0)
-        curses.use_default_colors()
-        for pair, colour in enumerate(
-            (curses.COLOR_YELLOW, curses.COLOR_RED, curses.COLOR_CYAN), 1
-        ):
-            curses.init_pair(pair, colour, -1)
-        attrs = {
-            "ask": curses.color_pair(1) | curses.A_BOLD,
-            "deny": curses.color_pair(2) | curses.A_BOLD,
-            "title": curses.color_pair(3) | curses.A_BOLD,
-            "head": curses.A_BOLD,
-            "line": curses.A_DIM,
-            "dim": curses.A_DIM,
-        }
+        screen.keypad(True)
+        try:
+            curses.mousemask(curses.ALL_MOUSE_EVENTS)
+        except curses.error:
+            pass
+        attrs, sel_attrs, sel_bg = _init_attrs(curses)
         screen.timeout(int(poll * 1000))
+
+        state = UiState()
+        last_stamp: tuple[int, int] | None = None
         rings: list[Ring] = []
-        flagged_only = False
-        while True:
+        integrity: dict[str, Any] = {}
+        g_sessions: list[dict[str, Any]] = []
+        s_sessions: list[dict[str, Any]] = []
+
+        def reload_log(force: bool = False) -> None:
+            nonlocal last_stamp, rings, integrity, g_sessions, s_sessions
+            stamp = _file_stamp(path)
+            if not force and stamp == last_stamp and rings:
+                return
             latest = _rings(path)
-            if latest is not None:
-                rings = latest
+            if latest is None:
+                return
+            last_stamp = stamp
+            rings = latest
+            try:
+                log = RingLog(path)
+                ok, at = log.verify()
+                integrity = {"chain_ok": ok, "tampered_at": at, "rings": len(log)}
+            except Exception:
+                integrity = {}
+            g_sessions = graph_data(rings, days=0, last=8, integrity=integrity, newest_first=True)
+            s_sessions = summarize(rings, days=0, last=8, newest_first=True)
+
+        reload_log(force=True)
+        tab_names = [t[0] for t in TABS]
+
+        while True:
+            reload_log()
             height, width = screen.getmaxyx()
+            rows, items, sel_y, split, body_start_y = _build_layout(
+                rings,
+                width,
+                height,
+                str(path),
+                state=state,
+                integrity=integrity,
+                graph_sessions=g_sessions,
+                summary_sessions=s_sessions,
+            )
             screen.erase()
-            for y, row in enumerate(build_screen(rings, width, height, str(path), flagged_only)):
-                for x, text, style in row:
+            for y, row in enumerate(rows):
+                is_sel = sel_y is not None and y == sel_y
+                if is_sel:
+                    fill = max(min(split - 1, width) - 1, 0)
                     try:
-                        screen.addstr(y, x, text, attrs[style])
+                        screen.addstr(y, 1, " " * fill, sel_bg)
+                    except curses.error:
+                        pass
+                for x, text, style in row:
+                    use_sel = is_sel and x < split - 1
+                    attr = (sel_attrs if use_sel else attrs).get(style, 0)
+                    try:
+                        screen.addstr(y, x, text, attr)
                     except curses.error:
                         continue
             screen.refresh()
+
             key = screen.getch()
-            if key in (ord("q"), ord("Q")):
+            if key == -1:
+                continue
+            if key in (ord("q"), ord("Q"), 27):
                 return
-            if key == ord("f"):
-                flagged_only = not flagged_only
+            if key == ord("1"):
+                state.switch_tab("graph")
+            elif key == ord("2"):
+                state.switch_tab("summary")
+            elif key == ord("3"):
+                state.switch_tab("flagged")
+            elif key == ord("4"):
+                state.switch_tab("live")
+            elif key in (ord("f"), ord("F")):
+                state.switch_tab("graph" if state.tab == "flagged" else "flagged")
+            elif key in (9, curses.KEY_RIGHT, ord("l")):
+                nxt = (tab_names.index(state.tab) + 1) % len(tab_names)
+                state.switch_tab(tab_names[nxt])
+            elif key in (curses.KEY_BTAB, curses.KEY_LEFT, ord("h")):
+                prv = (tab_names.index(state.tab) - 1) % len(tab_names)
+                state.switch_tab(tab_names[prv])
+            elif key in (curses.KEY_DOWN, ord("j")):
+                state.cursor += 1
+            elif key in (curses.KEY_UP, ord("k")):
+                state.cursor -= 1
+            elif key == curses.KEY_NPAGE:
+                state.cursor += max(height - 6, 5)
+            elif key == curses.KEY_PPAGE:
+                state.cursor -= max(height - 6, 5)
+            elif key in (curses.KEY_HOME, ord("g")):
+                state.cursor = 0
+            elif key in (curses.KEY_END, ord("G")):
+                state.cursor = max(len(items) - 1, 0)
+            elif key in (10, 13, curses.KEY_ENTER, ord(" ")):
+                if items and 0 <= state.cursor < len(items):
+                    active_sessions = g_sessions if state.tab == "graph" else s_sessions
+                    auto_open = _auto_open_sessions(active_sessions, max(height - 5, 1))
+                    _toggle_item(items[state.cursor], state, auto_open, active_sessions)
+            elif key in (ord("i"), ord("I")):
+                state.show_inspector = not state.show_inspector
+            elif key in (ord("a"), ord("A")):
+                active_sessions = g_sessions if state.tab == "graph" else s_sessions
+                keys = [str(s.get("run") or idx) for idx, s in enumerate(active_sessions)]
+                auto_open = _auto_open_sessions(active_sessions, max(height - 5, 1))
+                any_closed = any(not state.open_sessions.get(k, k in auto_open) for k in keys)
+                for k in keys:
+                    state.open_sessions[k] = any_closed
+            elif key in (ord("r"), ord("R")):
+                reload_log(force=True)
+            elif key == curses.KEY_MOUSE:
+                try:
+                    _, mx, my, _, bstate = curses.getmouse()
+                except curses.error:
+                    continue
+                wheel_up = getattr(curses, "BUTTON4_PRESSED", 0)
+                wheel_down = getattr(curses, "BUTTON5_PRESSED", 0)
+                if bstate & wheel_up:
+                    state.cursor -= 3
+                elif bstate & wheel_down:
+                    state.cursor += 3
+                elif my == 0 and rows:
+                    for x, text, _ in rows[0]:
+                        if x <= mx < x + _disp_width(text):
+                            for tab_id, label in TABS:
+                                if label.split()[1] in text:
+                                    state.switch_tab(tab_id)
+                                    break
+                elif my >= body_start_y and mx < split:
+                    idx = state.scroll + (my - body_start_y)
+                    if 0 <= idx < len(items):
+                        clicked_same = idx == state.cursor
+                        state.cursor = idx
+                        if clicked_same or items[idx].toggle_key:
+                            active_sessions = g_sessions if state.tab == "graph" else s_sessions
+                            auto_open = _auto_open_sessions(active_sessions, max(height - 5, 1))
+                            _toggle_item(items[idx], state, auto_open, active_sessions)
 
     curses.wrapper(loop)

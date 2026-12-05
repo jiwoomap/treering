@@ -30,9 +30,9 @@ your agent, last 7 days: 3 sessions, 41 tool calls
 rings already written are sealed: `treering verify --key` exposes any later edit
 ```
 
-Open the dashboard in a second terminal while the agent works (`f` shows only flagged calls, `q` quits):
+Open the full-screen terminal dashboard in a second terminal while the agent works (`1`-`4` switches between Graph, Summary, Flagged and Live, `↑`/`↓` inspects any row, `Enter` folds a session, `f` jumps to flagged calls, `q` quits):
 
-![treering ui: live tool calls on the left, flagged calls on the right, totals on top](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/ui.gif)
+![treering ui: live Graph, Summary, Flagged and Live tabs with subagent branches, cost chips, model switches and a row inspector](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/ui.gif)
 
 Or follow the same feed as plain lines:
 
@@ -259,10 +259,11 @@ Like sealing, this is for you to run in your own terminal; the hook denies an ag
 
 One ring per event, written by the hook as it happens:
 
-- **your request**: the first 200 characters of the prompt, and a hash of the whole prompt (Claude Code and Cursor; opencode does not record requests yet)
+- **your request**: the first 200 characters of the prompt, and a hash of the whole prompt
 - **each tool call**: time, session, agent, tool name, a summary of up to 200 characters (the command, file path, URL or query), a hash of the full input, and the rule decision
 - **each result**: a hash of the output, its size in bytes and, when the agent reports it, whether the call succeeded and how long it took
-- **subagents**: when one starts and stops
+- **subagents**: when one starts and stops, and which tool calls ran inside it
+- **the model**: the model name on each request and call when the agent reports it (opencode and Cursor; Claude Code's hooks do not)
 
 Not recorded: file contents, command output, the agent's replies or reasoning, network traffic. A secret typed into a command line or a prompt is part of that summary, so treat the log like shell history.
 
@@ -484,7 +485,7 @@ The hook is deterministic and never consults a model (principle 4). It also neve
 
 ### opencode
 
-Same hook, called from a plugin. `treering init --agent opencode` writes it for you; to do it by hand, copy [`integrations/opencode/treering.ts`](integrations/opencode/treering.ts) to `~/.config/opencode/plugin/treering.ts` (all projects) or `.opencode/plugin/treering.ts` (this project). It forwards `tool.execute.before` / `tool.execute.after` to `treering hook` and throws when the hook says `deny`. Configure through the environment:
+Same hook, called from a plugin. `treering init --agent opencode` writes it for you; to do it by hand, copy [`integrations/opencode/treering.ts`](integrations/opencode/treering.ts) to `~/.config/opencode/plugins/treering.ts` (all projects) or `.opencode/plugins/treering.ts` (this project). It forwards `tool.execute.before` / `tool.execute.after`, `chat.message`, and subagent lifecycle events (`session.created` / `session.idle` / `session.status`) to `treering hook` and throws when the hook says `deny` or `ask`. Configure through the environment:
 
 ```sh
 export TREERING_LOG=~/.treering/rings.jsonl        # same log as Claude Code, or a separate one

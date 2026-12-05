@@ -68,7 +68,12 @@ def opencode_turns(session_id: str | None, db: Path | None = None) -> list[dict[
             cache = tokens.get("cache") or {}
             context = sum(int(v or 0) for v in (tokens.get("input"), *cache.values()))
             turns.append(
-                {"ms": int(created), "usd": float(message.get("cost") or 0), "context": context}
+                {
+                    "ms": int(created),
+                    "usd": float(message.get("cost") or 0),
+                    "context": context,
+                    "model": short_model(message.get("modelID")),
+                }
             )
     except (sqlite3.Error, ValueError, TypeError, AttributeError):
         return []
@@ -250,6 +255,9 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
                 "context": max((t["context"] for t in mine), default=0),
             }
         session["cost"] = {"usd": round(sum(t["usd"] for t in turns), 4), "exact": True}
+        models = [t["model"] for t in turns if t.get("model")]
+        if models:
+            session["model"] = models[-1]
         return
     total, priced = 0.0, False
     for request in requests:
@@ -259,6 +267,11 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
             request["cost"] = {"usd": round(usd, 4), "exact": False, "context": None}
             total, priced = total + usd, True
     session["cost"] = {"usd": round(total, 4), "exact": False} if priced else None
+
+
+def short_model(model: Any) -> str:
+    name = str(model or "").split("@", 1)[0].rsplit("/", 1)[-1]
+    return name
 
 
 def money(cost: dict[str, Any] | None) -> str:

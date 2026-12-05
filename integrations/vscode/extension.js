@@ -258,7 +258,8 @@ function graphHtml(sessions, nonce) {
       const tint = node.kind === "call" && node.level ? ` flag-${node.level}` : wasteful ? " flag-waste" : "";
       return `<div class="row ${node.kind}${tint}">${svg}<div class="cell">${rowText(node)}</div>${rowTip(node)}</div>`;
     });
-    const chips = `<span class="chips">${costChip(session)}${sealChip(session)}</span>`;
+    const model = session.model ? `<span class="model">${escapeHtml(session.model)}</span>` : "";
+    const chips = `<span class="chips">${model}${costChip(session)}${sealChip(session)}</span>`;
     const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
@@ -316,6 +317,8 @@ body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -
 .dot.deny { background: ${LEVEL_COLORS.deny}; }
 .dot.sub { border: 2px solid ${LANE_COLORS[1]}; }
 .chips { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.model { flex: none; padding: 0 6px; border-radius: 8px; font-size: 0.82em;
+  text-transform: none; letter-spacing: 0; color: ${LANE_COLORS[1]}; border: 1px solid ${LANE_COLORS[1]}; }
 .chips.right { margin-left: auto; }
 .badge.waste, .wastechip, .wastemark, .tip .wasteline { color: ${WASTE_COLOR}; }
 .badge.waste { border: 1px solid ${WASTE_COLOR}; }

@@ -183,6 +183,13 @@ def _byte_size(value: Any) -> int:
     return len(text.encode("utf-8"))
 
 
+def _model_name(event: dict[str, Any]) -> str:
+    model = event.get("model_id") or event.get("model")
+    if isinstance(model, dict):
+        model = model.get("modelID") or model.get("id")
+    return str(model or "").split("@", 1)[0].rsplit("/", 1)[-1]
+
+
 def _succeeded(response: Any) -> bool | None:
     if isinstance(response, str):
         try:
@@ -245,6 +252,9 @@ def run_hook(
         "input_hash": _sha(tool_input),
         "input_bytes": _byte_size(tool_input),
     }
+    model = _model_name(event)
+    if model:
+        payload["model"] = model
 
     session = str(payload[RUN_ID] or "")
     if payload["module"] == "claude-code" and session.startswith(OPENCODE_SESSION_PREFIX):

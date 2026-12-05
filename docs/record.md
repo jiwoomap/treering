@@ -13,6 +13,7 @@ One ring per event, written by the hook as it happens:
 - **each tool call**: time, session, agent, tool name, a summary of up to 200 characters (the command, file path, URL or query), a hash and the size of the full input, and the rule decision
 - **each result**: a hash of the output, its size and, when the agent reports it, whether the call succeeded and how long it took
 - **subagents**: when one starts and stops
+- **the model**: the model name, when the agent's hook or store reports it (opencode and Cursor; Claude Code's hooks do not)
 
 Not recorded: file contents, command output, the agent's replies or reasoning, network traffic.
 

@@ -39,6 +39,7 @@ Each block reads as: asked for this, read these, changed that, ran these, trippe
 - `↯` on a call that wasted tokens, and a count on the request
 - a side branch for a subagent
 - a cost chip on each request and session
+- the model name on the session header
 - a lock chip: `sealed`, `unsealed` or `tampered at ring N`
 
 Sessions are ordered by when they were last active. The latest is open; earlier ones are folded until you click them. Hover a row for the full command, the rule and why it fired, and the ring number and hash.

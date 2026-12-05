@@ -233,6 +233,7 @@ def graph_data(
             "nodes": _with_costs(session_nodes(s, results), priced.get(s[0].run_id)),
             "cost": (priced.get(s[0].run_id) or {}).get("cost"),
             "cost_text": (priced.get(s[0].run_id) or {}).get("cost_text", ""),
+            "model": (priced.get(s[0].run_id) or {}).get("model", ""),
         }
         for s in (ordered[-last:] if last else ordered)
     ]
@@ -297,8 +298,10 @@ def render_graph(
     for session in sessions:
         span = f"{_clock(session['start'])}-{_clock(session['end'])}"
         spent = f"  {session['cost_text']}" if session.get("cost_text") else ""
+        model = f"  {session['model']}" if session.get("model") else ""
         lines = [
-            f"{session['agent']} session {session['run']}  ({span})  {seal_label(session)}{spent}"
+            f"{session['agent']} session {session['run']}  ({span}){model}  "
+            f"{seal_label(session)}{spent}"
         ]
         lines += [_node_line(node, color) for node in session["nodes"]]
         blocks.append("\n".join(lines))

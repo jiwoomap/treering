@@ -306,3 +306,57 @@ def test_cursor_lineage_reads_composer_headers_and_kv_fallback(tmp_path, monkeyp
     assert cost.cursor_lineage("kv-1") == ("root-1", "general: Legacy worker")
     assert cost.cursor_lineage("unknown") is None
     assert cost.cursor_lineage("child-1", tmp_path / "missing.vscdb") is None
+
+
+def test_short_model_trims_provider_and_default_suffix():
+    assert cost.short_model("google-vertex-anthropic/claude-opus-4-8@default") == "claude-opus-4-8"
+    assert cost.short_model("claude-fable-5-2@default") == "claude-fable-5-2"
+    assert cost.short_model(None) == "" and cost.short_model("gpt-5") == "gpt-5"
+
+
+def test_opencode_session_shows_the_model_from_its_own_store(tmp_path, monkeypatch):
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_event("UserPromptSubmit", "ses_demo", prompt="hi") | {"agent": "opencode"}, log_path)
+    _call(log_path, "ls", "t1", session="ses_demo")
+    rings = RingLog(log_path).rings()
+    start = _ms(rings[0].ts)
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    db = cost.opencode_db()
+    db.parent.mkdir(parents=True)
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "create table message (id text, session_id text, time_created integer, data text)"
+    )
+    for index, model in enumerate(("sonnet-4@default", "anthropic/claude-opus-4-8@default")):
+        data = {"role": "assistant", "cost": 0.1, "tokens": {"input": 1}, "modelID": model}
+        connection.execute(
+            "insert into message values (?, 'ses_demo', ?, ?)",
+            (f"m{index}", start + index, json.dumps(data)),
+        )
+    connection.commit()
+    connection.close()
+
+    (session,) = summarize(rings, newest_first=False)
+    assert session["model"] == "claude-opus-4-8"
+    assert "claude-opus-4-8" in render_graph(rings, newest_first=False).splitlines()[0]
+    (graph,) = graph_data(rings, newest_first=False)
+    assert graph["model"] == "claude-opus-4-8"
+
+
+def test_cursor_tool_calls_record_the_model_from_the_hook(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    event = {
+        "hook_event_name": "preToolUse",
+        "conversation_id": "conv-7",
+        "tool_name": "Read",
+        "tool_input": {"file_path": "a.py"},
+        "tool_use_id": "r1",
+        "model_id": "claude-opus-4-7",
+        "model": "claude-opus-4-7-thinking-max",
+        "cwd": "/home/u/app",
+    }
+    run_hook(event, log_path)
+    assert RingLog(log_path).rings()[0].payload["model"] == "claude-opus-4-7"
+    (session,) = summarize(RingLog(log_path).rings())
+    assert session["model"] == "claude-opus-4-7"

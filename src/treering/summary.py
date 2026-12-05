@@ -230,9 +230,17 @@ def summarize(
     for ring in rings:
         session = sessions.setdefault(
             ring.run_id,
-            {"agent": agent_of(ring), "run": ring.run_id, "start": ring.ts, "requests": []},
+            {
+                "agent": agent_of(ring),
+                "run": ring.run_id,
+                "start": ring.ts,
+                "model": "",
+                "requests": [],
+            },
         )
         session["end"] = ring.ts
+        if ring.payload.get("model"):
+            session["model"] = str(ring.payload["model"])
         requests = session["requests"]
         if ring.action == "prompt":
             requests.append(_new_request(str(ring.payload.get("summary", "")), ring.ts))

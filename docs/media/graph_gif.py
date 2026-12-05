@@ -140,7 +140,8 @@ def _agent_store(db: Path, starts: list[int]) -> None:
         zip(starts, REQUESTS, strict=True)
     ):
         tokens = {"input": 2, "output": 500, "cache": {"read": context, "write": 100}}
-        data = json.dumps({"role": "assistant", "cost": usd, "tokens": tokens})
+        model = "claude-opus-4-8@default" if index < 2 else "claude-fable-5-2@default"
+        data = json.dumps({"role": "assistant", "cost": usd, "tokens": tokens, "modelID": model})
         connection.execute(
             "insert into message values (?, ?, ?, ?, ?)",
             (f"m{index}", SESSION, start + 1, start + 1, data),

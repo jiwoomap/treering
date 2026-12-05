@@ -51,13 +51,22 @@ export const TreeRingPlugin = async () => ({
       hook(POST, { ...from(idle), hook_event_name: "SubagentStop" })
     }
   },
-  "chat.message": async (input: { sessionID: string }, output: { parts: TextLike[] }) => {
+  "chat.message": async (
+    input: { sessionID: string; model?: { modelID?: string } },
+    output: { parts: TextLike[] },
+  ) => {
     const prompt = output.parts
       .filter((part) => part.type === "text" && !part.synthetic)
       .map((part) => part.text ?? "")
       .join("\n")
       .trim()
-    if (prompt) hook(POST, { ...from(input.sessionID), hook_event_name: "UserPromptSubmit", prompt })
+    if (prompt)
+      hook(POST, {
+        ...from(input.sessionID),
+        hook_event_name: "UserPromptSubmit",
+        prompt,
+        model: input.model?.modelID,
+      })
   },
   "tool.execute.before": async (
     input: { tool: string; sessionID: string; callID: string },

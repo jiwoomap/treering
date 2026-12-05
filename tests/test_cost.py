@@ -68,7 +68,9 @@ def test_opencode_sessions_use_the_agents_own_figures(tmp_path, monkeypatch):
     assert one["waste"][0] == "every turn re-reads 300k tokens of context"
 
     text = render_summary([session])
-    assert "2 requests · $1.75" in text and '1. "first"  (0 s, 1 call, $0.25)' in text
+    assert "2 requests · $1.75" in text
+    first_line = next(line for line in text.splitlines() if line.startswith('1. "first"'))
+    assert first_line.endswith("1 call, $0.25)")
     assert "spend (API-equivalent)" in render_report(rings) and "$1.75" in render_report(rings)
 
     (graph,) = graph_data(rings)

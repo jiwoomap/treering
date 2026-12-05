@@ -4,7 +4,7 @@ import shlex
 
 import pytest
 
-from treering import init
+from treering import init, sealing
 from treering.cli import main
 from treering.ringlog import RingLog, key_file_for
 
@@ -118,18 +118,17 @@ def test_project_scope_paths(tmp_path):
     assert p.opencode_plugin == p.cwd / ".opencode" / "plugins" / "treering.ts"
 
 
-def test_key_is_created_once_and_never_for_a_log_with_rings(tmp_path):
+def test_init_never_creates_a_key_and_points_a_person_to_seal(tmp_path):
     p = plan(tmp_path)
-    first = init.run(p, ["claude"])
-    assert any(line.startswith("root key") for line in first)
-    assert key_file_for(p.log_path).exists()
-    assert not any(line.startswith("root key") for line in init.run(p, ["claude"]))
+    out = init.run(p, ["claude"])
+    assert not key_file_for(p.log_path).exists()
+    assert not any("root key" in line for line in out)
+    assert any("seal      OFF" in line for line in out) and any(
+        "`treering seal`" in line for line in out
+    )
 
-    p2 = plan(tmp_path, log=tmp_path / "old.jsonl")
-    RingLog(p2.log_path).append(action="x")
-    out = init.run(p2, ["claude"])
-    assert not key_file_for(p2.log_path).exists()
-    assert any("unsealed" in line for line in out)
+    sealing.seal(p.log_path, lambda _prompt: "correct horse battery")
+    assert any(line == "seal      on" for line in init.run(p, ["claude"]))
 
 
 def test_uvx_cache_executable_is_refused(monkeypatch):
@@ -145,6 +144,7 @@ def test_installed_command_blocks_end_to_end(tmp_path, monkeypatch, capsys):
     """The exact argv that init writes, fed back through the CLI, enforces the pack."""
     p = plan(tmp_path)
     init.run(p, ["claude"])
+    sealing.seal(p.log_path, lambda _prompt: "correct horse battery")
     settings = json.loads(p.claude_settings.read_text())
     argv = shlex.split(_commands(settings, "PreToolUse")[0])[1:]
     event = {

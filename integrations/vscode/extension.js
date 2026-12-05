@@ -168,7 +168,7 @@ function sealChip(session) {
     const tip = "Every ring is hash-chained and sealed with a key that was destroyed afterwards. Edits show up in treering verify --key.";
     return `<span class="seal sealed" title="${tip}">${LOCK} sealed</span>`;
   }
-  const tip = "Hash-chained but not sealed. Run treering keygen to seal new rings.";
+  const tip = "Hash-chained but not sealed. Open a terminal yourself and run: treering seal";
   return `<span class="seal open" title="${tip}">${UNLOCK} unsealed</span>`;
 }
 

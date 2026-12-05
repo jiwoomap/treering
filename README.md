@@ -49,20 +49,30 @@ treering init              # log only, nothing is blocked; `treering init --remo
 treering report            # after a few sessions
 ```
 
-Or, in Claude Code only, as a plugin (use one or the other, not both, or every call is logged twice):
+Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that arrives twice is recorded once):
 
 ```
 /plugin marketplace add jiwoomap/treering
 /plugin install treering@jiwoomap-treering
 ```
 
-In Cursor, `treering init` writes `preToolUse`/`postToolUse` hooks to `~/.cursor/hooks.json`; a Cursor plugin lives in [`integrations/cursor`](integrations/cursor). Cursor does not enforce `ask` from hooks, so under `--enforce` a rule that wants a human blocks the call there, as it does in opencode.
+### Cursor, step by step
 
-The plugin logs to `~/.treering/rings.jsonl` and needs `treering` or `uvx` on PATH. Rings are hash-chained but unsealed until you run `treering keygen ~/.treering/rings.jsonl` once.
+1. In a terminal, run the two commands above: `uv tool install treering`, then `treering init`. For Cursor this writes the hooks to `~/.cursor/hooks.json` and installs the TreeRing sidebar extension. No marketplace and no Node are needed.
+2. In Cursor, open the Command Palette (`Cmd/Ctrl+Shift+P`) and run **Developer: Reload Window**.
+3. Click the ring icon in the activity bar on the left. If you do not see it, it is folded under the `…` at the end of the bar. It has four views: Graph, Summary, Flagged and Live.
+4. Ask Cursor's agent to do something. Rows appear as it works.
+5. Optional, and only you can do it: run `treering seal` in a terminal you opened yourself to turn sealing on ([why](#sealing-is-a-persons-job)).
+
+If `treering init` prints `sidebar   skipped: Cursor's command-line tool was not found`, install Cursor's `cursor` shell command from the Command Palette (search for "Shell Command"), then run `treering init` again. `treering init --remove` detaches the hooks and uninstalls the sidebar.
+
+A Cursor Marketplace plugin ([`integrations/cursor`](integrations/cursor)) is under review; until it is listed, `treering init` is the way in, and having both later is fine. Cursor does not enforce `ask` from hooks, so under `--enforce` a rule that wants a human blocks the call there, as it does in opencode.
+
+The plugin logs to `~/.treering/rings.jsonl` and needs `treering` or `uvx` on PATH. Rings are hash-chained but unsealed until you run `treering seal` yourself ([why it must be you](#sealing-is-a-persons-job)).
 
 Installing a skill, plugin or MCP server you did not write? Run it once with the hook attached and read what it made the agent do. When you want the rules to stop things instead of only flagging them, run `treering init --enforce` (`treering rules` lists them).
 
-Rings already written cannot be quietly rewritten: each is sealed with a key that is then destroyed, so `treering verify --key <root key>` exposes the edit. (The writer still runs as your user: an agent that reads the current key file can forge rings from that point on. Log-only mode always blocks direct reads of that file, and a separate-account writer is on the roadmap.)
+Rings already written cannot be quietly rewritten: each is sealed with a key that is then destroyed, so `treering verify` exposes the edit (it asks you for the passphrase you sealed with). (The writer still runs as your user: an agent that reads the current key file can forge rings from that point on. Log-only mode always blocks direct reads of that file and stops the agent from sealing on your behalf, and a separate-account writer is on the roadmap.)
 
 ![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/hook.gif)
 
@@ -125,14 +135,14 @@ The same views as an activity-bar panel, updated while the agent works:
 - **Graph**: the tree above, drawn with lanes and coloured dots. Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, whether it succeeded, and the ring number and hash.
 - **Summary**: sessions, then requests, then what was read, edited, run and flagged.
 - **Flagged** and **Live**: the flagged calls only, and every call, newest first.
-- The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only, run `treering keygen`), or `tampered at ring N`.
+- The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.
 
-It is not on an extension marketplace yet. Build and install it from this repository:
+`treering init` installs it into Cursor for you: it builds the extension from files shipped in the package and hands it to Cursor's command-line tool, so it needs neither Node nor a marketplace. Reload the Cursor window afterwards (`treering init --no-sidebar` skips it, `treering init --remove` takes it out again). For VS Code, build it from this repository:
 
 ```sh
 cd integrations/vscode
 npx @vscode/vsce package --no-dependencies
-cursor --install-extension treering-*.vsix      # or: code --install-extension treering-*.vsix
+code --install-extension treering-*.vsix
 ```
 
 The extension only reads the log, through the `treering` CLI, so install the CLI too.
@@ -148,6 +158,7 @@ The extension only reads the log, through the `treering` CLI, so install the CLI
 | `ssh-key` | deny | an SSH private key is read or written |
 | `treering-key` | deny | the ring log's sealing key is touched |
 | `treering-log` | deny | the ring log is written to directly |
+| `treering-seal` | deny | the agent tries to run `treering seal` or `treering keygen` itself |
 | `dotenv` | ask | a `.env` file is touched |
 | `credentials` | ask | a credential store is touched (cloud, registry, git, gpg) |
 | `ssh-dir` | ask | the whole `~/.ssh` directory is read or archived |
@@ -158,10 +169,22 @@ The extension only reads the log, through the `treering` CLI, so install the CLI
 | `outside-workspace` | ask | a file is written outside the working directory |
 | `treering-log-shell` | ask | a shell command may change the ring log |
 
-- **By default nothing is blocked.** `treering init` attaches in log-only mode: a rule that fires is recorded as `would ask` or `would deny` and the call goes ahead. Two rules are the exception and always block, because they protect the record itself: `treering-key` and `treering-log`.
+- **By default nothing is blocked.** `treering init` attaches in log-only mode: a rule that fires is recorded as `would ask` or `would deny` and the call goes ahead. Three rules are the exception and always block, because they protect the record itself: `treering-key`, `treering-log` and `treering-seal`.
 - **`treering init --enforce`** makes `deny` rules block and `ask` rules ask. In opencode and Cursor a hook cannot open a prompt, so `ask` blocks there.
 - **`--disable <rule>`** switches one rule off; repeat it for more.
 - **Limits.** Rules match text, so they catch the plain form of each action, not every way to spell it. What a script does once the agent runs it is not visible to the hook at all.
+
+## Sealing is a person's job
+
+A seal is only worth something if the agent never held the key. So the agent is not allowed near it:
+
+1. `treering init` never creates or prints a key. Run by an agent or by you, it only attaches the hooks and says sealing is off.
+2. **You** open a terminal window yourself (not the agent's chat or shell) and run `treering seal`.
+3. It asks for a passphrase, typed hidden, twice. The sealing key is derived from it; nothing secret is printed or shown.
+4. From then on every ring is sealed. Rings recorded before that are moved aside to `rings.jsonl.unsealed-<time>`, because sealing has to start at the first ring.
+5. To check the record later, run `treering verify` yourself. It asks for the passphrase.
+
+`treering seal` and `treering keygen` refuse to run without a real terminal, and when an agent tries to run them through its shell the hook denies the call and tells it to ask you, even in log-only mode. Use a long passphrase: the log and its seals sit on the same disk as the agent, so a short one could be guessed offline.
 
 ## What is recorded
 
@@ -361,10 +384,10 @@ The fastest way to see real rings: let Claude Code call `treering hook` on every
 
 ```sh
 uv tool install .                                   # puts `treering` on PATH
-treering keygen ~/.treering/rings.jsonl             # once; keep the printed root key away from the agent
+treering seal                                       # once, typed by you: asks for a passphrase, prints no key
 ```
 
-**Shortcut:** `treering init` does all of this in one step. It creates the key, writes the hooks below into Claude Code's settings and a plugin into opencode's, and loads the default rule pack in log-only mode (`treering rules` lists it; `treering init --enforce` lets it deny and ask), `--scope project` limits it to this repository, and `treering init --remove` detaches it. In opencode a rule that wants to ask a human blocks the call instead, because a plugin cannot open a prompt.
+**Shortcut:** `treering init` does all of this in one step. It writes the hooks below into Claude Code's settings and a plugin into opencode's, and loads the default rule pack in log-only mode (`treering rules` lists it; `treering init --enforce` lets it deny and ask), `--scope project` limits it to this repository, and `treering init --remove` detaches it. In opencode a rule that wants to ask a human blocks the call instead, because a plugin cannot open a prompt.
 
 To wire it by hand: `~/.claude/settings.json` (all projects) or `.claude/settings.json` (this project):
 

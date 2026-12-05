@@ -7,6 +7,7 @@ import re
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ SUMMARY_KEYS = (
     "prompt",
 )
 SUMMARY_LIMIT = 200
-ALWAYS_ENFORCED = frozenset({"treering-key", "treering-log"})
+ALWAYS_ENFORCED = frozenset({"treering-key", "treering-log", "treering-seal"})
 CURSOR_EVENTS = {
     "preToolUse": "PreToolUse",
     "postToolUse": "PostToolUse",
@@ -35,6 +36,8 @@ CURSOR_EVENTS = {
     "subagentStart": "SubagentStart",
     "subagentStop": "SubagentStop",
 }
+DEDUPE_WINDOW = 40
+DEDUPE_SECONDS = 2
 EXIT_CODE_KEYS = ("exitCode", "exit_code", "returncode")
 
 
@@ -130,6 +133,27 @@ def _succeeded(response: Any) -> bool | None:
     return None
 
 
+def _already_recorded(log: RingLog, payload: dict[str, Any]) -> bool:
+    recent = log.rings()[-DEDUPE_WINDOW:]
+    same = [r for r in recent if r.action == payload["action"] and r.run_id == payload.get(RUN_ID)]
+    use_id = payload.get("tool_use_id")
+    if use_id:
+        return any(
+            r.payload.get("tool_use_id") == use_id
+            and r.payload.get("input_hash") == payload.get("input_hash")
+            for r in same
+        )
+    if payload["action"].startswith(("tool:", "result:")):
+        return False
+    if not recent or recent[-1] not in same:
+        return False
+    last = recent[-1]
+    if last.payload.get("summary") != payload.get("summary"):
+        return False
+    age = datetime.now(UTC) - datetime.fromisoformat(last.ts)
+    return age.total_seconds() < DEDUPE_SECONDS
+
+
 def run_hook(
     event: dict[str, Any],
     log_path: Path = DEFAULT_LOG,
@@ -207,7 +231,9 @@ def run_hook(
             payload["summary"] = str(event["agent_type"])
 
     with _locked(log_path):
-        RingLog(log_path).append(**payload)
+        log = RingLog(log_path)
+        if not _already_recorded(log, payload):
+            log.append(**payload)
     return HookResult(stdout, 0)
 
 

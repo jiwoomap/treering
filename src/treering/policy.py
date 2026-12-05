@@ -54,6 +54,7 @@ _FORCE_PUSH = re.compile(
     r"\bgit\b[^|;&]*\bpush\b[^|;&]*"
     r"(?:\s--force(?![-\w])|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s\+[\w./:@-]+)"
 )
+_SEAL_COMMAND = re.compile(r"\btreering\s+(?:seal|keygen)\b")
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 _MAKES_VENV = re.compile(r"(?:\s-m\s+venv|\bvirtualenv|\buv\s+venv)\s+(?:-\S+\s+)*\S*\.env\b")
 _READ_ONLY = re.compile(
@@ -195,6 +196,12 @@ DEFAULT_RULES: tuple[Rule, ...] = (
         "deny",
         "writes to the ring log directly",
         lambda c: _any_path(c, ("write",), lambda p: p in c.protected),
+    ),
+    Rule(
+        "treering-seal",
+        "deny",
+        "sealing is a person's job: ask the user to run `treering seal` in their own terminal",
+        lambda c: c.kind == "shell" and bool(_SEAL_COMMAND.search(_QUOTED.sub("''", c.command))),
     ),
     Rule(
         "treering-log-shell",

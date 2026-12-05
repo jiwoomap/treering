@@ -13,7 +13,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from treering.ringlog import generate_root_key, init_key_file, key_file_for
+from treering.ringlog import key_file_for
+from treering.sidebar import find_cursor_cli, install_sidebar, remove_sidebar
 
 INSTALL_HINT = "uv tool install treering"
 EPHEMERAL_MARKERS = ("/archive-v", "/builds-v", "/.cache/uv/", "/uv/cache/")
@@ -44,6 +45,7 @@ class Plan:
     observe: bool = False
     disable: list[str] = field(default_factory=list)
     command: list[str] | None = None
+    sidebar: bool = False
 
     @property
     def log_path(self) -> Path:
@@ -247,21 +249,9 @@ def detect_agents(home: Path) -> list[str]:
         found.append("claude")
     if (config / "opencode").exists() or shutil.which("opencode"):
         found.append("opencode")
-    if (home / ".cursor").exists() or shutil.which("cursor"):
+    if (home / ".cursor").exists() or find_cursor_cli():
         found.append("cursor")
     return found
-
-
-def ensure_key(log_path: Path) -> str | None:
-    """Create a sealing key for a new log. Returns the root key (hex) if one was made."""
-    if key_file_for(log_path).exists():
-        return None
-    if log_path.exists() and log_path.stat().st_size > 0:
-        return None
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    root = generate_root_key()
-    init_key_file(log_path, root)
-    return root.hex()
 
 
 def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
@@ -277,21 +267,22 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
             lines.append(
                 f"{agent:<9} {'removed from' if removed else 'not found in'} {targets[agent]}"
             )
+            if agent == "cursor" and plan.sidebar:
+                lines.append(remove_sidebar())
         return lines
 
     pre, post = hook_commands(plan)
     for agent in agents:
         INSTALLERS[agent](targets[agent], pre, post)
         lines.append(f"{agent:<9} hook installed in {targets[agent]}")
-    root = ensure_key(plan.log_path)
+        if agent == "cursor" and plan.sidebar:
+            lines.append(install_sidebar())
     lines.append(f"log       {plan.log_path}")
-    if root:
-        lines.append(f"root key  {root}")
-        lines.append(
-            "          store it where the agent cannot read; `treering verify --key` needs it"
-        )
-    elif not key_file_for(plan.log_path).exists():
-        lines.append("          this log already has rings and no key, so new rings are unsealed")
+    if key_file_for(plan.log_path).exists():
+        lines.append("seal      on")
+    else:
+        lines.append("seal      OFF. Turning it on is a job for a person, not for the agent:")
+        lines.append("          open your own terminal, run `treering seal`, and type a passphrase")
     mode = "log only (nothing is blocked)" if plan.observe else "enforcing"
     lines.append(f"policy    default pack, {mode}; see `treering rules`")
     lines.append(

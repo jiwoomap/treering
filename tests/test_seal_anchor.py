@@ -109,7 +109,8 @@ def test_anchor_roundtrip_and_checks(tmp_path):
         RingLog().anchor()
 
 
-def test_cli_keygen_anchor_verify_flow(tmp_path, capsys):
+def test_cli_keygen_anchor_verify_flow(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("treering.cli._is_person", lambda: True)
     path = tmp_path / "rings.jsonl"
     anchors = tmp_path / "anchors.jsonl"
     assert main(["keygen", str(path)]) == 0

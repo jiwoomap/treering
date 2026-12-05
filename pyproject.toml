@@ -57,6 +57,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/treering"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"integrations/vscode" = "treering/sidebar"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

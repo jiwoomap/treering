@@ -28,8 +28,8 @@ or secrets.
 ## Make the log tamper-evident
 
 ```sh
-treering keygen ~/.treering/rings.jsonl   # once; keep the printed root key off this machine
-treering verify --key <root key>          # later, to prove no ring was edited
+treering seal      # once, in a terminal you opened yourself: asks for a passphrase, prints no key
+treering verify    # later, also yourself: asks for the passphrase and checks every seal
 ```
 
 ## Enforce instead of only recording

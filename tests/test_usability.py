@@ -43,6 +43,7 @@ def test_first_backup_survives_a_second_init(tmp_path):
 
 def test_detect_agents_follows_relocated_config_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(init.shutil, "which", lambda _: None)
+    monkeypatch.setattr(init, "find_cursor_cli", lambda: None)
     home = tmp_path / "home"
     home.mkdir()
     assert init.detect_agents(home) == []
@@ -54,7 +55,8 @@ def test_detect_agents_follows_relocated_config_dirs(tmp_path, monkeypatch):
     assert init.detect_agents(home) == ["claude", "opencode"]
 
 
-def test_keygen_creates_the_log_directory(tmp_path, capsys):
+def test_keygen_creates_the_log_directory(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("treering.cli._is_person", lambda: True)
     log_path = tmp_path / "missing" / "dir" / "rings.jsonl"
     assert cli.main(["keygen", str(log_path)]) == 0
     assert (log_path.parent / "rings.jsonl.key").exists()

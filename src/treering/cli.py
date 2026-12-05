@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 from dataclasses import asdict
@@ -16,6 +17,7 @@ from treering.ringlog import (
     key_file_for,
     load_anchors,
 )
+from treering.sealing import root_from_passphrase, seal_file_for
 from treering.timeline import render_jsonl, render_runs, render_timeline
 
 KEYGEN_HINT = "keep it somewhere the agent cannot read; you need it for 'treering verify --key'"
@@ -48,12 +50,22 @@ def _verify(args: argparse.Namespace) -> int:
         root = bytes.fromhex(args.key)
     elif args.key_file:
         root = bytes.fromhex(open(args.key_file, encoding="utf-8").read().strip())
-    if root is None:
+    from_passphrase = False
+    if root is None and seal_file_for(args.path).exists():
+        if _is_person():
+            root = root_from_passphrase(Path(args.path), getpass.getpass)
+            from_passphrase = True
+        else:
+            print(
+                "seals    not checked: run `treering verify` yourself; it asks for your passphrase"
+            )
+    elif root is None:
         print("seals    not checked (no --key): the chain alone misses a rewrite with new hashes")
-    else:
+    if root is not None:
         ok, at = log.verify_seals(root)
         bad |= not ok
-        print(f"seals    {'intact' if ok else f'BROKEN at ring {at}'}")
+        hint = " (or the passphrase is wrong)" if from_passphrase and at == 0 else ""
+        print(f"seals    {'intact' if ok else f'BROKEN at ring {at}{hint}'}")
 
     if not args.anchors:
         print("anchors  not checked")
@@ -128,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--observe", action="store_true", help=argparse.SUPPRESS)
     i.add_argument("--disable", action="append", default=[], help="rule id to switch off")
     i.add_argument("--remove", action="store_true", help="detach the hook again")
+    i.add_argument("--no-sidebar", action="store_true", help="skip the Cursor sidebar extension")
 
     sub.add_parser("rules", help="list the default policy pack")
 
@@ -151,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--run", help="only this session id")
     g.add_argument("--last", type=int, default=2, help="most recent sessions to show (0: all)")
     g.add_argument("--json", action="store_true", help="machine-readable output")
+
+    sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
+    sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
 
     u = sub.add_parser("ui", help="full-screen dashboard: live calls, flagged calls, totals")
     u.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
@@ -191,6 +207,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "keygen":
+        if not _is_person():
+            from treering.sealing import HUMAN_ONLY
+
+            print(HUMAN_ONLY, file=sys.stderr)
+            return 2
         return _keygen(args.path)
     if args.cmd == "hook":
         return _hook(args)
@@ -198,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
         return _init(args)
     if args.cmd == "watch":
         return _watch(args)
+    if args.cmd == "seal":
+        return _seal(args)
     if args.cmd == "ui":
         return _ui(args)
     if args.cmd == "rules":
@@ -253,6 +276,25 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _is_person() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _seal(args: argparse.Namespace) -> int:
+    from treering import sealing
+
+    if not _is_person():
+        print(sealing.HUMAN_ONLY, file=sys.stderr)
+        return 2
+    try:
+        lines = sealing.seal(Path(args.path) if args.path else DEFAULT_LOG, getpass.getpass)
+    except sealing.SealError as e:
+        print(f"treering seal: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
 def _ui(args: argparse.Namespace) -> int:
     path = Path(args.path) if args.path else DEFAULT_LOG
     try:
@@ -303,6 +345,7 @@ def _init(args: argparse.Namespace) -> int:
         scope=args.scope,
         log=Path(args.log).expanduser().resolve() if args.log else None,
         observe=not args.enforce,
+        sidebar=not args.no_sidebar,
         disable=args.disable,
     )
     agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "cursor"]}.get(

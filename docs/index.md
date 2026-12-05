@@ -27,7 +27,7 @@ hide:
 Works with **Claude Code**, **Cursor** and **opencode** on macOS and Linux.
 
 </div>
-<div class="tr-hero__shot"><img src="media/graph.gif" alt="The TreeRing sidebar filling in as an agent works: newest request on top, cost chips, a flagged .env read, waste badges, then hover cards explaining each"></div>
+<div class="tr-hero__shot"><img src="media/graph.gif" alt="newest request on top, cost chips, a subagent branch whose external curl|bash is flagged and marked as 220 KB of waste, then hover cards explaining each"></div>
 </div>
 
 ## What it gives you, and where it stops

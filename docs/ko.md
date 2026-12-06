@@ -47,7 +47,7 @@ treering insights      # 요청별 호출 구성 바차트, 마찰 원인 진단
 treering ui            # 풀스크린 터미널 대시보드 (Graph / Summary / Flagged / Live / Insights + 실시간 Inspector)
 ```
 
-Cursor에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph**, **Insights**, **Summary**, **Flagged**, **Live**)를 실시간으로 볼 수 있으며, `CLAUDE.md` · `.cursor/rules/*.mdc` · `SKILL.md` · MCP 구성의 **자동 콘텐츠 해시 버전(`v1`, `v2`, …)** 별 비용·마찰 비교와 파일 클릭 바로가기까지 지원합니다. 터미널 환경(Claude Code·opencode 포함)에서는 `treering ui`(`o` 키로 파일 열기)와 CLI의 클릭 가능한 터미널 링크(OSC 8)로 동일하게 확인할 수 있습니다.
+Cursor에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph**, **Insights**, **Summary**, **Flagged**, **Live**)를 실시간으로 볼 수 있으며, `CLAUDE.md` · `.cursor/rules/*.mdc` · `SKILL.md` · MCP 구성의 **자동 콘텐츠 해시 버전(`v1`, `v2`, …)** 별 비용·마찰 비교, 세션 중간 스킬 수정 시 요청 줄의 **`↻ skill v1→v2` 배지**, 그리고 파일 클릭 바로가기까지 지원합니다. 터미널 환경(Claude Code·opencode 포함)에서는 `treering ui`(`o` 키로 파일 열기)와 CLI의 클릭 가능한 터미널 링크(OSC 8)로 동일하게 확인할 수 있습니다.
 
 <div class="tr-split" markdown>
 <div class="tr-shot tr-shot--narrow"><img src="../media/insights-sidebar.gif" alt="Cursor 사이드바 Insights 뷰: 요청별 호출 구성 바차트, 마찰 진단 배지 및 호버 힌트 카드"></div>

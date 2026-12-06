@@ -612,7 +612,7 @@ def _build_insights_items(
             r_right: list[Token] = []
             if req.get("context_changes"):
                 first_chg = req["context_changes"][0]["label"]
-                r_right.append((f"↻ {_clip(first_chg, 16)} ", "ok"))
+                r_right.append((f"↻ {_clip(first_chg, 20)} ", "ok"))
             if req.get("switched") and req.get("main_model"):
                 r_right.append((f"⇄ {_clip(str(req['main_model']), 14)} ", "model"))
             r_right.append((f"{req['calls']} calls", "dim"))

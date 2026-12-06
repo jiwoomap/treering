@@ -84,7 +84,19 @@ for (const frame of JSON.parse(fs.readFileSync(process.argv[3]))) {
 """
 
 
-def _record(log: Path) -> list[int]:
+def _setup_workspace(work: Path) -> tuple[Path, Path, Path]:
+    project = work / "app"
+    home = work / "home"
+    skill_dir = project / ".cursor" / "skills" / "auth-review"
+    skill_dir.mkdir(parents=True)
+    home.mkdir(parents=True)
+    (project / "CLAUDE.md").write_text("# Project harness\nRun pytest -q after edits.\n")
+    skill_md = skill_dir / "SKILL.md"
+    skill_md.write_text("skill v1: broad auth check\n")
+    return project, home, skill_md
+
+
+def _record(log: Path, project: Path, home: Path, skill_md: Path) -> list[int]:
     from treering import sealing
     from treering.hook import run_hook
     from treering.policy import DEFAULT_RULES
@@ -94,33 +106,45 @@ def _record(log: Path) -> list[int]:
     stages, count = [], 0
 
     def event(name: str, **fields: object) -> dict[str, object]:
-        return {"session_id": SESSION, "hook_event_name": name, "cwd": f"{HOME}/app", **fields}
+        return {"session_id": SESSION, "hook_event_name": name, "cwd": str(project), **fields}
 
-    for prompt, _usd, _context, calls in REQUESTS:
-        run_hook(event("UserPromptSubmit", prompt=prompt), log)
+    for r_idx, (prompt, _usd, _context, calls) in enumerate(REQUESTS):
+        if r_idx == 2:
+            skill_md.write_text("skill v2: explicit auth paths and test command\n")
+        run_hook(event("UserPromptSubmit", prompt=prompt), log, home=str(home))
         stages.append(len(RingLog(log)))
         active = None
         for tool, tool_input, response, error, sub in (_five(c) for c in calls):
             if sub != active:
                 if active:
-                    run_hook(event("SubagentStop", agent_type=active), log)
+                    run_hook(event("SubagentStop", agent_type=active), log, home=str(home))
                     stages.append(len(RingLog(log)))
                 if sub:
-                    run_hook(event("SubagentStart", agent_id=sub, agent_type=sub), log)
+                    run_hook(
+                        event("SubagentStart", agent_id=sub, agent_type=sub),
+                        log,
+                        home=str(home),
+                    )
                     stages.append(len(RingLog(log)))
                 active = sub
             count += 1
             call = {"tool_name": tool, "tool_input": tool_input, "tool_use_id": f"t{count}"}
             if sub:
                 call |= {"agent_id": sub, "agent_type": sub}
-            run_hook(event("PreToolUse", **call), log, rules=DEFAULT_RULES, observe=True, home=HOME)
+            run_hook(
+                event("PreToolUse", **call),
+                log,
+                rules=DEFAULT_RULES,
+                observe=True,
+                home=str(home),
+            )
             if error:
-                run_hook(event("PostToolUseFailure", **call, error=error), log)
+                run_hook(event("PostToolUseFailure", **call, error=error), log, home=str(home))
             else:
-                run_hook(event("PostToolUse", **call, tool_response=response), log)
+                run_hook(event("PostToolUse", **call, tool_response=response), log, home=str(home))
             stages.append(len(RingLog(log)))
         if active:
-            run_hook(event("SubagentStop", agent_type=active), log)
+            run_hook(event("SubagentStop", agent_type=active), log, home=str(home))
             stages.append(len(RingLog(log)))
     return stages
 
@@ -181,8 +205,9 @@ def main() -> None:
     from treering.graph import graph_data
     from treering.ringlog import RingLog
 
+    project, home, skill_md = _setup_workspace(work)
     log = work / "rings.jsonl"
-    stages = _record(log)
+    stages = _record(log, project, home, skill_md)
     rings = RingLog(log).rings()
     starts = [
         int(datetime.fromisoformat(r.ts).timestamp() * 1000) for r in rings if r.action == "prompt"

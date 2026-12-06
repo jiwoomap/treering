@@ -200,11 +200,8 @@ function rowText(node) {
     const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(earlier request, not recorded)";
     const wasted = node.waste && node.waste.length ? `<span class="wastechip">↯ ${node.waste.length}</span>` : "";
     const swap = node.switched ? `<span class="swap" title="model switched">⇄ ${escapeHtml(node.main_model)}</span>` : "";
-    const chg = changeBadges(node.context_changes);
     const chips =
-      chg || swap || wasted || node.cost_text
-        ? `<span class="chips right">${chg}${swap}${wasted}${costChip(node)}</span>`
-        : "";
+      swap || wasted || node.cost_text ? `<span class="chips right">${swap}${wasted}${costChip(node)}</span>` : "";
     return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>${chips}`;
   }
   if (node.kind === "open" || node.kind === "more") {
@@ -363,6 +360,18 @@ function versionsSection(versions) {
 }
 
 const HARNESS_CSS = `
+.chevbox { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px;
+  border-radius: 4px; background: rgba(77, 156, 255, 0.16); color: #7dcfff; flex: none; }
+.chev { flex: none; transition: transform 0.12s ease; }
+details[open] > summary.session .chev { transform: rotate(90deg); }
+details.sess > summary.session { margin: 5px 6px 3px 8px; padding: 4px 6px 4px 5px; gap: 5px; border-radius: 5px;
+  background: rgba(255, 255, 255, 0.035); border-left: 2px solid rgba(77, 156, 255, 0.48); }
+details.sess:not([open]) > summary.session { background: rgba(255, 255, 255, 0.02);
+  border-left-color: rgba(125, 207, 255, 0.25); }
+details.sess > summary.session:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.08)); }
+details.sess > summary.session .when { font-size: 0.94em; font-weight: 600; color: var(--vscode-foreground, #e0e0e0);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+details.sess:not([open]) > summary.session .when { opacity: 0.82; }
 .hstrip { display: flex; flex-wrap: wrap; gap: 4px 5px; padding: 2px 10px 6px 14px; }
 .hpill { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 8px;
   font-size: 0.78em; color: var(--vscode-descriptionForeground, #b0b0b0);
@@ -375,9 +384,12 @@ const HARNESS_CSS = `
 .hpill.used { background: rgba(229, 192, 123, 0.12); font-weight: 600; }
 .hpill.link, .vname.link, .hchg.link { cursor: pointer; }
 .hpill.link:hover, .hchg.link:hover { filter: brightness(1.2); text-decoration: underline; }
-.hchg { flex: none; max-width: 11em; overflow: hidden; text-overflow: ellipsis; padding: 0 5px;
+.hchg { flex: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; padding: 0 5px;
   border-radius: 8px; font-size: 0.8em; font-weight: 600; color: #98c379;
   background: rgba(152, 195, 121, 0.1); border: 1px solid rgba(152, 195, 121, 0.45); }
+.hchgrow { display: flex; align-items: center; height: 20px; }
+.hchgrow svg { flex: none; }
+.hchgcell { display: flex; align-items: center; gap: 5px; min-width: 0; padding-right: 8px; }
 .tip .chgline { color: #98c379; }
 .vcard { border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 4px; margin-bottom: 4px; }
 .vcount { font-size: 0.82em; color: var(--vscode-descriptionForeground, #9d9d9d); }
@@ -411,7 +423,12 @@ function graphHtml(sessions, nonce) {
       const svg = rowSvg(node, index === 0, index === session.nodes.length - 1, through && node.kind !== "close");
       const wasteful = node.kind === "call" && node.waste && node.waste.length;
       const tint = node.kind === "call" && node.level ? ` flag-${node.level}` : wasteful ? " flag-waste" : "";
-      return `<div class="row ${node.kind}${tint}">${svg}<div class="cell">${rowText(node)}</div>${rowTip(node)}</div>`;
+      const main = `<div class="row ${node.kind}${tint}">${svg}<div class="cell">${rowText(node)}</div>${rowTip(node)}</div>`;
+      if (node.kind === "request" && node.context_changes && node.context_changes.length) {
+        const lineSvg = `<svg width="46" height="20" viewBox="0 0 46 20"><line x1="${LANES[0]}" y1="0" x2="${LANES[0]}" y2="20" stroke="${LANE_COLORS[0]}" stroke-width="2"/></svg>`;
+        return `${main}<div class="hchgrow">${lineSvg}<div class="hchgcell">${changeBadges(node.context_changes)}</div></div>`;
+      }
+      return main;
     });
     const used = session.models || [];
     const model =
@@ -518,7 +535,7 @@ ${HARNESS_CSS}
 }
 
 const CHEVRON =
-  '<svg class="chev" width="20" height="20" viewBox="0 0 16 16"><path d="M5.5 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  '<span class="chevbox"><svg class="chev" width="9" height="9" viewBox="0 0 10 10"><path d="M3 1.5L8 5L3 8.5Z" fill="currentColor"/></svg></span>';
 
 const REMEMBER_OPEN = `
 const api = acquireVsCodeApi();

@@ -38,6 +38,7 @@ Each block reads as: asked for this, read these, changed that, ran these, trippe
 - yellow for a call a rule flagged, red for blocked or failed
 - `↯` on a call that wasted tokens, and a count on the request
 - a side branch for a subagent
+- a `↻ skill v1→v2` badge on the exact request where a skill, rule or harness file changed mid-session
 - a cost chip on each request and session
 - the model name on the session header
 - a lock chip: `sealed`, `unsealed` or `tampered at ring N`

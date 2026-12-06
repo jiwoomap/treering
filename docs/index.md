@@ -97,7 +97,7 @@ $ treering summary
 
 See *why* a request stalled — and whether editing a skill or harness actually lowered cost and friction:
 
-- **Harness & skill versioning (`v1`, `v2`, …)**: automatic content-hash revisions for `CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, and MCP configs, with cost/request deltas (`↓62%`) and **clickable file links**
+- **Harness & skill versioning (`v1`, `v2`, …)**: automatic content-hash revisions for `CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, and MCP configs, with **`↻ skill v1→v2`** mid-session update badges, cost/request deltas (`↓62%`), and **clickable file links**
 - **Phase breakdown bars** per request (`read`, `edit`, `run`, `fail`, `other`)
 - **Friction tags** (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`) with actionable hints
 

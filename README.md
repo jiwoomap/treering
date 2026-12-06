@@ -181,7 +181,21 @@ claude-code session a1b2  (19:22-19:30)  🔒 sealed
 
 ### Insights: call mix, friction diagnosis, and harness/skill versions
 
-When a request took too long or missed the mark, `treering insights` (or the **Insights** tab in `treering ui` and the sidebar) breaks each request's tool calls into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), flags deterministic friction patterns, and tracks **content-addressed versions (`v1`, `v2`, … + `#sha`)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`) so you can compare spend, call count, and friction rate before and after editing a skill or rule — with **clickable links** straight to each file (in the Cursor sidebar, OSC 8 terminal links in the CLI, and `o` in `treering ui`). No LLM is used:
+When a request took too long or missed the mark, `treering insights` (or the **Insights** tab in `treering ui` and the sidebar) breaks each request's tool calls into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), flags deterministic friction patterns, and tracks **content-addressed versions (`v1`, `v2`, … + `#sha`)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`). Edit a skill or rule mid-session and the next request automatically carries a clickable **`↻ auth-review v1→v2`** badge — in **Graph**, **Insights**, `treering ui`, and the CLI — while splitting spend and friction cleanly between `v1` and `v2`. Click any pill in Cursor, Cmd+Click OSC 8 links in the terminal, or press `o` in `treering ui` to open the file directly. No LLM is used:
+
+```
+$ treering insights
+harness & skill versions
+  ★ auth-review
+    v2 #e9d8213d  2 req · $0.60 ($0.30/req) · 3.0 calls/req · ⚡ 1/2 friction  ↓62% cost/req
+    v1 #97d35901  2 req · $1.60 ($0.80/req) · 7.5 calls/req · ⚡ 2/2 friction
+
+opencode session ses_insights · 13:40-13:40 · $2.20 · read 45% · edit 25% · run 15% · fail 15%
+   ⚙ CLAUDE.md v1 · ★ auth-review v2
+
+3. "fix token expiry edge case"  (12 s, 3 calls, $0.38)  ↻ auth-review v1→v2
+   ██████████████████████  read 1 · edit 1 · run 1
+```
 
 ![treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/insights.png)
 

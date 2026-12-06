@@ -22,7 +22,7 @@ Screenshot docs/media/ui.png
 Sleep 1.0s
 Type "5"
 Sleep 0.6s
-Type "jjjj"
+Type "jjjjjj"
 Sleep 1.2s
 Screenshot docs/media/insights.png
 Sleep 1.4s

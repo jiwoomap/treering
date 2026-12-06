@@ -1,4 +1,4 @@
-"""Render docs/media/insights-sidebar.gif: versioned skills, phase bars, and hover cards.
+"""Render docs/media/insights-sidebar.gif: mid-session skill v1->v2 edit, bars, and hover cards.
 
 Run from the repo root after `uv sync`:  uv run python docs/media/insights_gif.py
 Needs node, ffmpeg and Chrome (set CHROME to its binary if it is not in the default macOS path).
@@ -17,73 +17,66 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-WIDTH, HEIGHT = 340, 560
+WIDTH, HEIGHT = 340, 680
 STEP_SECONDS, HOVER_SECONDS = 0.85, 2.8
-SESSIONS = [
+SESSION = "ses_insights"
+REQUESTS = [
     (
-        "ses_v1",
+        "locate auth token helpers",
+        0.24,
+        "claude-sonnet-4-6@default",
         "skill v1: broad instructions\n",
         [
-            (
-                "locate auth token helpers",
-                0.24,
-                "claude-sonnet-4-6@default",
-                [
-                    ("Read", {"file_path": "src/auth.py"}, "ok", None),
-                    ("Read", {"file_path": "src/session.py"}, "ok", None),
-                    ("Read", {"file_path": "src/tokens.py"}, "ok", None),
-                    ("Read", {"file_path": "src/middleware.py"}, "ok", None),
-                    ("Read", {"file_path": "src/config.py"}, "ok", None),
-                    ("Read", {"file_path": "tests/test_auth.py"}, "ok", None),
-                ],
-            ),
-            (
-                "fix the login bug",
-                1.36,
-                "claude-sonnet-4-6@default",
-                [
-                    ("Read", {"file_path": "src/auth.py"}, "ok", None),
-                    ("Edit", {"file_path": "src/auth.py"}, "ok", None),
-                    ("Bash", {"command": "pytest -q"}, None, "exit code 1"),
-                    ("Bash", {"command": "pytest -k login"}, None, "exit code 1"),
-                    ("Edit", {"file_path": "src/auth.py"}, "ok", None),
-                    ("Bash", {"command": "pytest -k login"}, None, "exit code 1"),
-                    ("Edit", {"file_path": "src/auth.py"}, "ok", None),
-                    ("Bash", {"command": "pytest -q"}, {"exit_code": 0}, None),
-                ],
-            ),
+            ("Read", {"file_path": "src/auth.py"}, "ok", None),
+            ("Read", {"file_path": "src/session.py"}, "ok", None),
+            ("Read", {"file_path": "src/tokens.py"}, "ok", None),
+            ("Read", {"file_path": "src/middleware.py"}, "ok", None),
+            ("Read", {"file_path": "src/config.py"}, "ok", None),
+            ("Read", {"file_path": "tests/test_auth.py"}, "ok", None),
         ],
     ),
     (
-        "ses_v2",
-        "skill v2: explicit auth paths and test command\n",
+        "fix the login bug",
+        1.36,
+        "claude-sonnet-4-6@default",
+        None,
         [
-            (
-                "fix token expiry edge case",
-                0.38,
-                "claude-sonnet-4-6@default",
-                [
-                    ("Read", {"file_path": "src/tokens.py"}, "ok", None),
-                    ("Edit", {"file_path": "src/tokens.py"}, "ok", None),
-                    ("Bash", {"command": "pytest -q"}, {"exit_code": 0}, None),
-                ],
-            ),
-            (
-                "tweak error message",
-                0.22,
-                "claude-sonnet-4-6@default",
-                [
-                    ("Read", {"file_path": "src/errors.py"}, "ok", None),
-                    ("Edit", {"file_path": "src/errors.py"}, "ok", None),
-                    ("Edit", {"file_path": "src/auth.py"}, "ok", None),
-                ],
-            ),
+            ("Read", {"file_path": "src/auth.py"}, "ok", None),
+            ("Edit", {"file_path": "src/auth.py"}, "ok", None),
+            ("Bash", {"command": "pytest -q"}, None, "exit code 1"),
+            ("Bash", {"command": "pytest -k login"}, None, "exit code 1"),
+            ("Edit", {"file_path": "src/auth.py"}, "ok", None),
+            ("Bash", {"command": "pytest -k login"}, None, "exit code 1"),
+            ("Edit", {"file_path": "src/auth.py"}, "ok", None),
+            ("Bash", {"command": "pytest -q"}, {"exit_code": 0}, None),
+        ],
+    ),
+    (
+        "fix token expiry edge case",
+        0.38,
+        "claude-sonnet-4-6@default",
+        "skill v2: explicit auth paths and pytest command\n",
+        [
+            ("Read", {"file_path": "src/tokens.py"}, "ok", None),
+            ("Edit", {"file_path": "src/tokens.py"}, "ok", None),
+            ("Bash", {"command": "pytest -q"}, {"exit_code": 0}, None),
+        ],
+    ),
+    (
+        "tweak error message",
+        0.22,
+        "claude-sonnet-4-6@default",
+        None,
+        [
+            ("Read", {"file_path": "src/errors.py"}, "ok", None),
+            ("Edit", {"file_path": "src/errors.py"}, "ok", None),
+            ("Edit", {"file_path": "src/auth.py"}, "ok", None),
         ],
     ),
 ]
 HOVERS = [
-    "tweak error message",
     "fix token expiry edge case",
+    "fix the login bug",
 ]
 RENDER_JS = """
 const fs = require("fs");
@@ -111,8 +104,7 @@ def _setup_workspace(work: Path) -> tuple[Path, Path, Path]:
     skill_dir.mkdir(parents=True)
     home.mkdir(parents=True)
     (project / "CLAUDE.md").write_text("# Project harness\nRun pytest -q after edits.\n")
-    skill_md = skill_dir / "SKILL.md"
-    return project, home, skill_md
+    return project, home, skill_dir / "SKILL.md"
 
 
 def _record(log: Path, project: Path, home: Path, skill_md: Path) -> list[int]:
@@ -124,69 +116,33 @@ def _record(log: Path, project: Path, home: Path, skill_md: Path) -> list[int]:
     sealing.seal(log, lambda _prompt: "correct horse battery staple")
     stages, count = [], 0
 
-    for sid, skill_text, requests in SESSIONS:
-        skill_md.write_text(skill_text)
+    def event(name: str, **fields: object) -> dict[str, object]:
+        return {"session_id": SESSION, "hook_event_name": name, "cwd": str(project), **fields}
 
-        def event(name: str, session_id: str = sid, **fields: object) -> dict[str, object]:
-            return {
-                "session_id": session_id,
-                "hook_event_name": name,
-                "cwd": str(project),
-                **fields,
-            }
-
-        for r_idx, (prompt, _usd, _model, calls) in enumerate(requests):
-            run_hook(event("UserPromptSubmit", prompt=prompt), log, home=str(home))
-            if r_idx == 0:
-                count += 1
-                skill_call = {
-                    "tool_name": "Read",
-                    "tool_input": {"file_path": str(skill_md)},
-                    "tool_use_id": f"sk{count}",
-                }
-                run_hook(
-                    event("PreToolUse", **skill_call),
-                    log,
-                    rules=DEFAULT_RULES,
-                    observe=True,
-                    home=str(home),
-                )
-                run_hook(
-                    event("PostToolUse", **skill_call, tool_response="ok"),
-                    log,
-                    home=str(home),
-                )
-            for idx, (tool, tool_input, response, error) in enumerate(calls):
-                count += 1
-                call = {"tool_name": tool, "tool_input": tool_input, "tool_use_id": f"t{count}"}
-                run_hook(
-                    event("PreToolUse", **call),
-                    log,
-                    rules=DEFAULT_RULES,
-                    observe=True,
-                    home=str(home),
-                )
-                if error:
-                    run_hook(event("PostToolUseFailure", **call, error=error), log, home=str(home))
-                else:
-                    run_hook(
-                        event("PostToolUse", **call, tool_response=response), log, home=str(home)
-                    )
-                if idx in (len(calls) // 2 - 1, len(calls) - 1):
-                    stages.append(len(RingLog(log)))
+    for prompt, _usd, _model, skill_text, calls in REQUESTS:
+        if skill_text is not None:
+            skill_md.write_text(skill_text)
+        run_hook(event("UserPromptSubmit", prompt=prompt), log, home=str(home))
+        for idx, (tool, tool_input, response, error) in enumerate(calls):
+            count += 1
+            call = {"tool_name": tool, "tool_input": tool_input, "tool_use_id": f"t{count}"}
+            run_hook(
+                event("PreToolUse", **call),
+                log,
+                rules=DEFAULT_RULES,
+                observe=True,
+                home=str(home),
+            )
+            if error:
+                run_hook(event("PostToolUseFailure", **call, error=error), log, home=str(home))
+            else:
+                run_hook(event("PostToolUse", **call, tool_response=response), log, home=str(home))
+            if idx in (len(calls) // 2 - 1, len(calls) - 1):
+                stages.append(len(RingLog(log)))
     return stages
 
 
-def _flat_requests() -> list[tuple[str, float, str, int]]:
-    rows = []
-    for sid, _skill, reqs in SESSIONS:
-        for r_idx, (_prompt, usd, model, calls) in enumerate(reqs):
-            total = len(calls) + (1 if r_idx == 0 else 0)
-            rows.append((sid, usd, model, total))
-    return rows
-
-
-def _progress(slice_rings: list, flat: list[tuple[str, float, str, int]]) -> list[float]:
+def _progress(slice_rings: list) -> list[float]:
     ratios: list[float] = []
     req_idx = -1
     calls_seen = 0
@@ -199,17 +155,12 @@ def _progress(slice_rings: list, flat: list[tuple[str, float, str, int]]) -> lis
         elif ring.action.startswith("result:") and req_idx >= 0:
             calls_seen += 1
     if req_idx >= 0:
-        total = max(flat[req_idx][3], 1)
+        total = max(len(REQUESTS[req_idx][4]), 1)
         ratios.append(min(calls_seen / total, 1.0))
     return ratios
 
 
-def _agent_store(
-    db: Path,
-    starts: list[int],
-    progress: list[float],
-    flat: list[tuple[str, float, str, int]],
-) -> None:
+def _agent_store(db: Path, starts: list[int], progress: list[float]) -> None:
     db.parent.mkdir(parents=True, exist_ok=True)
     if db.exists():
         db.unlink()
@@ -218,8 +169,8 @@ def _agent_store(
         "create table message (id text, session_id text, time_created integer, "
         "time_updated integer, data text)"
     )
-    for index, (start, ratio, (sid, usd, model, _calls)) in enumerate(
-        zip(starts, progress, flat, strict=False)
+    for index, (start, ratio, (_prompt, usd, model, _skill, _calls)) in enumerate(
+        zip(starts, progress, REQUESTS, strict=False)
     ):
         if ratio <= 0:
             continue
@@ -229,7 +180,7 @@ def _agent_store(
         )
         connection.execute(
             "insert into message values (?, ?, ?, ?, ?)",
-            (f"m{index}", sid, start + 1, start + 1, data),
+            (f"m{index}", SESSION, start + 1, start + 1, data),
         )
     connection.commit()
     connection.close()
@@ -250,12 +201,11 @@ def main() -> None:
     starts = [
         int(datetime.fromisoformat(r.ts).timestamp() * 1000) for r in rings if r.action == "prompt"
     ]
-    flat = _flat_requests()
 
     frames, durations = [], []
     for index, count in enumerate(stages):
         slice_rings = rings[:count]
-        _agent_store(cost.opencode_db(), starts, _progress(slice_rings, flat), flat)
+        _agent_store(cost.opencode_db(), starts, _progress(slice_rings))
         sessions = insights_data(slice_rings, days=0, last=0)
         data = work / f"s{index:03}.json"
         data.write_text(json.dumps({"sessions": sessions, "versions": version_stats(sessions)}))

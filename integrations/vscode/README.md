@@ -1,56 +1,58 @@
 # TreeRing
 
-See what your coding agent actually did, as it does it. A sidebar for the
-[TreeRing](https://github.com/jiwoomap/treering) ring log: every tool call and request from
-Claude Code, Grok Build and opencode, as a git-style graph with cost, waste and rule flags.
+**What was your coding agent actually doing?**
+
+Long agent sessions are a black box. The task is done (or not), but you don't know which files
+the agent read, which commands it ran, or why this session cost three times more than
+yesterday's.
+
+TreeRing records every tool call from Claude Code, Grok Build and opencode on your machine, and
+this sidebar shows it live: what was read, changed and run, what was risky, what was wasted, and
+what it cost.
 
 ![The TreeRing sidebar filling in as an agent works](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/graph.gif)
 
-## What you get
+## Where the tokens go
 
-- **Graph**: each session as a tree, newest request on top. A big dot per request, a small dot
-  per tool call, a side branch per subagent. Calls a rule flagged are yellow, blocked or failed
-  ones red, wasteful ones carry `↯`. Each request and session shows its cost and model, and a
-  marker where the model changed. Hover a row for the full command and why it was flagged.
-- **Insights**: per-request phase bars (`read` / `edit` / `run` / `fail` / `other`) and
-  deterministic friction tags (`heavy search`, `rework`, `no verification`, `failure loop`, …).
-- **Summary**: sessions, then requests, then what was read, edited, run, wasted and flagged.
-- **Flagged**: only the calls a rule flagged (reading `.env`, `curl | bash`, `git push -f`, …),
-  with a count badge on the activity-bar icon.
-- **Live**: every tool call, newest first.
+Most waste comes from a few patterns, marked on the call that caused them:
+
+- **Failure loops**: 3+ failed calls in a row
+- **Repeated calls**: the same read or command 3+ times
+- **Large outputs**: 50 KB+ dumped into the context
+- **Slow calls** (1 min+) and requests with 40+ tool calls
+
+Each request shows its cost and model, so you can tell whether the expensive model did better
+work or just more work. The author's write-up:
+[why a cheaper model was often enough](https://dev.to/jiwoomap/what-was-my-coding-agent-actually-doing-and-why-a-cheaper-model-was-often-enough-249o).
 
 ![Insights view](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/insights-sidebar.gif)
 
-## Requirements
+## Views
 
-This extension is a viewer. It reads the log through the `treering` command, and the log is
-written by the TreeRing hook attached to your agent. Install both once:
+**Graph** (the session as a tree, with subagents, cost and model) · **Insights** (where the
+effort went) · **Summary** (read, edited, run and flagged, per request) · **Flagged** (risky
+calls only) · **Live** (every call)
+
+## How it works
+
+- **Hooks, not a proxy.** Nothing is intercepted and nothing leaves your machine.
+- **A tamper-evident log.** Entries are hash-chained, and sealing is run by you, not the agent.
+- **No LLM in the decision.** Deterministic rules flag risky actions. Log-only by default.
+
+## Get started
 
 ```sh
 uv tool install treering     # or: pipx install treering
-treering init                # attaches to Claude Code, Grok Build and opencode; logs only
+treering init                # attaches to the agents it finds; logs only, blocks nothing
 ```
 
-Then work with your agent and click the ring icon in the activity bar. macOS and Linux.
+The extension is the viewer; the `treering` command does the recording. Work with your agent,
+then click the ring icon in the activity bar.
 
-VS Code's built-in chat does not expose tool-call hooks, so it is not recorded. Run Claude Code
-or opencode in the integrated terminal and this sidebar shows what they do.
+## Limits
 
-## Settings
+Early prototype, macOS and Linux. An audit tool, not a sandbox. Cost is exact for opencode and
+an estimate elsewhere. VS Code's built-in chat exposes no tool-call hooks, so run Claude Code or
+opencode in the integrated terminal.
 
-- `treering.logPath`: the ring log to read. Empty uses `$TREERING_LOG`, then
-  `~/.treering/rings.jsonl`.
-
-The terminal button in the view title opens `treering ui`, the full-screen dashboard.
-
-## Privacy
-
-Everything stays on your machine. The extension makes no network requests. The log holds a
-short summary of each call (the command, file path or URL) and hashes of inputs and outputs,
-not their contents.
-
-## What it is not
-
-An audit tool, not a sandbox. It makes tampering, false reports and waste visible; it does not
-make them impossible. See
-[what it gives you and where it stops](https://github.com/jiwoomap/treering#what-it-gives-you-and-where-it-stops).
+[Docs](https://jiwoomap.github.io/treering/) · [Source](https://github.com/jiwoomap/treering) (Apache-2.0)

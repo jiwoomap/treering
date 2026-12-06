@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.12
+
+- Updated marketplace README and description.
+
 ## 0.0.11
 
 - First release prepared for the Visual Studio Marketplace and Open VSX: icon, listing page.

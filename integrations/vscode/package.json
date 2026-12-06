@@ -1,8 +1,8 @@
 {
   "name": "treering",
   "displayName": "TreeRing",
-  "description": "See what your coding agent actually did: every tool call from Claude Code, Grok Build and opencode as a live graph with cost, waste and rule flags.",
-  "version": "0.0.11",
+  "description": "What was your coding agent actually doing? Every tool call from Claude Code, Grok Build and opencode, live in the sidebar: cost, waste and risky actions.",
+  "version": "0.0.12",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",

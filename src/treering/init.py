@@ -30,7 +30,8 @@ CURSOR_HOOK_EVENTS = (
     "subagentStop",
 )
 PLUGIN_MARK = "treering-managed"
-_OURS = re.compile(r"treering(?:\.cli)?[\"']?\s+hook\b")
+_OURS = re.compile(r"treering(?:\.cli)?(?:\.exe)?[\"']?\s+[\"']?hook\b")
+_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_+=:./-][A-Za-z0-9_+=:./~-]*$")
 
 
 class InitError(Exception):
@@ -79,7 +80,7 @@ def find_executable() -> list[str]:
     if not found:
         raise InitError(f"`treering` is not on PATH. Install it first:\n  {INSTALL_HINT}")
     path = os.path.abspath(found)
-    if any(m in path for m in EPHEMERAL_MARKERS):
+    if any(m in path.replace("\\", "/") for m in EPHEMERAL_MARKERS):
         raise InitError(
             f"{path} lives in a throwaway cache (uvx), so a hook pointing at it would "
             f"break when the cache is cleaned. Install it first:\n  {INSTALL_HINT}"
@@ -95,6 +96,55 @@ def hook_commands(plan: Plan) -> tuple[list[str], list[str]]:
     if plan.observe:
         pre.append("--observe")
     return pre, base
+
+
+def _on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _plain_windows_line(argv: list[str]) -> str | None:
+    """A line that cmd, PowerShell and Git Bash all read the same way, if one exists.
+
+    Windows accepts forward slashes, and an unquoted token without spaces or shell
+    metacharacters means the same thing in all three shells, so that is the safest form.
+    """
+    tokens = [arg.replace("\\", "/") for arg in argv]
+    if all(_SAFE_TOKEN.match(token) for token in tokens):
+        return " ".join(tokens)
+    return None
+
+
+def _powershell_line(argv: list[str]) -> str:
+    quoted = ["'" + arg.replace("\\", "/").replace("'", "''") + "'" for arg in argv]
+    return "& " + " ".join(quoted)
+
+
+def claude_handler(argv: list[str], windows: bool | None = None) -> dict[str, Any]:
+    """A Claude Code command hook that runs `argv` on this platform.
+
+    On Windows Claude Code runs a hook's command in Git Bash, or in PowerShell when Git
+    Bash is missing. When no line reads the same in both, use exec form (`args`), which
+    starts treering.exe directly with no shell at all.
+    """
+    windows = _on_windows() if windows is None else windows
+    if not windows:
+        return {"type": "command", "command": shlex.join(argv), "timeout": 10}
+    line = _plain_windows_line(argv)
+    if line is not None:
+        return {"type": "command", "command": line, "timeout": 10}
+    return {"type": "command", "command": argv[0], "args": argv[1:], "timeout": 10}
+
+
+def cursor_command(argv: list[str], windows: bool | None = None) -> str:
+    """A Grok Build / Cursor hooks.json command that runs `argv` on this platform.
+
+    Grok Build runs hook commands through PowerShell on Windows, so a line that needs
+    quoting is written with PowerShell's call operator.
+    """
+    windows = _on_windows() if windows is None else windows
+    if not windows:
+        return shlex.join(argv)
+    return _plain_windows_line(argv) or _powershell_line(argv)
 
 
 def _read_settings(path: Path) -> dict[str, Any]:
@@ -120,7 +170,11 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
 
 
 def _is_ours(handler: Any) -> bool:
-    return isinstance(handler, dict) and bool(_OURS.search(str(handler.get("command", ""))))
+    if not isinstance(handler, dict):
+        return False
+    args = handler.get("args")
+    line = " ".join([str(handler.get("command", "")), *(args if isinstance(args, list) else [])])
+    return bool(_OURS.search(line))
 
 
 def _strip_ours(settings: dict[str, Any]) -> bool:
@@ -159,9 +213,7 @@ def install_claude(path: Path, pre: list[str], post: list[str]) -> None:
         raise InitError(f"{path}: `hooks` is not an object; left untouched")
     for event in HOOK_EVENTS:
         argv = pre if event == "PreToolUse" else post
-        group: dict[str, Any] = {
-            "hooks": [{"type": "command", "command": shlex.join(argv), "timeout": 10}]
-        }
+        group: dict[str, Any] = {"hooks": [claude_handler(argv)]}
         if event in TOOL_EVENTS:
             group = {"matcher": "*", **group}
         hooks.setdefault(event, []).append(group)
@@ -224,7 +276,7 @@ def install_cursor(path: Path, pre: list[str], post: list[str]) -> None:
         raise InitError(f"{path}: `hooks` is not an object; left untouched")
     for event in CURSOR_HOOK_EVENTS:
         argv = pre if event == "preToolUse" else post
-        hooks.setdefault(event, []).append({"command": shlex.join(argv)})
+        hooks.setdefault(event, []).append({"command": cursor_command(argv)})
     _write_json(path, config)
 
 

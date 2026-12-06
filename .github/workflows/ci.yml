@@ -35,3 +35,47 @@ jobs:
           test "$(wc -l < "$log")" = 1
           sudo "$py" -c "$off" "$log"
           rm -f "$log" && echo "append-only attribute works on Linux"
+
+  windows:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync
+      - run: uv run pytest -q
+      - run: uv run treering demo
+      - run: uv run treering demo --hook
+      - name: Hooks written by treering init run in PowerShell
+        shell: pwsh
+        run: |
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP "home"
+          New-Item -ItemType Directory -Force $env:USERPROFILE | Out-Null
+          $log = Join-Path $env:USERPROFILE ".treering\rings.jsonl"
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          uv run treering init --agent claude
+          uv run treering init --agent cursor --no-sidebar
+          '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"C:/프로젝트/메모.txt"},"tool_response":{},"cwd":"C:/"}' | Set-Content -Encoding utf8NoBOM event.json
+          $claude = (Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw | ConvertFrom-Json).hooks.PostToolUse[0].hooks[0].command
+          $cursor = (Get-Content "$env:USERPROFILE\.cursor\hooks.json" -Raw | ConvertFrom-Json).hooks.postToolUse[0].command
+          foreach ($line in @($claude, $cursor)) {
+            Write-Host "running: $line"
+            & ([scriptblock]::Create("Get-Content event.json -Raw | $line"))
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $summaries = uv run treering log $log --json | ForEach-Object { ($_ | ConvertFrom-Json).payload.summary }
+          $summaries
+          if (@($summaries | Where-Object { $_ -eq "C:/프로젝트/메모.txt" }).Count -ne 2) {
+            Write-Error "expected two rings carrying the Korean path"; exit 1
+          }
+      - name: The same hook line runs in Git Bash
+        shell: bash
+        run: |
+          export USERPROFILE="$RUNNER_TEMP/home"
+          line="$(uv run python -c "import json,os;print(json.load(open(os.path.join(os.environ['USERPROFILE'],'.claude','settings.json')))['hooks']['PostToolUse'][0]['hooks'][0]['command'])")"
+          echo "running: $line"
+          eval "$line" < event.json

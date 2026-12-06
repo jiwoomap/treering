@@ -209,6 +209,7 @@ def _with_costs(nodes: list[Node], priced: dict[str, Any] | None) -> list[Node]:
         node["models"] = request.get("models", [])
         node["main_model"] = request.get("main_model", "")
         node["switched"] = request.get("switched", False)
+        node["context_changes"] = request.get("context_changes", [])
     return nodes
 
 
@@ -269,6 +270,9 @@ def _node_line(node: Node, color: bool) -> str:
         cost = f"  {node['cost_text']}" if node.get("cost_text") else ""
         if node.get("switched"):
             cost += "  " + _paint(f"⇄ {node['main_model']}", "model", color)
+        if node.get("context_changes"):
+            labels = " · ".join(c["label"] for c in node["context_changes"][:2])
+            cost += "  " + _paint(f"↻ {labels}", "ok", color)
         if node.get("waste"):
             cost += "  " + _paint(f"↯ {len(node['waste'])} waste", "waste", color)
         return f"{_paint('●', 'prompt', color)} {quoted if node['time'] else NO_PROMPT}{cost}"

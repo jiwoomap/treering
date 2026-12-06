@@ -6,6 +6,7 @@ import json
 
 from treering import cli
 from treering.context import build_version_registry, snapshot_context, version_stats
+from treering.graph import graph_data, render_graph
 from treering.hook import run_hook
 from treering.insights import insights_data, render_insights
 from treering.ringlog import RingLog
@@ -140,3 +141,79 @@ def test_hook_versions_skill_edits_and_compares_spend(tmp_path, capsys):
     screen_text = "\n".join("".join(seg[1] for seg in row) for row in rows)
     assert "HARNESS & SKILL VERSIONS" in screen_text
     assert "review-pr" in screen_text
+
+
+def test_mid_session_skill_edit_adds_request_badge_and_splits_version_spend(tmp_path):
+    project = tmp_path / "proj"
+    home = tmp_path / "home"
+    skill_dir = project / ".cursor" / "skills" / "review-pr"
+    skill_dir.mkdir(parents=True)
+    home.mkdir(parents=True)
+    skill_md = skill_dir / "SKILL.md"
+    log = tmp_path / "rings.jsonl"
+
+    def ask_and_run(prompt_text: str, uid: str, size: int) -> None:
+        run_hook(
+            {
+                "agent": "cursor",
+                "session_id": "same-session",
+                "cwd": str(project),
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": prompt_text,
+            },
+            log,
+            home=str(home),
+        )
+        run_hook(
+            {
+                "agent": "cursor",
+                "session_id": "same-session",
+                "cwd": str(project),
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Read",
+                "tool_input": {"file_path": "src/app.py"},
+                "tool_use_id": uid,
+            },
+            log,
+            home=str(home),
+        )
+        run_hook(
+            {
+                "agent": "cursor",
+                "session_id": "same-session",
+                "cwd": str(project),
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Read",
+                "tool_input": {"file_path": "src/app.py"},
+                "tool_use_id": uid,
+                "tool_response": "x" * size,
+            },
+            log,
+            home=str(home),
+        )
+
+    skill_md.write_text("v1 instructions\n")
+    ask_and_run("first request on v1", "u1", 250_000)
+
+    skill_md.write_text("v2 tightened instructions\n")
+    ask_and_run("second request on v2", "u2", 50_000)
+
+    rings = RingLog(log).rings()
+    (graph_sess,) = graph_data(rings, days=0, newest_first=False)
+    req_nodes = [n for n in graph_sess["nodes"] if n["kind"] == "request"]
+    assert req_nodes[0]["context_changes"] == []
+    assert [c["label"] for c in req_nodes[1]["context_changes"]] == ["review-pr v1→v2"]
+    assert "↻ review-pr v1→v2" in render_graph(rings, days=0)
+    assert "↻ review-pr v1→v2" in render_insights(rings, days=0)
+
+    ins_sessions = insights_data(rings, days=0)
+    stats = version_stats(ins_sessions)
+    entry = next(e for e in stats if e["kind"] == "skill" and e["name"] == "review-pr")
+    assert [v["version"] for v in entry["versions"]] == ["v2", "v1"]
+    assert all(v["requests"] == 1 for v in entry["versions"])
+    v2_row, v1_row = entry["versions"]
+    assert v2_row["cost_usd"] < v1_row["cost_usd"]
+
+    g_rows = build_screen(rings, 130, 30, state=UiState(tab="graph"))
+    g_text = "\n".join("".join(seg[1] for seg in row) for row in g_rows)
+    assert "↻ review-pr v1→v2" in g_text

@@ -362,6 +362,120 @@ def session_context(
     }
 
 
+def request_contexts(
+    session_rings: list[Ring],
+    registry: dict[tuple[str, str, str], str],
+) -> list[dict[str, Any]]:
+    groups: list[list[Ring]] = []
+    for ring in session_rings:
+        if ring.action == "prompt":
+            groups.append([ring])
+            continue
+        if not groups:
+            groups.append([])
+        groups[-1].append(ring)
+
+    active: dict[tuple[str, str], dict[str, Any]] = {}
+    had_snapshot = False
+    out: list[dict[str, Any]] = []
+
+    for group in groups:
+        before = {k: dict(v) for k, v in active.items()}
+        saw_snapshot_here = False
+        changes: list[dict[str, Any]] = []
+        changed_keys: set[tuple[str, str]] = set()
+
+        for ring in group:
+            ctx = ring.payload.get("context")
+            if isinstance(ctx, dict):
+                saw_snapshot_here = True
+                for raw in _ring_context_items(ring):
+                    kind = str(raw["kind"])
+                    name = str(raw["name"])
+                    sha = str(raw.get("sha") or "")
+                    version = registry.get((kind, name, sha), "v1" if sha else "")
+                    key = (kind, name)
+                    prev = active.get(key)
+                    entry = {
+                        "kind": kind,
+                        "name": name,
+                        "path": str(raw.get("path") or (prev or {}).get("path") or ""),
+                        "sha": sha or (prev or {}).get("sha", ""),
+                        "version": version or (prev or {}).get("version", ""),
+                        "scope": str(raw.get("scope") or (prev or {}).get("scope") or ""),
+                        "used": bool((prev or {}).get("used")),
+                    }
+                    if raw.get("servers"):
+                        entry["servers"] = list(raw["servers"])
+                    active[key] = entry
+
+            ref = _ring_ref_item(ring)
+            if ref:
+                kind = str(ref["kind"])
+                name = str(ref["name"])
+                sha = str(ref.get("sha") or "")
+                key = (kind, name)
+                prev = active.get(key)
+                final_sha = sha or (prev or {}).get("sha", "")
+                version = registry.get((kind, name, final_sha), (prev or {}).get("version", ""))
+                if not version and final_sha:
+                    version = "v1"
+                active[key] = {
+                    "kind": kind,
+                    "name": name,
+                    "path": str(ref.get("path") or (prev or {}).get("path") or ""),
+                    "sha": final_sha,
+                    "version": version,
+                    "scope": str(ref.get("scope") or (prev or {}).get("scope") or ""),
+                    "used": True,
+                }
+
+        if had_snapshot or before:
+            for key, cur in active.items():
+                prev = before.get(key)
+                cur_sha = cur.get("sha") or ""
+                if prev and prev.get("sha") and cur_sha and prev["sha"] != cur_sha:
+                    old_v = prev.get("version") or "v1"
+                    new_v = cur.get("version") or "v2"
+                    changed_keys.add(key)
+                    changes.append(
+                        {
+                            "kind": cur["kind"],
+                            "name": cur["name"],
+                            "path": cur.get("path", ""),
+                            "from_version": old_v,
+                            "to_version": new_v,
+                            "from_sha": prev["sha"],
+                            "to_sha": cur_sha,
+                            "change": "updated",
+                            "label": f"{cur['name']} {old_v}→{new_v}",
+                        }
+                    )
+                elif not prev and saw_snapshot_here and had_snapshot and cur_sha:
+                    new_v = cur.get("version") or "v1"
+                    changed_keys.add(key)
+                    changes.append(
+                        {
+                            "kind": cur["kind"],
+                            "name": cur["name"],
+                            "path": cur.get("path", ""),
+                            "from_version": "",
+                            "to_version": new_v,
+                            "from_sha": "",
+                            "to_sha": cur_sha,
+                            "change": "added",
+                            "label": f"{cur['name']} +{new_v}",
+                        }
+                    )
+
+        if saw_snapshot_here:
+            had_snapshot = True
+        kind_rank = {"harness": 0, "rule": 1, "skill": 2, "mcp": 3}
+        changes.sort(key=lambda c: (kind_rank.get(c["kind"], 9), c["name"]))
+        out.append({"items": [dict(v) for v in active.values()], "changes": changes})
+    return out
+
+
 def _money_text(usd: float, exact: bool = True) -> str:
     if usd <= 0:
         return ""
@@ -374,66 +488,93 @@ def _money_text(usd: float, exact: bool = True) -> str:
 def version_stats(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     buckets: dict[tuple[str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
     meta: dict[tuple[str, str], dict[str, Any]] = {}
+    seen_sessions: dict[tuple[str, str, str], set[str]] = defaultdict(set)
 
     for session in sessions:
-        ctx = session.get("context") or {}
-        items = ctx.get("items") or []
-        if not items:
-            continue
+        run_id = str(session.get("run") or "")
+        session_items = (session.get("context") or {}).get("items") or []
         reqs = session.get("requests") or []
-        req_count = len(reqs)
-        calls = sum(int(r.get("calls") or 0) for r in reqs)
-        friction_reqs = sum(1 for r in reqs if r.get("friction"))
-        cost_obj = session.get("cost") or {}
-        usd = float(cost_obj.get("usd") or 0.0)
-        exact = bool(cost_obj.get("exact", True))
-        start = str(session.get("start") or "")
-        end = str(session.get("end") or "")
+        has_req_ctx = any(r.get("context_items") for r in reqs)
 
-        for item in items:
-            kind = str(item.get("kind") or "")
-            name = str(item.get("name") or "")
-            if not kind or not name:
-                continue
-            sha = str(item.get("sha") or "")
-            version = str(item.get("version") or ("v1" if sha else "unversioned"))
-            vkey = f"{version}:{sha}"
-            mkey = (kind, name)
-            if mkey not in meta or (item.get("path") and not meta[mkey]["path"]):
-                meta[mkey] = {
-                    "kind": kind,
-                    "name": name,
-                    "path": str(item.get("path") or ""),
-                    "scope": str(item.get("scope") or ""),
-                }
-            row = buckets[mkey].setdefault(
-                vkey,
-                {
-                    "version": version,
-                    "sha": sha,
-                    "sessions": 0,
-                    "requests": 0,
-                    "calls": 0,
-                    "friction_reqs": 0,
-                    "cost_usd": 0.0,
-                    "exact": exact,
-                    "first_seen": start,
-                    "last_seen": end,
-                    "used_sessions": 0,
-                },
-            )
-            row["sessions"] += 1
-            row["requests"] += req_count
-            row["calls"] += calls
-            row["friction_reqs"] += friction_reqs
-            row["cost_usd"] += usd
-            row["exact"] = row["exact"] and exact
-            if item.get("used"):
-                row["used_sessions"] += 1
-            if start and (not row["first_seen"] or start < row["first_seen"]):
-                row["first_seen"] = start
-            if end and (not row["last_seen"] or end > row["last_seen"]):
-                row["last_seen"] = end
+        if has_req_ctx:
+            entries_to_score = [
+                (
+                    r.get("context_items") or session_items,
+                    1,
+                    int(r.get("calls") or 0),
+                    1 if r.get("friction") else 0,
+                    float((r.get("cost") or {}).get("usd") or 0.0),
+                    bool((r.get("cost") or {}).get("exact", True)),
+                    str(r.get("start") or session.get("start") or ""),
+                    str(r.get("end") or session.get("end") or ""),
+                )
+                for r in reqs
+            ]
+        elif session_items:
+            cost_obj = session.get("cost") or {}
+            entries_to_score = [
+                (
+                    session_items,
+                    len(reqs),
+                    sum(int(r.get("calls") or 0) for r in reqs),
+                    sum(1 for r in reqs if r.get("friction")),
+                    float(cost_obj.get("usd") or 0.0),
+                    bool(cost_obj.get("exact", True)),
+                    str(session.get("start") or ""),
+                    str(session.get("end") or ""),
+                )
+            ]
+        else:
+            continue
+
+        for items, req_n, calls, fric_n, usd, exact, start, end in entries_to_score:
+            for item in items:
+                kind = str(item.get("kind") or "")
+                name = str(item.get("name") or "")
+                if not kind or not name:
+                    continue
+                sha = str(item.get("sha") or "")
+                version = str(item.get("version") or ("v1" if sha else "unversioned"))
+                vkey = f"{version}:{sha}"
+                mkey = (kind, name)
+                if mkey not in meta or (item.get("path") and not meta[mkey]["path"]):
+                    meta[mkey] = {
+                        "kind": kind,
+                        "name": name,
+                        "path": str(item.get("path") or ""),
+                        "scope": str(item.get("scope") or ""),
+                    }
+                row = buckets[mkey].setdefault(
+                    vkey,
+                    {
+                        "version": version,
+                        "sha": sha,
+                        "sessions": 0,
+                        "requests": 0,
+                        "calls": 0,
+                        "friction_reqs": 0,
+                        "cost_usd": 0.0,
+                        "exact": exact,
+                        "first_seen": start,
+                        "last_seen": end,
+                        "used_sessions": 0,
+                    },
+                )
+                skey = (kind, name, vkey)
+                if run_id not in seen_sessions[skey]:
+                    seen_sessions[skey].add(run_id)
+                    row["sessions"] += 1
+                    if item.get("used"):
+                        row["used_sessions"] += 1
+                row["requests"] += req_n
+                row["calls"] += calls
+                row["friction_reqs"] += fric_n
+                row["cost_usd"] += usd
+                row["exact"] = row["exact"] and exact
+                if start and (not row["first_seen"] or start < row["first_seen"]):
+                    row["first_seen"] = start
+                if end and (not row["last_seen"] or end > row["last_seen"]):
+                    row["last_seen"] = end
 
     def _ver_num(v: str) -> int:
         return int(v[1:]) if v.startswith("v") and v[1:].isdigit() else 0

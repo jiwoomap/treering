@@ -322,6 +322,8 @@ def insights_data(
                     "cost_text": req["cost_text"],
                     "main_model": req.get("main_model", ""),
                     "switched": req.get("switched", False),
+                    "context_changes": req.get("context_changes", []),
+                    "context_items": req.get("context_items", []),
                     "waste": req.get("waste", []),
                     "edited": req.get("edited", []),
                     "subagents": req.get("subagents", 0),
@@ -453,7 +455,14 @@ def render_insights(
                 if req.get("switched") and req.get("main_model")
                 else ""
             )
-            lines.append(f"\n{req['number']}. {prompt}  ({took}, {req['calls']} calls{cost}){swap}")
+            chg_parts = [
+                osc8_link(f"↻ {c['label']}", str(c.get("path") or ""), color)
+                for c in (req.get("context_changes") or [])[:2]
+            ]
+            chg = "  " + _paint(" · ".join(chg_parts), "edit", color) if chg_parts else ""
+            lines.append(
+                f"\n{req['number']}. {prompt}  ({took}, {req['calls']} calls{cost}){swap}{chg}"
+            )
             if req["phases"]["total"]:
                 bar = _render_bar(req["phases"], color)
                 counts = _phase_counts_text(req["phases"])

@@ -293,6 +293,14 @@ def _build_graph_items(
                     left.append((f"{node['time']} ", "dim"))
                 left.append((prompt, "head"))
                 rchips: list[Token] = []
+                if node.get("context_changes"):
+                    first_chg = node["context_changes"][0]["label"]
+                    more_chg = (
+                        f" +{len(node['context_changes']) - 1}"
+                        if len(node["context_changes"]) > 1
+                        else ""
+                    )
+                    rchips.append((f"↻ {_clip(first_chg, 18)}{more_chg} ", "ok"))
                 if node.get("switched") and node.get("main_model"):
                     rchips.append((f"⇄ {_clip(str(node['main_model']), 16)} ", "model"))
                 if node.get("waste"):
@@ -602,6 +610,9 @@ def _build_insights_items(
             prompt = f'"{req["prompt"]}"' if req.get("prompt") else NO_PROMPT
             r_left: list[Token] = [("  ", "dim"), (f"{req['number']}. ", "lane0"), (prompt, "head")]
             r_right: list[Token] = []
+            if req.get("context_changes"):
+                first_chg = req["context_changes"][0]["label"]
+                r_right.append((f"↻ {_clip(first_chg, 16)} ", "ok"))
             if req.get("switched") and req.get("main_model"):
                 r_right.append((f"⇄ {_clip(str(req['main_model']), 14)} ", "model"))
             r_right.append((f"{req['calls']} calls", "dim"))
@@ -741,6 +752,11 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
                 note = " · switched here" if switched else ""
                 m_text = f"{used['model']} {used.get('text', '')}".strip()
                 lines.append([(f"model {m_text}", "model"), (note, "dim")])
+            for chg in node.get("context_changes") or []:
+                sha = f" #{chg['to_sha']}" if chg.get("to_sha") else ""
+                add_wrapped(f"↻ {chg['kind']} {chg['label']}{sha}", "ok")
+                if chg.get("path"):
+                    add_wrapped(str(chg["path"]), "dim", prefix="  ")
             context = (node.get("cost") or {}).get("context") or 0
             if context:
                 lines.append([(f"context/turn: {round(context / 1000)}k tokens", "dim")])
@@ -831,6 +847,11 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
         if req.get("main_model"):
             note = " · switched here" if req.get("switched") else ""
             lines.append([(f"model {req['main_model']}", "model"), (note, "dim")])
+        for chg in req.get("context_changes") or []:
+            sha = f" #{chg['to_sha']}" if chg.get("to_sha") else ""
+            add_wrapped(f"↻ {chg['kind']} {chg['label']}{sha}", "ok")
+            if chg.get("path"):
+                add_wrapped(str(chg["path"]), "dim", prefix="  ")
         phases = req.get("phases") or {}
         pct = req.get("pct") or {}
         if phases.get("total"):
@@ -1141,6 +1162,14 @@ def _item_file_path(item: RowItem) -> str:
         for entry in (data.get("context") or {}).get("items") or []:
             if entry.get("path"):
                 return str(entry["path"])
+    if item.kind == "node":
+        for chg in (data.get("node") or {}).get("context_changes") or []:
+            if chg.get("path"):
+                return str(chg["path"])
+    if item.kind == "insights_request":
+        for chg in (data.get("request") or {}).get("context_changes") or []:
+            if chg.get("path"):
+                return str(chg["path"])
     return ""
 
 

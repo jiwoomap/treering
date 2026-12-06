@@ -175,13 +175,36 @@ function costChip(item) {
   return `<span class="cost ${level}">${escapeHtml(item.cost_text)}</span>`;
 }
 
+function changeBadges(changes) {
+  if (!changes || !changes.length) return "";
+  return changes
+    .slice(0, 2)
+    .map((c) => {
+      const tip = [
+        `${c.kind || "harness"} ${c.change || "updated"}: ${c.label}`,
+        c.to_sha ? `#${c.to_sha}` : "",
+        c.path || "",
+        c.path ? "click to open" : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const open = c.path ? ` data-open="${escapeHtml(c.path)}"` : "";
+      const cls = c.path ? "hchg link" : "hchg";
+      return `<span class="${cls}"${open} title="${escapeHtml(tip)}">↻ ${escapeHtml(c.label)}</span>`;
+    })
+    .join("");
+}
+
 function rowText(node) {
   if (node.kind === "request") {
     const prompt = node.time ? `&ldquo;${escapeHtml(node.text)}&rdquo;` : "(earlier request, not recorded)";
     const wasted = node.waste && node.waste.length ? `<span class="wastechip">↯ ${node.waste.length}</span>` : "";
     const swap = node.switched ? `<span class="swap" title="model switched">⇄ ${escapeHtml(node.main_model)}</span>` : "";
+    const chg = changeBadges(node.context_changes);
     const chips =
-      swap || wasted || node.cost_text ? `<span class="chips right">${swap}${wasted}${costChip(node)}</span>` : "";
+      chg || swap || wasted || node.cost_text
+        ? `<span class="chips right">${chg}${swap}${wasted}${costChip(node)}</span>`
+        : "";
     return `<span class="time">${escapeHtml(node.time)}</span><span class="prompt">${prompt}</span>${chips}`;
   }
   if (node.kind === "open" || node.kind === "more") {
@@ -236,6 +259,10 @@ function rowTip(node) {
     for (const used of node.models || []) {
       const note = node.switched && used.model === node.main_model ? " · switched to this model here" : "";
       lines.push(`<div class="modelline">model ${escapeHtml(`${used.model} ${used.text}`.trim())}<span class="muted">${note}</span></div>`);
+    }
+    for (const chg of node.context_changes || []) {
+      const sha = chg.to_sha ? ` #${chg.to_sha}` : "";
+      lines.push(`<div class="chgline">↻ ${escapeHtml(chg.kind)} ${escapeHtml(chg.label)}<span class="muted">${escapeHtml(sha)}</span></div>`);
     }
     if (node.cost_text) {
       if (node.cost.context) {
@@ -346,8 +373,12 @@ const HARNESS_CSS = `
 .hpill.k-skill { color: #e5c07b; border-color: rgba(229, 192, 123, 0.35); }
 .hpill.k-mcp { color: #c678dd; border-color: rgba(198, 120, 221, 0.35); }
 .hpill.used { background: rgba(229, 192, 123, 0.12); font-weight: 600; }
-.hpill.link, .vname.link { cursor: pointer; }
-.hpill.link:hover { filter: brightness(1.2); text-decoration: underline; }
+.hpill.link, .vname.link, .hchg.link { cursor: pointer; }
+.hpill.link:hover, .hchg.link:hover { filter: brightness(1.2); text-decoration: underline; }
+.hchg { flex: none; max-width: 11em; overflow: hidden; text-overflow: ellipsis; padding: 0 5px;
+  border-radius: 8px; font-size: 0.8em; font-weight: 600; color: #98c379;
+  background: rgba(152, 195, 121, 0.1); border: 1px solid rgba(152, 195, 121, 0.45); }
+.tip .chgline { color: #98c379; }
 .vcard { border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 4px; margin-bottom: 4px; }
 .vcount { font-size: 0.82em; color: var(--vscode-descriptionForeground, #9d9d9d); }
 .vitem { padding: 4px 10px 6px 14px; border-top: 1px solid rgba(255, 255, 255, 0.04); }
@@ -542,6 +573,10 @@ function insightsTip(req) {
   if (req.cost_text) {
     lines.push(`<div class="ask">cost ${escapeHtml(req.cost_text)}</div>`);
   }
+  for (const chg of req.context_changes || []) {
+    const sha = chg.to_sha ? ` #${chg.to_sha}` : "";
+    lines.push(`<div class="chgline">↻ ${escapeHtml(chg.kind)} ${escapeHtml(chg.label)}<span class="muted">${escapeHtml(sha)}</span></div>`);
+  }
   const mix = PHASE_ORDER.filter((k) => req.phases && req.phases[k])
     .map((k) => `${k} ${req.phases[k]} (${req.pct ? req.pct[k] : 0}%)`)
     .join(" · ");
@@ -571,6 +606,7 @@ function insightsHtml(payload, nonce) {
     const reqs = (session.requests || []).map((req) => {
       const prompt = req.prompt ? `&ldquo;${escapeHtml(req.prompt)}&rdquo;` : "(earlier request, not recorded)";
       const swap = req.switched && req.main_model ? `<span class="swap">⇄ ${escapeHtml(req.main_model)}</span>` : "";
+      const chg = changeBadges(req.context_changes);
       const total = (req.phases && req.phases.total) || 0;
       const segs = total
         ? PHASE_ORDER.filter((k) => req.phases[k] > 0)
@@ -588,7 +624,7 @@ function insightsHtml(payload, nonce) {
       const hasHigh = (req.friction || []).some((f) => f.severity === "high");
       const tint = hasHigh ? " flag-deny" : (req.friction || []).length ? " flag-ask" : "";
       return `<div class="icard${tint}">
-        <div class="ihead"><span class="num">${req.number}.</span><span class="prompt">${prompt}</span><span class="chips right">${swap}${costChip(req)}</span></div>
+        <div class="ihead"><span class="num">${req.number}.</span><span class="prompt">${prompt}</span><span class="chips right">${chg}${swap}${costChip(req)}</span></div>
         <div class="ibarrow"><div class="ibar">${segs}</div><span class="icounts">${escapeHtml(counts)}</span></div>
         ${fric ? `<div class="ifric">${fric}</div>` : ""}
         ${insightsTip(req)}

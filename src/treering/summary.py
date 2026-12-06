@@ -6,7 +6,12 @@ from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from treering.context import build_version_registry, format_context_line, session_context
+from treering.context import (
+    build_version_registry,
+    format_context_line,
+    request_contexts,
+    session_context,
+)
 from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_session
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import RUN_ID, TS, Ring
@@ -285,9 +290,13 @@ def summarize(
                 {"model": session["model"], "usd": 0.0, "exact": False, "text": ""}
             ]
         session["models_text"] = models_text(session.get("models") or [])
-        for request in session["requests"]:
+        req_ctxs = request_contexts(by_run_rings[session["run"]], registry)
+        for idx, request in enumerate(session["requests"]):
             if not request["subagents"] and request["_subagents"]:
                 request["subagents"] = len(request["_subagents"])
+            r_ctx = req_ctxs[idx] if idx < len(req_ctxs) else {"items": [], "changes": []}
+            request["context_changes"] = r_ctx["changes"]
+            request["context_items"] = r_ctx["items"]
             request["waste"] = find_waste(request)
             request["cost_text"] = money(request["cost"])
             request["marks"] = find_marks(request)
@@ -349,6 +358,9 @@ def request_lines(request: dict[str, Any]) -> list[tuple[str, str, str]]:
     if request.get("switched") or len(request.get("models") or []) > 1:
         used = models_text(request["models"]) or request["main_model"]
         lines.append(("model", f"⇄ {used}" if request["switched"] else used, ""))
+    if request.get("context_changes"):
+        changed = " · ".join(c["label"] for c in request["context_changes"])
+        lines.append(("harness", f"↻ {changed}", ""))
     marks = request.get("marks") or {"read": [], "ran": {}}
     if request["read"]:
         files = _count(len(request["read"]), "file")

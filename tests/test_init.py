@@ -1,6 +1,8 @@
 import io
 import json
+import os
 import shlex
+import sys
 
 import pytest
 
@@ -25,6 +27,11 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
 
 
+def _as_written(path):
+    """On Windows init writes paths with forward slashes, which every shell there reads."""
+    return str(path).replace("\\", "/") if sys.platform == "win32" else str(path)
+
+
 def _commands(settings, event):
     return [h["command"] for g in settings["hooks"][event] for h in g["hooks"]]
 
@@ -42,12 +49,19 @@ def test_claude_install_keeps_existing_settings_and_hooks(tmp_path):
     assert settings["model"] == "opus"
     pre = _commands(settings, "PreToolUse")
     assert pre[0] == "my-linter"
-    assert shlex.split(pre[1]) == [*FAKE, "hook", "--log", str(p.log_path), "--policy", "default"]
+    assert shlex.split(pre[1]) == [
+        *FAKE,
+        "hook",
+        "--log",
+        _as_written(p.log_path),
+        "--policy",
+        "default",
+    ]
     assert shlex.split(_commands(settings, "PostToolUse")[0]) == [
         *FAKE,
         "hook",
         "--log",
-        str(p.log_path),
+        _as_written(p.log_path),
     ]
     assert json.loads(path.with_name("settings.json.treering-bak").read_text())["model"] == "opus"
 
@@ -137,7 +151,7 @@ def test_uvx_cache_executable_is_refused(monkeypatch):
     with pytest.raises(init.InitError, match="uv tool install"):
         init.find_executable()
     monkeypatch.setattr(init.shutil, "which", lambda _: "/Users/u/.local/bin/treering")
-    assert init.find_executable() == ["/Users/u/.local/bin/treering"]
+    assert init.find_executable() == [os.path.abspath("/Users/u/.local/bin/treering")]
 
 
 def test_installed_command_blocks_end_to_end(tmp_path, monkeypatch, capsys):

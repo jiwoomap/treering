@@ -1,0 +1,26 @@
+# Changelog
+
+The extension is versioned together with the `treering` package.
+
+## 0.0.11
+
+- First release prepared for the Visual Studio Marketplace and Open VSX: icon, listing page.
+- `treering sidebar` installs the extension into VS Code and Grok Build without a marketplace.
+
+## 0.0.10
+
+- Cost split by model for sessions, requests and subagents; a marker where the model changed.
+- Subagent branches for Grok Build and opencode.
+- Insights view: phase bars and friction tags per request.
+
+## 0.0.9
+
+- Waste badges on the calls that caused them; newest first; foldable sessions.
+
+## 0.0.8
+
+- Cost chips on requests and sessions.
+
+## 0.0.5
+
+- First sidebar: Graph, Summary, Flagged and Live views with a seal indicator.

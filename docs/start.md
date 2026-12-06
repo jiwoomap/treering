@@ -52,6 +52,7 @@ Useful options:
 | `treering init --enforce` | let the rules deny and ask instead of only logging |
 | `treering init --no-sidebar` | skip the Grok Build sidebar |
 | `treering init --remove` | detach again, and uninstall the sidebar |
+| `treering sidebar` | install the sidebar into VS Code as well (and `--remove` to take it out) |
 
 ## 2. Look at what it recorded
 

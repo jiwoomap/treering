@@ -164,3 +164,37 @@ def test_wrapping_seal_in_a_fake_terminal_is_still_denied():
     for command in ["script -q /dev/null treering seal", "echo x; treering  keygen a.jsonl"]:
         verdict = evaluate("Bash", {"command": command}, cwd="/home/u/app", home="/home/u")
         assert (verdict.rule, verdict.decision) == ("treering-seal", "deny")
+
+
+def test_sidebar_command_installs_into_every_editor_found(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(sidebar, "find_vscode_cli", lambda: "/fake/code")
+    monkeypatch.setattr(sidebar, "find_cursor_cli", lambda: None)
+
+    def fake_run(argv, **_kwargs):
+        calls.append(argv)
+        return type("Done", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(sidebar.subprocess, "run", fake_run)
+    assert cli.main(["sidebar"]) == 0
+    assert "installed in VS Code" in capsys.readouterr().out
+    assert calls[0][:2] == ["/fake/code", "--install-extension"] and calls[0][-1] == "--force"
+    assert cli.main(["sidebar", "--remove"]) == 0
+    assert "removed from VS Code" in capsys.readouterr().out
+    assert calls[-1] == ["/fake/code", "--uninstall-extension", "jiwoomap.treering"]
+
+    monkeypatch.setattr(sidebar, "find_vscode_cli", lambda: None)
+    assert cli.main(["sidebar"]) == 1
+    assert "found neither" in capsys.readouterr().err
+
+
+def test_bundled_vsix_carries_the_icon_and_skips_dotfiles(tmp_path):
+    source = sidebar.source_dir()
+    vsix = sidebar.build_vsix(source, tmp_path / "t.vsix")
+    archive = zipfile.ZipFile(vsix)
+    names = set(archive.namelist())
+    assert "extension/media/icon.png" in names
+    assert not any(name.rsplit("/", 1)[-1].startswith(".") for name in names)
+    assert 'Extension=".png"' in archive.read("[Content_Types].xml").decode()
+    package = json.loads((source / "package.json").read_text())
+    assert package["icon"] == "media/icon.png" and (source / package["icon"]).exists()

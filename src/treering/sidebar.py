@@ -26,6 +26,7 @@ CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Default Extension=".vsixmanifest" ContentType="text/xml"/>
 <Default Extension=".js" ContentType="application/javascript"/>
 <Default Extension=".svg" ContentType="image/svg+xml"/>
+<Default Extension=".png" ContentType="image/png"/>
 <Default Extension=".md" ContentType="text/markdown"/>
 <Default Extension=".txt" ContentType="text/plain"/>
 </Types>
@@ -69,11 +70,67 @@ def build_vsix(source: Path, dest: Path) -> Path:
         archive.writestr("[Content_Types].xml", CONTENT_TYPES)
         archive.writestr("extension.vsixmanifest", manifest)
         for file in sorted(source.rglob("*")):
-            if not file.is_file() or file.suffix == ".vsix":
+            if not file.is_file() or file.suffix == ".vsix" or file.name.startswith("."):
                 continue
             name = file.relative_to(source).as_posix()
             archive.write(file, f"extension/{'LICENSE.txt' if name == 'LICENSE' else name}")
     return dest
+
+
+VSCODE_CLI_PATHS = (
+    "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+    "~/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+)
+
+
+def find_vscode_cli() -> str | None:
+    found = shutil.which("code")
+    if found:
+        return found
+    for candidate in VSCODE_CLI_PATHS:
+        path = Path(candidate).expanduser()
+        if path.exists():
+            return str(path)
+    return None
+
+
+def _editors() -> dict[str, str | None]:
+    return {"VS Code": find_vscode_cli(), "Grok Build": find_cursor_cli()}
+
+
+def _run(cli: str, action: list[str]) -> str:
+    done = subprocess.run([cli, *action], capture_output=True, text=True, timeout=120)
+    if done.returncode == 0:
+        return "ok"
+    return (done.stderr.strip().splitlines() or ["failed"])[-1]
+
+
+def install_everywhere() -> list[str]:
+    source = source_dir()
+    if source is None:
+        return ["sidebar   skipped: the extension files are not part of this install"]
+    lines = []
+    with tempfile.TemporaryDirectory() as tmp:
+        vsix = build_vsix(source, Path(tmp) / "treering-sidebar.vsix")
+        for editor, cli in _editors().items():
+            if not cli:
+                continue
+            outcome = _run(cli, ["--install-extension", str(vsix), "--force"])
+            done = f"installed in {editor}: reload the window, then click the ring icon"
+            lines.append(
+                f"sidebar   {done if outcome == 'ok' else f'not installed in {editor}: {outcome}'}"
+            )
+    return lines
+
+
+def remove_everywhere() -> list[str]:
+    lines = []
+    for editor, cli in _editors().items():
+        if not cli:
+            continue
+        outcome = _run(cli, ["--uninstall-extension", EXTENSION_ID])
+        lines.append(f"sidebar   {'removed from' if outcome == 'ok' else 'not found in'} {editor}")
+    return lines
 
 
 def find_cursor_cli() -> str | None:

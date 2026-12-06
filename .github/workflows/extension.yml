@@ -1,0 +1,44 @@
+name: extension
+
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths:
+      - "integrations/vscode/**"
+      - ".github/workflows/extension.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sidebar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/vscode
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      RELEASING: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Package
+        run: npx --yes @vscode/vsce package --no-dependencies -o treering.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: treering-vsix
+          path: integrations/vscode/treering.vsix
+      - name: Publish to the Visual Studio Marketplace
+        if: env.VSCE_PAT != '' && env.RELEASING == 'true'
+        run: npx --yes @vscode/vsce publish --packagePath treering.vsix
+      - name: Publish to Open VSX
+        if: env.OVSX_PAT != '' && env.RELEASING == 'true'
+        run: npx --yes ovsx publish treering.vsix
+      - name: Nothing published
+        if: env.RELEASING != 'true' || (env.VSCE_PAT == '' && env.OVSX_PAT == '')
+        run: echo "Built and uploaded only. Publishing needs a v* tag or a manual run, and the VSCE_PAT / OVSX_PAT secrets."

@@ -189,6 +189,9 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
     pr.add_argument("--off", action="store_true", help="lift the protection again")
 
+    sb = sub.add_parser("sidebar", help="install the sidebar into VS Code and Grok Build")
+    sb.add_argument("--remove", action="store_true", help="uninstall it again")
+
     u = sub.add_parser("ui", help="full-screen dashboard: live calls, flagged calls, totals")
     u.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
 
@@ -244,6 +247,8 @@ def main(argv: list[str] | None = None) -> int:
         return _seal(args)
     if args.cmd == "protect":
         return _protect(args)
+    if args.cmd == "sidebar":
+        return _sidebar(args)
     if args.cmd == "ui":
         return _ui(args)
     if args.cmd == "rules":
@@ -348,6 +353,21 @@ def _protect(args: argparse.Namespace) -> int:
         lines = protect.unprotect(path) if args.off else protect.protect(path)
     except (protect.ProtectError, OSError) as e:
         print(f"treering protect: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+def _sidebar(args: argparse.Namespace) -> int:
+    from treering import sidebar
+
+    lines = sidebar.remove_everywhere() if args.remove else sidebar.install_everywhere()
+    if not lines:
+        print(
+            "treering sidebar: found neither VS Code's `code` nor Grok Build's command-line tool; "
+            "install it from the editor's Command Palette (search for Shell Command)",
+            file=sys.stderr,
+        )
         return 1
     print("\n".join(lines))
     return 0

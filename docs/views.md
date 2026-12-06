@@ -73,7 +73,7 @@ Sessions are ordered by when they were last active. The latest is open; earlier 
 
 ## Sidebar for Grok Build and VS Code
 
-Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Grok Build. For VS Code, build it from `integrations/vscode` in the repository.
+Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Grok Build. For VS Code, run `treering sidebar`: it installs the same extension through VS Code's `code` command, with no marketplace needed.
 
 ## Live dashboard
 

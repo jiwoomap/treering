@@ -223,13 +223,14 @@ The same views as an activity-bar panel, updated while the agent works:
 - **Flagged** and **Live**: the flagged calls only, and every call, newest first.
 - The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.
 
-`treering init` installs it into Grok Build for you: it builds the extension from files shipped in the package and hands it to Grok Build's command-line tool, so it needs neither Node nor a marketplace. Reload the Grok Build window afterwards (`treering init --no-sidebar` skips it, `treering init --remove` takes it out again). For VS Code, build it from this repository:
+`treering init` installs it into Grok Build for you: it builds the extension from files shipped in the package and hands it to Grok Build's command-line tool, so it needs neither Node nor a marketplace. Reload the Grok Build window afterwards (`treering init --no-sidebar` skips it, `treering init --remove` takes it out again). For VS Code, one command does the same:
 
 ```sh
-cd integrations/vscode
-npx @vscode/vsce package --no-dependencies
-code --install-extension treering-*.vsix
+treering sidebar            # installs into VS Code and Grok Build, whichever it finds
+treering sidebar --remove   # takes it out again
 ```
+
+It needs VS Code's `code` shell command (Command Palette: "Shell Command: Install 'code' command in PATH"; on macOS the app in `/Applications` is found without it). VS Code's own chat does not expose tool-call hooks, so it is not recorded: run Claude Code or opencode in the integrated terminal and the sidebar shows what they do.
 
 The extension only reads the log, through the `treering` CLI, so install the CLI too.
 

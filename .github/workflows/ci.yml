@@ -67,9 +67,11 @@ jobs:
             & ([scriptblock]::Create("Get-Content event.json -Raw | $line"))
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
-          $rings = uv run treering log $log --json
-          $rings
-          if (-not ($rings -match "메모")) { Write-Error "Korean path did not survive"; exit 1 }
+          $summaries = uv run treering log $log --json | ForEach-Object { ($_ | ConvertFrom-Json).payload.summary }
+          $summaries
+          if (@($summaries | Where-Object { $_ -eq "C:/프로젝트/메모.txt" }).Count -ne 2) {
+            Write-Error "expected two rings carrying the Korean path"; exit 1
+          }
       - name: The same hook line runs in Git Bash
         shell: bash
         run: |

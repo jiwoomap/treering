@@ -49,7 +49,10 @@ treering ui            # 풀스크린 터미널 대시보드 (Graph / Summary / 
 
 Cursor에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph**, **Insights**, **Summary**, **Flagged**, **Live**)를 실시간으로 볼 수 있고, 터미널 환경(Claude Code·opencode 포함)에서는 `treering ui`로 동일한 그래프·인사이트·인스펙터를 바로 확인할 수 있습니다.
 
+<div class="tr-split" markdown>
+<div class="tr-shot tr-shot--narrow"><img src="../media/insights-sidebar.gif" alt="Cursor 사이드바 Insights 뷰: 요청별 호출 구성 바차트, 마찰 진단 배지 및 호버 힌트 카드"></div>
 <div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights 탭: 요청별 호출 구성 바차트, 마찰 진단 태그 및 Inspector 힌트"></div>
+</div>
 
 ## 최소 지식 격리 아키텍처
 

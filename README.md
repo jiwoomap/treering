@@ -198,7 +198,10 @@ When a request took too long or missed the mark, `treering insights` (or the **I
 
 The same views as an activity-bar panel, updated while the agent works:
 
+<p>
 <img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/graph.gif" alt="TreeRing sidebar graph filling in as an agent works: newest request on top, cost chips, a subagent branch whose external curl|bash is flagged and marked as 220 KB of waste, then hover cards explaining each" width="340">
+<img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/insights-sidebar.gif" alt="TreeRing sidebar Insights view filling in with per-request phase breakdown bars (read, edit, run, fail), friction diagnosis badges (heavy search, rework, failure loop, switched after friction, no verification), and hover cards with actionable hints" width="340">
+</p>
 
 - **Graph**: the tree above, drawn with lanes and coloured dots, newest request on top. Sessions are ordered by when they were last active; the latest is open and earlier ones (another agent, an older conversation) are folded until you click them. A request row ends with `↯ N` (how many waste signals) and its cost; the call that caused the waste carries an orange badge (`↯ same call ×3`, `↯ 180 KB output`). Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, why it counts as waste, whether it succeeded, and the ring number and hash.
 - **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`) and friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`) with hover tooltips explaining what triggered each tag and how to tighten the prompt.

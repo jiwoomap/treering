@@ -90,7 +90,7 @@ $ treering summary
 </div>
 
 <div class="tr-split" markdown>
-<div class="tr-shot"><img src="media/insights.png" alt="treering ui Insights tab: per-request stacked phase bars, friction tags and Inspector hints"></div>
+<div class="tr-shot tr-shot--narrow"><img src="media/insights-sidebar.gif" alt="TreeRing Cursor sidebar Insights view: per-request phase breakdown bars, friction diagnosis badges and hover cards with hints"></div>
 <div markdown>
 
 ### Insights & friction diagnosis
@@ -99,9 +99,11 @@ See *why* a request stalled or looped, straight from the ring log with determini
 
 - **Phase breakdown bars** per request (`read`, `edit`, `run`, `fail`, `other`)
 - **Friction tags** (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`)
-- **Actionable hints** in the Inspector and sidebar hover cards
+- **Actionable hints** in the sidebar hover cards and terminal Inspector
 
 Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the Cursor sidebar.
+
+<div class="tr-shot"><img src="media/insights.png" alt="treering ui Insights tab: per-request stacked phase bars, friction tags and Inspector hints"></div>
 
 </div>
 </div>

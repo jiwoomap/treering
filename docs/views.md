@@ -45,14 +45,15 @@ Each block reads as: asked for this, read these, changed that, ran these, trippe
 Sessions are ordered by when they were last active. The latest is open; earlier ones are folded until you click them. Hover a row for the full command, the rule and why it fired, and the ring number and hash.
 
 </div>
-<div class="tr-shot"><img src="../media/graph.gif" alt="The sidebar graph filling in, then hover cards"></div>
+<div class="tr-shot tr-shot--narrow"><img src="../media/graph.gif" alt="The sidebar graph filling in, then hover cards"></div>
 </div>
 
 ## Insights: phase bars and friction diagnosis
 
-<div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints"></div>
+<div class="tr-split" markdown>
+<div markdown>
 
-`treering insights` (or tab `5` in `treering ui`, or **Insights** in the sidebar) breaks each request's tool calls into a stacked bar (`read`, `edit`, `run`, `fail`, `other`) and attaches deterministic friction tags with hints. No LLM is consulted.
+`treering insights` in a terminal, tab `5` in `treering ui`, or the **Insights** view in the sidebar. Each request is broken down into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`) and tagged with deterministic friction causes and hints. No LLM is consulted.
 
 | Tag | When |
 |---|---|
@@ -62,6 +63,12 @@ Sessions are ordered by when they were last active. The latest is open; earlier 
 | `no verification` | files were edited with 0 shell/test runs |
 | `failure loop` | 3+ failed calls, or 2+ failures in a row making up ≥35% of the request |
 | `switched after friction` | model switched right after a request with friction, repeated failures or ≥$1 spend |
+
+</div>
+<div class="tr-shot tr-shot--narrow"><img src="../media/insights-sidebar.gif" alt="The sidebar Insights view filling in with phase bars and friction badges, then hover cards with hints"></div>
+</div>
+
+<div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints"></div>
 
 ## Sidebar for Cursor and VS Code
 

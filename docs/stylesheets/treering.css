@@ -145,6 +145,11 @@
   align-self: start;
 }
 
+.tr-shot--narrow {
+  max-width: 21rem;
+  justify-self: center;
+}
+
 .tr-note {
   padding: 0.9rem 1.1rem;
   border-left: 3px solid var(--tr-heart);

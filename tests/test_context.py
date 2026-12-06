@@ -195,8 +195,35 @@ def test_mid_session_skill_edit_adds_request_badge_and_splits_version_spend(tmp_
     skill_md.write_text("v1 instructions\n")
     ask_and_run("first request on v1", "u1", 250_000)
 
+    run_hook(
+        {
+            "agent": "grok-build",
+            "session_id": "same-session",
+            "cwd": str(project),
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(skill_md)},
+            "tool_use_id": "u1s",
+        },
+        log,
+        home=str(home),
+    )
+
     skill_md.write_text("v2 tightened instructions\n")
     ask_and_run("second request on v2", "u2", 50_000)
+    run_hook(
+        {
+            "agent": "grok-build",
+            "session_id": "same-session",
+            "cwd": str(project),
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(skill_md)},
+            "tool_use_id": "u2s",
+        },
+        log,
+        home=str(home),
+    )
 
     rings = RingLog(log).rings()
     (graph_sess,) = graph_data(rings, days=0, newest_first=False)
@@ -209,6 +236,7 @@ def test_mid_session_skill_edit_adds_request_badge_and_splits_version_spend(tmp_
     ins_sessions = insights_data(rings, days=0)
     stats = version_stats(ins_sessions)
     entry = next(e for e in stats if e["kind"] == "skill" and e["name"] == "review-pr")
+    assert entry["attribution"] == "invoked"
     assert [v["version"] for v in entry["versions"]] == ["v2", "v1"]
     assert all(v["requests"] == 1 for v in entry["versions"])
     v2_row, v1_row = entry["versions"]
@@ -217,3 +245,112 @@ def test_mid_session_skill_edit_adds_request_badge_and_splits_version_spend(tmp_
     g_rows = build_screen(rings, 130, 30, state=UiState(tab="graph"))
     g_text = "\n".join("".join(seg[1] for seg in row) for row in g_rows)
     assert "↻ review-pr v1→v2" in g_text
+
+
+def test_attribution_separates_always_on_and_invoked_skills_rules_and_mcp(tmp_path):
+    project = tmp_path / "proj"
+    home = tmp_path / "home"
+    (project / ".cursor" / "rules").mkdir(parents=True)
+    (project / ".agents" / "skills" / "used-skill").mkdir(parents=True)
+    (project / ".agents" / "skills" / "unused-skill").mkdir(parents=True)
+    (project / ".agents" / "skills" / "slash-skill").mkdir(parents=True)
+    home.mkdir(parents=True)
+
+    (project / "CLAUDE.md").write_text("# always harness\n")
+    (project / ".cursor" / "rules" / "always-rule.mdc").write_text(
+        "---\ndescription: global\nalwaysApply: true\n---\nAlways follow style.\n"
+    )
+    (project / ".cursor" / "rules" / "lazy-rule.mdc").write_text(
+        "---\ndescription: only on demand\nalwaysApply: false\n---\nOptional rule.\n"
+    )
+    used_skill = project / ".agents" / "skills" / "used-skill" / "SKILL.md"
+    used_skill.write_text("v1 skill body\n")
+    (project / ".agents" / "skills" / "unused-skill" / "SKILL.md").write_text("never called\n")
+    (project / ".agents" / "skills" / "slash-skill" / "SKILL.md").write_text("invoked by slash\n")
+    (project / ".mcp.json").write_text(json.dumps({"mcpServers": {"github": {}, "slack": {}}}))
+
+    log = tmp_path / "rings.jsonl"
+
+    def send_prompt(text: str) -> None:
+        run_hook(
+            {
+                "agent": "grok-build",
+                "session_id": "attr-1",
+                "cwd": str(project),
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": text,
+            },
+            log,
+            home=str(home),
+        )
+
+    def send_call(uid: str, tool: str, tool_input: dict, size: int = 80_000) -> None:
+        run_hook(
+            {
+                "agent": "grok-build",
+                "session_id": "attr-1",
+                "cwd": str(project),
+                "hook_event_name": "PreToolUse",
+                "tool_name": tool,
+                "tool_input": tool_input,
+                "tool_use_id": uid,
+            },
+            log,
+            home=str(home),
+        )
+        run_hook(
+            {
+                "agent": "grok-build",
+                "session_id": "attr-1",
+                "cwd": str(project),
+                "hook_event_name": "PostToolUse",
+                "tool_name": tool,
+                "tool_input": tool_input,
+                "tool_use_id": uid,
+                "tool_response": "x" * size,
+            },
+            log,
+            home=str(home),
+        )
+
+    send_prompt("req 1: read used-skill and call github mcp")
+    send_call("c1", "Read", {"file_path": str(used_skill)})
+    send_call("c2", "mcp__github__list_issues", {"repo": "treering"})
+
+    send_prompt("req 2: follow up without mcp, still carrying used-skill v1")
+    send_call("c3", "Read", {"file_path": "src/main.py"})
+
+    used_skill.write_text("v2 skill body\n")
+    send_prompt("req 3: skill edited to v2 on disk but not read yet")
+    send_call("c4", "Read", {"file_path": "src/other.py"})
+
+    send_prompt("req 4: run /slash-skill and read updated used-skill v2")
+    send_call("c5", "Read", {"file_path": str(used_skill)})
+
+    rings = RingLog(log).rings()
+    sessions = insights_data(rings, days=0, last=0)
+    stats = version_stats(sessions)
+    by_key = {(e["kind"], e["name"]): e for e in stats}
+
+    assert ("skill", "unused-skill") not in by_key
+    assert ("rule", "lazy-rule") not in by_key
+    assert ("mcp", "mcp (2)") not in by_key
+
+    assert by_key[("harness", "CLAUDE.md")]["attribution"] == "always"
+    assert by_key[("harness", "CLAUDE.md")]["versions"][0]["requests"] == 4
+
+    assert by_key[("rule", "always-rule")]["attribution"] == "always"
+    assert by_key[("rule", "always-rule")]["versions"][0]["requests"] == 4
+
+    used_entry = by_key[("skill", "used-skill")]
+    assert used_entry["attribution"] == "invoked"
+    ver_reqs = {v["version"]: v["requests"] for v in used_entry["versions"]}
+    assert ver_reqs == {"v1": 2, "v2": 1}
+
+    slash_entry = by_key[("skill", "slash-skill")]
+    assert slash_entry["attribution"] == "invoked"
+    assert slash_entry["versions"][0]["requests"] == 1
+
+    mcp_entry = by_key[("mcp", "github")]
+    assert mcp_entry["attribution"] == "invoked"
+    assert mcp_entry["versions"][0]["requests"] == 1

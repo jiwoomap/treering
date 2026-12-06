@@ -44,7 +44,7 @@ REQUESTS = [
         [("Bash", {"command": "git push -f origin main"}, {"exit_code": 0}, None)],
     ),
     (
-        "refactor the whole auth module",
+        "/auth-review refactor the whole auth module",
         6.40,
         640_000,
         [

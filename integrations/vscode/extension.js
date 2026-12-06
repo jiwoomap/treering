@@ -352,7 +352,10 @@ function versionsSection(versions) {
       const latest = idx === 0 && (entry.versions || []).length > 1 ? " latest" : "";
       return `<div class="vrow${latest}"><span class="vtag">${escapeHtml(v.version)}</span>${sha}<span class="vstat">${v.requests} req · ${cost} · ${v.avg_calls}/req${fric}</span>${delta}</div>`;
     });
-    return `<div class="vitem"><div class="vhead"><span class="${cls}"${open} title="${escapeHtml(titleTip)}">${icon} ${escapeHtml(entry.name)}</span><span class="vscope">${escapeHtml(entry.scope || entry.kind)}</span></div>${rows.join("")}</div>`;
+    const scopePart = entry.scope && entry.scope !== "call" ? entry.scope : "";
+    const attrPart = entry.attribution || "";
+    const scopeLabel = [scopePart, attrPart].filter(Boolean).join(" · ") || entry.kind;
+    return `<div class="vitem"><div class="vhead"><span class="${cls}"${open} title="${escapeHtml(titleTip)}">${icon} ${escapeHtml(entry.name)}</span><span class="vscope">${escapeHtml(scopeLabel)}</span></div>${rows.join("")}</div>`;
   });
   const lead = `<span class="lead">${CHEVRON}<span class="when">HARNESS &amp; SKILL VERSIONS</span></span>`;
   const chip = `<span class="chips"><span class="vcount">${versions.length} tracked</span></span>`;

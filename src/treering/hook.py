@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from treering.context import detect_item_from_call, snapshot_context
+from treering.context import detect_item_from_call, detect_items_from_prompt, snapshot_context
 from treering.cost import cursor_lineage, opencode_lineage
 from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
@@ -379,6 +379,12 @@ def run_hook(
                 )
                 if snap["items"] and snap["bundle_sha"] != last_sha:
                     payload["context"] = snap
+                if name == "UserPromptSubmit":
+                    prompt_refs = detect_items_from_prompt(
+                        str(event.get("prompt", "")), snap["items"]
+                    )
+                    if prompt_refs:
+                        payload["prompt_refs"] = prompt_refs
         if not _already_recorded(log, payload):
             log.append(**payload)
     return HookResult(stdout, 0)

@@ -44,6 +44,8 @@ RULE_BASENAMES = frozenset({"RULE.md"})
 READ_TOOLS = frozenset({"Read", "read", "View", "view"})
 SKILL_TOOLS = frozenset({"Skill", "skill"})
 MCP_RE = re.compile(r"^mcp__([^_][^_]*?)__")
+ALWAYS_APPLY_RE = re.compile(r"^\s*alwaysApply\s*:\s*true\b", re.IGNORECASE | re.MULTILINE)
+PROMPT_SKILL_RE = re.compile(r"(?:^|[\s(])[/\$]([A-Za-z0-9][A-Za-z0-9._-]{1,63})(?=$|[\s),.:;!?])")
 
 
 def _file_sha(path: Path) -> str:
@@ -56,6 +58,39 @@ def _file_sha(path: Path) -> str:
 
 def _text_sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+
+def _is_always_rule(path: Path) -> bool:
+    if "/.claude/rules/" in path.as_posix():
+        return True
+    try:
+        with path.open("rb") as f:
+            head = f.read(1024).decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    if not head.startswith("---"):
+        return False
+    end = head.find("\n---", 3)
+    if end == -1:
+        return False
+    return bool(ALWAYS_APPLY_RE.search(head[3:end]))
+
+
+def _is_item_always(item: dict[str, Any]) -> bool:
+    if isinstance(item.get("always"), bool):
+        return item["always"]
+    kind = str(item.get("kind") or "")
+    if kind == "harness":
+        return True
+    if kind == "rule":
+        raw_path = str(item.get("path") or "")
+        if "/.claude/rules/" in raw_path:
+            return True
+        if raw_path:
+            p = Path(raw_path)
+            if p.is_file():
+                return _is_always_rule(p)
+    return False
 
 
 def _mcp_servers(path: Path) -> list[str]:
@@ -79,6 +114,7 @@ def _add_file_item(
     name: str,
     path: Path,
     scope: str,
+    always: bool = False,
 ) -> None:
     if len(items) >= MAX_CONTEXT_ITEMS or not path.is_file():
         return
@@ -93,15 +129,16 @@ def _add_file_item(
     if not sha:
         return
     seen.add(key)
-    items.append(
-        {
-            "kind": kind,
-            "name": name,
-            "path": resolved,
-            "sha": sha,
-            "scope": scope,
-        }
-    )
+    entry: dict[str, Any] = {
+        "kind": kind,
+        "name": name,
+        "path": resolved,
+        "sha": sha,
+        "scope": scope,
+    }
+    if always:
+        entry["always"] = True
+    items.append(entry)
 
 
 def snapshot_context(
@@ -119,10 +156,20 @@ def snapshot_context(
     if root and root.is_dir():
         for rel in HARNESS_PROJECT_FILES:
             p = root / rel
-            _add_file_item(items, seen, kind="harness", name=rel, path=p, scope="project")
+            _add_file_item(
+                items, seen, kind="harness", name=rel, path=p, scope="project", always=True
+            )
         for pat in RULE_GLOBS:
             for p in sorted(root.glob(pat)):
-                _add_file_item(items, seen, kind="rule", name=p.stem, path=p, scope="project")
+                _add_file_item(
+                    items,
+                    seen,
+                    kind="rule",
+                    name=p.stem,
+                    path=p,
+                    scope="project",
+                    always=_is_always_rule(p),
+                )
         for pat in SKILL_GLOBS:
             for p in sorted(root.glob(pat)):
                 _add_file_item(
@@ -148,10 +195,20 @@ def snapshot_context(
     if home_dir.is_dir():
         for rel in HARNESS_USER_FILES:
             p = home_dir / rel
-            _add_file_item(items, seen, kind="harness", name=f"~/{rel}", path=p, scope="user")
+            _add_file_item(
+                items, seen, kind="harness", name=f"~/{rel}", path=p, scope="user", always=True
+            )
         for pat in RULE_GLOBS:
             for p in sorted(home_dir.glob(pat)):
-                _add_file_item(items, seen, kind="rule", name=p.stem, path=p, scope="user")
+                _add_file_item(
+                    items,
+                    seen,
+                    kind="rule",
+                    name=p.stem,
+                    path=p,
+                    scope="user",
+                    always=_is_always_rule(p),
+                )
         for pat in SKILL_GLOBS:
             for p in sorted(home_dir.glob(pat)):
                 _add_file_item(items, seen, kind="skill", name=p.parent.name, path=p, scope="user")
@@ -179,6 +236,38 @@ def snapshot_context(
         "rules": rules_count,
         "items": items,
     }
+
+
+def detect_items_from_prompt(
+    prompt: str,
+    snapshot_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not prompt or not snapshot_items:
+        return []
+    skills_by_name = {
+        str(i["name"]).lower(): i
+        for i in snapshot_items
+        if isinstance(i, dict) and i.get("kind") == "skill" and i.get("name")
+    }
+    if not skills_by_name:
+        return []
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for token in PROMPT_SKILL_RE.findall(prompt):
+        key = token.lower()
+        item = skills_by_name.get(key)
+        if item and key not in seen:
+            seen.add(key)
+            found.append(
+                {
+                    "kind": "skill",
+                    "name": str(item["name"]),
+                    "path": str(item.get("path") or ""),
+                    "sha": str(item.get("sha") or ""),
+                    "scope": str(item.get("scope") or ""),
+                }
+            )
+    return found
 
 
 def _resolve_path(raw: str, cwd: str | None) -> Path:
@@ -270,6 +359,18 @@ def _ring_ref_item(ring: Ring) -> dict[str, Any] | None:
     return detect_item_from_call(tool, fake_input, ring.payload.get("cwd"))
 
 
+def _ring_prompt_refs(
+    ring: Ring,
+    known: dict[tuple[str, str], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    refs = ring.payload.get("prompt_refs")
+    if isinstance(refs, list):
+        return [r for r in refs if isinstance(r, dict) and r.get("kind") and r.get("name")]
+    if ring.action == "prompt" and ring.payload.get("summary") and known:
+        return detect_items_from_prompt(str(ring.payload["summary"]), list(known.values()))
+    return []
+
+
 def build_version_registry(rings: list[Ring]) -> dict[tuple[str, str, str], str]:
     order: dict[tuple[str, str], list[str]] = defaultdict(list)
     for ring in rings:
@@ -280,6 +381,12 @@ def build_version_registry(rings: list[Ring]) -> dict[tuple[str, str, str], str]
             key = (str(item["kind"]), str(item["name"]))
             if sha not in order[key]:
                 order[key].append(sha)
+        for pref in ring.payload.get("prompt_refs") or ():
+            if isinstance(pref, dict) and pref.get("sha"):
+                key = (str(pref["kind"]), str(pref["name"]))
+                sha = str(pref["sha"])
+                if sha not in order[key]:
+                    order[key].append(sha)
         ref = _ring_ref_item(ring)
         if ref and ref.get("sha"):
             key = (str(ref["kind"]), str(ref["name"]))
@@ -316,6 +423,7 @@ def session_context(
                 version = registry.get((kind, name, sha), "v1" if sha else "")
                 key = (kind, name)
                 prev = by_key.get(key)
+                is_always = _is_item_always(raw) or bool((prev or {}).get("always"))
                 entry = {
                     "kind": kind,
                     "name": name,
@@ -323,11 +431,35 @@ def session_context(
                     "sha": sha or (prev or {}).get("sha", ""),
                     "version": version or (prev or {}).get("version", ""),
                     "scope": str(raw.get("scope") or (prev or {}).get("scope") or ""),
+                    "always": is_always,
+                    "attribution": "always" if is_always else "invoked",
                     "used": bool((prev or {}).get("used")),
                 }
                 if raw.get("servers"):
                     entry["servers"] = list(raw["servers"])
                 by_key[key] = entry
+
+        for pref in _ring_prompt_refs(ring, by_key):
+            kind = str(pref["kind"])
+            name = str(pref["name"])
+            sha = str(pref.get("sha") or "")
+            key = (kind, name)
+            prev = by_key.get(key)
+            final_sha = sha or (prev or {}).get("sha", "")
+            version = registry.get((kind, name, final_sha), (prev or {}).get("version", ""))
+            if not version and final_sha:
+                version = "v1"
+            by_key[key] = {
+                "kind": kind,
+                "name": name,
+                "path": str(pref.get("path") or (prev or {}).get("path") or ""),
+                "sha": final_sha,
+                "version": version,
+                "scope": str(pref.get("scope") or (prev or {}).get("scope") or ""),
+                "always": False,
+                "attribution": "invoked",
+                "used": True,
+            }
 
         ref = _ring_ref_item(ring)
         if ref:
@@ -340,6 +472,7 @@ def session_context(
             version = registry.get((kind, name, final_sha), (prev or {}).get("version", ""))
             if not version and final_sha:
                 version = "v1"
+            is_always = _is_item_always(ref) or bool((prev or {}).get("always"))
             by_key[key] = {
                 "kind": kind,
                 "name": name,
@@ -347,12 +480,19 @@ def session_context(
                 "sha": final_sha,
                 "version": version,
                 "scope": str(ref.get("scope") or (prev or {}).get("scope") or ""),
+                "always": is_always,
+                "attribution": "always" if is_always else "invoked",
                 "used": True,
             }
 
     kind_rank = {"harness": 0, "rule": 1, "skill": 2, "mcp": 3}
+    visible = [
+        item
+        for item in by_key.values()
+        if item.get("used") or (item.get("always") and item["kind"] != "mcp")
+    ]
     items = sorted(
-        by_key.values(),
+        visible,
         key=lambda i: (kind_rank.get(i["kind"], 9), not i["used"], i["name"]),
     )
     return {
@@ -377,6 +517,7 @@ def request_contexts(
         groups[-1].append(ring)
 
     active: dict[tuple[str, str], dict[str, Any]] = {}
+    carried_sha: dict[tuple[str, str], str] = {}
     had_snapshot = False
     out: list[dict[str, Any]] = []
 
@@ -384,7 +525,8 @@ def request_contexts(
         before = {k: dict(v) for k, v in active.items()}
         saw_snapshot_here = False
         changes: list[dict[str, Any]] = []
-        changed_keys: set[tuple[str, str]] = set()
+        invoked_here: set[tuple[str, str]] = set()
+        mcp_here: dict[tuple[str, str], dict[str, Any]] = {}
 
         for ring in group:
             ctx = ring.payload.get("context")
@@ -397,6 +539,7 @@ def request_contexts(
                     version = registry.get((kind, name, sha), "v1" if sha else "")
                     key = (kind, name)
                     prev = active.get(key)
+                    is_always = _is_item_always(raw) or bool((prev or {}).get("always"))
                     entry = {
                         "kind": kind,
                         "name": name,
@@ -404,17 +547,16 @@ def request_contexts(
                         "sha": sha or (prev or {}).get("sha", ""),
                         "version": version or (prev or {}).get("version", ""),
                         "scope": str(raw.get("scope") or (prev or {}).get("scope") or ""),
-                        "used": bool((prev or {}).get("used")),
+                        "always": is_always,
                     }
                     if raw.get("servers"):
                         entry["servers"] = list(raw["servers"])
                     active[key] = entry
 
-            ref = _ring_ref_item(ring)
-            if ref:
-                kind = str(ref["kind"])
-                name = str(ref["name"])
-                sha = str(ref.get("sha") or "")
+            for pref in _ring_prompt_refs(ring, active):
+                kind = str(pref["kind"])
+                name = str(pref["name"])
+                sha = str(pref.get("sha") or "")
                 key = (kind, name)
                 prev = active.get(key)
                 final_sha = sha or (prev or {}).get("sha", "")
@@ -424,12 +566,50 @@ def request_contexts(
                 active[key] = {
                     "kind": kind,
                     "name": name,
+                    "path": str(pref.get("path") or (prev or {}).get("path") or ""),
+                    "sha": final_sha,
+                    "version": version,
+                    "scope": str(pref.get("scope") or (prev or {}).get("scope") or ""),
+                    "always": False,
+                }
+                invoked_here.add(key)
+                carried_sha[key] = final_sha or "*"
+
+            ref = _ring_ref_item(ring)
+            if ref:
+                kind = str(ref["kind"])
+                name = str(ref["name"])
+                sha = str(ref.get("sha") or "")
+                key = (kind, name)
+                if kind == "mcp":
+                    mcp_here[key] = {
+                        "kind": "mcp",
+                        "name": name,
+                        "path": str(ref.get("path") or ""),
+                        "sha": sha,
+                        "version": registry.get((kind, name, sha), "v1" if sha else ""),
+                        "scope": str(ref.get("scope") or "call"),
+                        "always": False,
+                    }
+                    continue
+                prev = active.get(key)
+                final_sha = sha or (prev or {}).get("sha", "")
+                version = registry.get((kind, name, final_sha), (prev or {}).get("version", ""))
+                if not version and final_sha:
+                    version = "v1"
+                is_always = _is_item_always(ref) or bool((prev or {}).get("always"))
+                active[key] = {
+                    "kind": kind,
+                    "name": name,
                     "path": str(ref.get("path") or (prev or {}).get("path") or ""),
                     "sha": final_sha,
                     "version": version,
                     "scope": str(ref.get("scope") or (prev or {}).get("scope") or ""),
-                    "used": True,
+                    "always": is_always,
                 }
+                invoked_here.add(key)
+                if not is_always:
+                    carried_sha[key] = final_sha or "*"
 
         if had_snapshot or before:
             for key, cur in active.items():
@@ -438,7 +618,6 @@ def request_contexts(
                 if prev and prev.get("sha") and cur_sha and prev["sha"] != cur_sha:
                     old_v = prev.get("version") or "v1"
                     new_v = cur.get("version") or "v2"
-                    changed_keys.add(key)
                     changes.append(
                         {
                             "kind": cur["kind"],
@@ -454,7 +633,6 @@ def request_contexts(
                     )
                 elif not prev and saw_snapshot_here and had_snapshot and cur_sha:
                     new_v = cur.get("version") or "v1"
-                    changed_keys.add(key)
                     changes.append(
                         {
                             "kind": cur["kind"],
@@ -471,9 +649,61 @@ def request_contexts(
 
         if saw_snapshot_here:
             had_snapshot = True
+
+        req_items: list[dict[str, Any]] = []
+        for key, item in active.items():
+            is_always = _is_item_always(item)
+            if item["kind"] == "mcp":
+                req_items.append(
+                    {
+                        **item,
+                        "always": False,
+                        "attribution": "invoked",
+                        "attributed": False,
+                        "used": False,
+                    }
+                )
+            elif is_always:
+                req_items.append(
+                    {
+                        **item,
+                        "always": True,
+                        "attribution": "always",
+                        "attributed": True,
+                        "used": key in invoked_here,
+                    }
+                )
+            else:
+                cur_sha = item.get("sha") or ""
+                was_invoked = key in invoked_here
+                prev_used_sha = carried_sha.get(key)
+                carried = prev_used_sha is not None and (
+                    prev_used_sha == "*" or not cur_sha or prev_used_sha == cur_sha
+                )
+                attributed = was_invoked or carried
+                req_items.append(
+                    {
+                        **item,
+                        "always": False,
+                        "attribution": "invoked",
+                        "attributed": attributed,
+                        "used": attributed,
+                    }
+                )
+        for mitem in mcp_here.values():
+            req_items.append(
+                {
+                    **mitem,
+                    "always": False,
+                    "attribution": "invoked",
+                    "attributed": True,
+                    "used": True,
+                }
+            )
+
         kind_rank = {"harness": 0, "rule": 1, "skill": 2, "mcp": 3}
         changes.sort(key=lambda c: (kind_rank.get(c["kind"], 9), c["name"]))
-        out.append({"items": [dict(v) for v in active.values()], "changes": changes})
+        out.append({"items": req_items, "changes": changes})
     return out
 
 
@@ -534,6 +764,15 @@ def version_stats(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 name = str(item.get("name") or "")
                 if not kind or not name:
                     continue
+                is_always = _is_item_always(item)
+                is_attributed = (
+                    bool(item["attributed"])
+                    if "attributed" in item
+                    else (is_always or bool(item.get("used")))
+                )
+                if not is_attributed:
+                    continue
+                attribution = str(item.get("attribution") or ("always" if is_always else "invoked"))
                 sha = str(item.get("sha") or "")
                 version = str(item.get("version") or ("v1" if sha else "unversioned"))
                 vkey = f"{version}:{sha}"
@@ -544,7 +783,10 @@ def version_stats(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "name": name,
                         "path": str(item.get("path") or ""),
                         "scope": str(item.get("scope") or ""),
+                        "attribution": attribution,
                     }
+                elif meta[mkey].get("attribution") != "always" and attribution == "always":
+                    meta[mkey]["attribution"] = "always"
                 row = buckets[mkey].setdefault(
                     vkey,
                     {

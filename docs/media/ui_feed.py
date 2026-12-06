@@ -81,11 +81,11 @@ def main(log: Path, pause: float) -> None:
     )
     for idx, path in enumerate(
         (
+            ".agents/skills/auth-review/SKILL.md",
             "src/auth.py",
             "src/session.py",
             "src/middleware.py",
             "src/tokens.py",
-            "src/config.py",
             "tests/test_auth.py",
         ),
         1,
@@ -115,7 +115,10 @@ def main(log: Path, pause: float) -> None:
     _emit(
         log,
         cur2
-        | {"hook_event_name": "UserPromptSubmit", "prompt": "audit deploy script and run checks"},
+        | {
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "/auth-review audit deploy script and run checks",
+        },
         pause,
         home,
     )

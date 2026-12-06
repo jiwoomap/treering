@@ -27,11 +27,11 @@ REQUESTS = [
         "claude-sonnet-4-6@default",
         "skill v1: broad instructions\n",
         [
+            ("Read", {"file_path": ".agents/skills/auth-review/SKILL.md"}, "ok", None),
             ("Read", {"file_path": "src/auth.py"}, "ok", None),
             ("Read", {"file_path": "src/session.py"}, "ok", None),
             ("Read", {"file_path": "src/tokens.py"}, "ok", None),
             ("Read", {"file_path": "src/middleware.py"}, "ok", None),
-            ("Read", {"file_path": "src/config.py"}, "ok", None),
             ("Read", {"file_path": "tests/test_auth.py"}, "ok", None),
         ],
     ),
@@ -52,7 +52,7 @@ REQUESTS = [
         ],
     ),
     (
-        "fix token expiry edge case",
+        "/auth-review fix token expiry edge case",
         0.38,
         "claude-sonnet-4-6@default",
         "skill v2: explicit auth paths and pytest command\n",

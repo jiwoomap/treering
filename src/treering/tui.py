@@ -550,13 +550,15 @@ def _build_insights_items(
             for entry in versions[:6]:
                 icon = _HARNESS_ICONS.get(entry["kind"], "·")
                 style = _HARNESS_STYLE.get(entry["kind"], "lane0")
+                attr = entry.get("attribution") or ""
                 for v_idx, ver in enumerate(entry["versions"]):
-                    sha = f" #{ver['sha']}" if ver.get("sha") else ""
+                    sha = f" #{ver['sha'][:6]}" if ver.get("sha") else ""
+                    attr_txt = f" · {attr}" if attr and v_idx == 0 else ""
                     left_v: list[Token] = [
                         ("  ", "dim"),
                         (f"{icon} {entry['name']} ", style if v_idx == 0 else "dim"),
                         (f"{ver['version']}", "ok" if v_idx == 0 else "lane0"),
-                        (sha, "dim"),
+                        (f"{sha}{attr_txt}", "dim"),
                     ]
                     cost = ver.get("cost_text") or f"{ver['calls']} calls"
                     avg = f" ({ver['avg_cost_text']}/req)" if ver.get("avg_cost_text") else ""
@@ -888,8 +890,8 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
     elif item.kind == "versions_header":
         lines.append([("HARNESS & SKILL VERSIONS", "lane0")])
         add_wrapped(
-            "Content-addressed versions tracked automatically whenever a harness, rule, or skill "
-            "file changes.",
+            "Always-on harnesses and rules score all active requests; skills and MCP servers score "
+            "only requests where they were invoked.",
             "dim",
         )
 
@@ -897,9 +899,21 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
         entry = data["entry"]
         ver = data["version"]
         icon = _HARNESS_ICONS.get(entry["kind"], "·")
+        attr = entry.get("attribution") or "always"
         lines.append([(f"{icon} {entry['name']} · {ver['version']}", "head")])
-        if ver.get("sha"):
-            lines.append([(f"content sha: #{ver['sha']} · {entry.get('scope', '')}", "dim")])
+        meta_parts = [
+            p
+            for p in (f"#{ver['sha']}" if ver.get("sha") else "", entry.get("scope", ""), attr)
+            if p
+        ]
+        if meta_parts:
+            lines.append([(" · ".join(meta_parts), "dim")])
+        attr_note = (
+            "always-on: scored across all active requests"
+            if attr == "always"
+            else "invoked: scored only on requests that used it"
+        )
+        add_wrapped(attr_note, "dim")
         if entry.get("path"):
             add_wrapped(str(entry["path"]), "lane0")
         lines.append([(f"sessions: {ver['sessions']} · requests: {ver['requests']}", "text")])

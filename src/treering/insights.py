@@ -388,7 +388,9 @@ def _render_versions(versions: list[dict[str, Any]], color: bool) -> str:
     for entry in versions[:10]:
         icon = icons.get(entry["kind"], "·")
         title = osc8_link(f"{icon} {entry['name']}", entry.get("path", ""), color)
-        lines.append(f"  {title}")
+        attr = entry.get("attribution") or ""
+        attr_tag = f"  {_paint(attr, 'dim', color)}" if attr else ""
+        lines.append(f"  {title}{attr_tag}")
         for ver in entry["versions"]:
             sha = f" #{ver['sha']}" if ver.get("sha") else ""
             cost = f" · {ver['cost_text']}" if ver.get("cost_text") else ""

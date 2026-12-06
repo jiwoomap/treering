@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,10 @@ CURSOR_CLI_PATHS = (
     "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
     "~/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
 )
+# Where the Windows installers put each editor's command-line tool, relative to
+# %LOCALAPPDATA%\Programs (user install, the default) or %ProgramFiles% (system install).
+WINDOWS_VSCODE_CLI = ("Microsoft VS Code/bin/code.cmd",)
+WINDOWS_CURSOR_CLI = ("cursor/resources/app/bin/cursor.cmd",)
 CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension=".json" ContentType="application/json"/>
@@ -83,11 +88,21 @@ VSCODE_CLI_PATHS = (
 )
 
 
+def _windows_paths(relative: tuple[str, ...]) -> list[str]:
+    roots = []
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(os.environ["LOCALAPPDATA"]) / "Programs")
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        if os.environ.get(variable):
+            roots.append(Path(os.environ[variable]))
+    return [str(root / rel) for root in roots for rel in relative]
+
+
 def find_vscode_cli() -> str | None:
     found = shutil.which("code")
     if found:
         return found
-    for candidate in VSCODE_CLI_PATHS:
+    for candidate in (*VSCODE_CLI_PATHS, *_windows_paths(WINDOWS_VSCODE_CLI)):
         path = Path(candidate).expanduser()
         if path.exists():
             return str(path)
@@ -137,7 +152,7 @@ def find_cursor_cli() -> str | None:
     found = shutil.which("grok-build") or shutil.which("cursor")
     if found:
         return found
-    for candidate in CURSOR_CLI_PATHS:
+    for candidate in (*CURSOR_CLI_PATHS, *_windows_paths(WINDOWS_CURSOR_CLI)):
         path = Path(candidate).expanduser()
         if path.exists():
             return str(path)

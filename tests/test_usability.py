@@ -82,3 +82,21 @@ def test_opencode_sessions_are_named_opencode_even_when_they_arrive_as_claude_co
     assert [r.module for r in rings] == ["opencode", "claude-code"]
     assert [s["agent"] for s in summarize(rings, newest_first=False)] == ["opencode", "claude-code"]
     assert [s["agent"] for s in graph_data(rings)] == ["claude-code", "opencode"]
+
+
+def test_windows_streams_switch_to_utf8(monkeypatch):
+    import io
+
+    from treering import cli
+
+    streams = {
+        name: io.TextIOWrapper(io.BytesIO(), encoding="cp949")
+        for name in ("stdin", "stdout", "stderr")
+    }
+    for name, stream in streams.items():
+        monkeypatch.setattr(cli.sys, name, stream)
+    cli.use_utf8_streams(windows=True)
+    assert streams["stdin"].encoding == "utf-8-sig"
+    assert streams["stdout"].encoding == "utf-8"
+    print("⚠ 나이테")
+    cli.use_utf8_streams(windows=False)

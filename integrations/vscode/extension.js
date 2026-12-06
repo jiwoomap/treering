@@ -92,7 +92,17 @@ function loadGraph(file) {
 }
 
 function loadInsights(file) {
-  return runTreering(["insights", file, "--json", "--last", "8"]);
+  return runTreering(["insights", file, "--json", "--with-versions", "--last", "8"]);
+}
+
+async function openLocalFile(filePath) {
+  if (!filePath || !vscode.Uri || !vscode.workspace || !vscode.window) return;
+  try {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
+    await vscode.window.showTextDocument(doc, { preview: true });
+  } catch {
+    return;
+  }
 }
 
 function runTreering(args) {
@@ -269,6 +279,96 @@ const LEGEND = `<div class="legend">
 <span><i class="dot sub"></i>subagent</span><span><b class="wastemark">↯</b>waste</span>
 <span><b class="costmark">$</b>cost</span></div>`;
 
+const HARNESS_ICONS = { harness: "⚙", rule: "§", skill: "★", mcp: "◈" };
+
+function harnessStrip(ctx) {
+  const items = (ctx && ctx.items) || [];
+  if (!items.length) return "";
+  const pills = items.slice(0, 8).map((item) => {
+    const icon = HARNESS_ICONS[item.kind] || "·";
+    const ver = item.version ? `<b>${escapeHtml(item.version)}</b>` : "";
+    const meta = [
+      item.kind,
+      item.scope,
+      item.version ? `${item.version}${item.sha ? ` #${item.sha}` : ""}` : "",
+      item.used ? "used in session" : "loaded",
+      item.servers && item.servers.length ? item.servers.join(", ") : "",
+      item.path || "",
+      item.path ? "click to open" : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const cls = `hpill k-${escapeHtml(item.kind)}${item.used ? " used" : ""}${item.path ? " link" : ""}`;
+    const open = item.path ? ` data-open="${escapeHtml(item.path)}"` : "";
+    return `<span class="${cls}"${open} title="${escapeHtml(meta)}">${icon} ${escapeHtml(item.name)}${ver ? ` ${ver}` : ""}</span>`;
+  });
+  const more = items.length > 8 ? `<span class="hpill">+${items.length - 8}</span>` : "";
+  return `<div class="hstrip">${pills.join("")}${more}</div>`;
+}
+
+function versionsSection(versions) {
+  if (!versions || !versions.length) return "";
+  const cards = versions.slice(0, 6).map((entry) => {
+    const icon = HARNESS_ICONS[entry.kind] || "·";
+    const open = entry.path ? ` data-open="${escapeHtml(entry.path)}"` : "";
+    const titleTip = entry.path ? `${entry.path}\nclick to open` : entry.name;
+    const cls = entry.path ? "vname link" : "vname";
+    const rows = (entry.versions || []).map((v, idx) => {
+      const sha = v.sha ? `<span class="vsha">#${escapeHtml(v.sha)}</span>` : "";
+      const cost = v.cost_text
+        ? `${escapeHtml(v.cost_text)}${v.avg_cost_text ? ` (${escapeHtml(v.avg_cost_text)}/req)` : ""}`
+        : `${v.calls} calls`;
+      const fric = v.friction_reqs ? ` · ⚡ ${v.friction_reqs}/${v.requests}` : " · ✓ 0 friction";
+      let delta = "";
+      if (v.cost_delta_pct !== null && v.cost_delta_pct !== undefined) {
+        const down = v.cost_delta_pct < 0;
+        const arrow = down ? "↓" : "↑";
+        delta = `<span class="vdelta ${down ? "good" : "bad"}">${arrow}${Math.abs(v.cost_delta_pct)}%</span>`;
+      }
+      const latest = idx === 0 && (entry.versions || []).length > 1 ? " latest" : "";
+      return `<div class="vrow${latest}"><span class="vtag">${escapeHtml(v.version)}</span>${sha}<span class="vstat">${v.requests} req · ${cost} · ${v.avg_calls}/req${fric}</span>${delta}</div>`;
+    });
+    return `<div class="vitem"><div class="vhead"><span class="${cls}"${open} title="${escapeHtml(titleTip)}">${icon} ${escapeHtml(entry.name)}</span><span class="vscope">${escapeHtml(entry.scope || entry.kind)}</span></div>${rows.join("")}</div>`;
+  });
+  const lead = `<span class="lead">${CHEVRON}<span class="when">HARNESS &amp; SKILL VERSIONS</span></span>`;
+  const chip = `<span class="chips"><span class="vcount">${versions.length} tracked</span></span>`;
+  return `<details class="sess vcard" data-id="ins:versions" open><summary class="session">${lead}${chip}</summary>${cards.join("")}</details>`;
+}
+
+const HARNESS_CSS = `
+.hstrip { display: flex; flex-wrap: wrap; gap: 4px 5px; padding: 2px 10px 6px 14px; }
+.hpill { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 8px;
+  font-size: 0.78em; color: var(--vscode-descriptionForeground, #b0b0b0);
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); }
+.hpill b { color: var(--vscode-foreground, #e8e8e8); font-weight: 600; }
+.hpill.k-harness { color: #7dcfff; border-color: rgba(125, 207, 255, 0.35); }
+.hpill.k-rule { color: #4d9cff; border-color: rgba(77, 156, 255, 0.35); }
+.hpill.k-skill { color: #e5c07b; border-color: rgba(229, 192, 123, 0.35); }
+.hpill.k-mcp { color: #c678dd; border-color: rgba(198, 120, 221, 0.35); }
+.hpill.used { background: rgba(229, 192, 123, 0.12); font-weight: 600; }
+.hpill.link, .vname.link { cursor: pointer; }
+.hpill.link:hover { filter: brightness(1.2); text-decoration: underline; }
+.vcard { border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 4px; margin-bottom: 4px; }
+.vcount { font-size: 0.82em; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.vitem { padding: 4px 10px 6px 14px; border-top: 1px solid rgba(255, 255, 255, 0.04); }
+.vhead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
+.vname { font-weight: 600; font-size: 0.88em; color: #7dcfff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vname.link:hover { text-decoration: underline; }
+.vscope { font-size: 0.76em; color: var(--vscode-descriptionForeground, #888); flex: none; }
+.vrow { display: flex; align-items: center; gap: 5px; padding: 2px 0; font-size: 0.8em; white-space: nowrap; }
+.vrow.latest { color: var(--vscode-foreground, #e8e8e8); }
+.vtag { flex: none; padding: 0 5px; border-radius: 6px; font-weight: 600;
+  color: #4d9cff; border: 1px solid rgba(77, 156, 255, 0.45); }
+.vrow.latest .vtag { color: #98c379; border-color: rgba(152, 195, 121, 0.55); }
+.vsha { flex: none; font-family: var(--vscode-editor-font-family, monospace); font-size: 0.9em;
+  color: var(--vscode-descriptionForeground, #888); }
+.vstat { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  color: var(--vscode-descriptionForeground, #b0b0b0); }
+.vdelta { flex: none; padding: 0 5px; border-radius: 6px; font-weight: 600; font-size: 0.92em; }
+.vdelta.good { color: #98c379; border: 1px solid rgba(152, 195, 121, 0.5); }
+.vdelta.bad { color: #e06c75; border: 1px solid rgba(224, 108, 117, 0.5); }
+`;
+
 function graphHtml(sessions, nonce) {
   const blocks = sessions.map((session, index) => {
     const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
@@ -298,7 +398,8 @@ function graphHtml(sessions, nonce) {
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
     const open = index === 0 ? " open" : "";
-    return `<details class="sess" data-id="${escapeHtml(session.run)}"${open}>${title}${breakdown}${rows.join("")}</details>`;
+    const harness = harnessStrip(session.context);
+    return `<details class="sess" data-id="${escapeHtml(session.run)}"${open}>${title}${breakdown}${harness}${rows.join("")}</details>`;
   });
   const body = blocks.length ? LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -381,6 +482,7 @@ details[open] > summary.session .chev { transform: rotate(90deg); }
 summary.session { padding: 8px 10px 6px 2px; border-radius: 4px; }
 summary.session:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.06)); }
 details.sess:not([open]) > summary.session .when { opacity: 0.75; }
+${HARNESS_CSS}
 </style></head><body>${body}${nonce ? `<script nonce="${nonce}">${REMEMBER_OPEN}</script>` : ""}</body></html>`;
 }
 
@@ -396,7 +498,14 @@ for (const block of document.querySelectorAll("details.sess")) {
     remembered[block.dataset.id] = block.open;
     api.setState(remembered);
   });
-}`;
+}
+document.addEventListener("click", (e) => {
+  const link = e.target.closest("[data-open]");
+  if (!link) return;
+  e.preventDefault();
+  e.stopPropagation();
+  api.postMessage({ type: "openFile", path: link.dataset.open });
+});`;
 
 function dayPrefix(ts) {
   const date = new Date(ts);
@@ -445,8 +554,10 @@ function insightsTip(req) {
   return lines.length ? `<div class="tip">${lines.join("")}</div>` : "";
 }
 
-function insightsHtml(sessions, nonce) {
-  const blocks = (sessions || []).map((session, index) => {
+function insightsHtml(payload, nonce) {
+  const sessions = Array.isArray(payload) ? payload : (payload && payload.sessions) || [];
+  const versions = Array.isArray(payload) ? [] : (payload && payload.versions) || [];
+  const blocks = sessions.map((session, index) => {
     const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
     const fEntries = Object.entries(session.friction_counts || {});
     const fChip = fEntries.length
@@ -456,6 +567,7 @@ function insightsHtml(sessions, nonce) {
     const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
+    const harness = harnessStrip(session.context);
     const reqs = (session.requests || []).map((req) => {
       const prompt = req.prompt ? `&ldquo;${escapeHtml(req.prompt)}&rdquo;` : "(earlier request, not recorded)";
       const swap = req.switched && req.main_model ? `<span class="swap">⇄ ${escapeHtml(req.main_model)}</span>` : "";
@@ -483,9 +595,10 @@ function insightsHtml(sessions, nonce) {
       </div>`;
     });
     const open = index === 0 ? " open" : "";
-    return `<details class="sess" data-id="ins:${escapeHtml(session.run)}"${open}>${title}${reqs.join("")}</details>`;
+    return `<details class="sess" data-id="ins:${escapeHtml(session.run)}"${open}>${title}${harness}${reqs.join("")}</details>`;
   });
-  const body = blocks.length ? INSIGHTS_LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
+  const vBlock = versionsSection(versions);
+  const body = blocks.length ? INSIGHTS_LEGEND + vBlock + blocks.join("") : '<p class="empty">No sessions yet.</p>';
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';${nonce ? ` script-src 'nonce-${nonce}';` : ""}">
 <style>
@@ -538,24 +651,28 @@ details[open] > summary.session .chev { transform: rotate(90deg); }
 .tip .ask { color: ${LEVEL_COLORS.ask}; }
 .tip .deny { color: ${LEVEL_COLORS.deny}; }
 .empty { padding: 8px 12px; color: var(--vscode-descriptionForeground, #9d9d9d); }
+${HARNESS_CSS}
 </style></head><body>${body}${nonce ? `<script nonce="${nonce}">${REMEMBER_OPEN}</script>` : ""}</body></html>`;
 }
 
 class InsightsViewProvider {
   constructor() {
-    this.sessions = [];
+    this.payload = { sessions: [], versions: [] };
     this.view = null;
   }
 
   resolveWebviewView(view) {
     this.view = view;
     view.webview.options = { enableScripts: true };
-    view.webview.html = insightsHtml(this.sessions, freshNonce());
+    view.webview.onDidReceiveMessage((msg) => {
+      if (msg && msg.type === "openFile") openLocalFile(msg.path);
+    });
+    view.webview.html = insightsHtml(this.payload, freshNonce());
   }
 
-  update(sessions) {
-    this.sessions = sessions;
-    if (this.view) this.view.webview.html = insightsHtml(sessions, freshNonce());
+  update(payload) {
+    this.payload = payload || { sessions: [], versions: [] };
+    if (this.view) this.view.webview.html = insightsHtml(this.payload, freshNonce());
   }
 }
 
@@ -568,6 +685,9 @@ class GraphViewProvider {
   resolveWebviewView(view) {
     this.view = view;
     view.webview.options = { enableScripts: true };
+    view.webview.onDidReceiveMessage((msg) => {
+      if (msg && msg.type === "openFile") openLocalFile(msg.path);
+    });
     view.webview.html = graphHtml(this.sessions, freshNonce());
   }
 

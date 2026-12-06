@@ -179,9 +179,9 @@ claude-code session a1b2  (19:22-19:30)  🔒 sealed
 │ ● Bash     git push -f origin main                    ⚠ force-push (would ask)  ✓
 ```
 
-### Insights: call mix and friction diagnosis
+### Insights: call mix, friction diagnosis, and harness/skill versions
 
-When a request took too long or missed the mark, `treering insights` (or the **Insights** tab in `treering ui` and the sidebar) breaks each request's tool calls into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`) and flags deterministic friction patterns — no LLM is used:
+When a request took too long or missed the mark, `treering insights` (or the **Insights** tab in `treering ui` and the sidebar) breaks each request's tool calls into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), flags deterministic friction patterns, and tracks **content-addressed versions (`v1`, `v2`, … + `#sha`)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`) so you can compare spend, call count, and friction rate before and after editing a skill or rule — with **clickable links** straight to each file (in the Cursor sidebar, OSC 8 terminal links in the CLI, and `o` in `treering ui`). No LLM is used:
 
 ![treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/insights.png)
 
@@ -204,7 +204,7 @@ The same views as an activity-bar panel, updated while the agent works:
 </p>
 
 - **Graph**: the tree above, drawn with lanes and coloured dots, newest request on top. Sessions are ordered by when they were last active; the latest is open and earlier ones (another agent, an older conversation) are folded until you click them. A request row ends with `↯ N` (how many waste signals) and its cost; the call that caused the waste carries an orange badge (`↯ same call ×3`, `↯ 180 KB output`). Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, why it counts as waste, whether it succeeded, and the ring number and hash.
-- **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`) and friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`) with hover tooltips explaining what triggered each tag and how to tighten the prompt.
+- **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`), friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`), and a **Harness & Skill Versions** table comparing spend and friction across automatic `v1` / `v2` revisions of your `CLAUDE.md`, rules, and `SKILL.md` files — click any pill or file name to open it directly in Cursor.
 - **Summary**: sessions, then requests, then what was read, edited, run and flagged.
 - **Flagged** and **Live**: the flagged calls only, and every call, newest first.
 - The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.

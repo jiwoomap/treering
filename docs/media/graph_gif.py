@@ -129,25 +129,49 @@ def _five(call: tuple) -> tuple:
     return call if len(call) == 5 else (*call, None)
 
 
-def _agent_store(db: Path, starts: list[int]) -> None:
-    db.parent.mkdir(parents=True)
+def _agent_store(db: Path, starts: list[int], progress: list[float]) -> None:
+    db.parent.mkdir(parents=True, exist_ok=True)
+    if db.exists():
+        db.unlink()
     connection = sqlite3.connect(db)
     connection.execute(
         "create table message (id text, session_id text, time_created integer, "
         "time_updated integer, data text)"
     )
-    for index, (start, (_prompt, usd, context, _calls)) in enumerate(
-        zip(starts, REQUESTS, strict=True)
+    for index, (start, ratio, (_prompt, usd, context, _calls)) in enumerate(
+        zip(starts, progress, REQUESTS, strict=False)
     ):
+        if ratio <= 0:
+            continue
         tokens = {"input": 2, "output": 500, "cache": {"read": context, "write": 100}}
         model = "claude-opus-4-8@default" if index < 2 else "claude-fable-5-2@default"
-        data = json.dumps({"role": "assistant", "cost": usd, "tokens": tokens, "modelID": model})
+        data = json.dumps(
+            {"role": "assistant", "cost": round(usd * ratio, 2), "tokens": tokens, "modelID": model}
+        )
         connection.execute(
             "insert into message values (?, ?, ?, ?, ?)",
             (f"m{index}", SESSION, start + 1, start + 1, data),
         )
     connection.commit()
     connection.close()
+
+
+def _progress(slice_rings: list) -> list[float]:
+    ratios: list[float] = []
+    req_idx = -1
+    calls_seen = 0
+    for ring in slice_rings:
+        if ring.action == "prompt":
+            if req_idx >= 0:
+                ratios.append(1.0)
+            req_idx += 1
+            calls_seen = 0
+        elif ring.action.startswith("result:") and req_idx >= 0:
+            calls_seen += 1
+    if req_idx >= 0:
+        total = max(len(REQUESTS[req_idx][3]), 1)
+        ratios.append(min(calls_seen / total, 1.0))
+    return ratios
 
 
 def main() -> None:
@@ -163,12 +187,13 @@ def main() -> None:
     starts = [
         int(datetime.fromisoformat(r.ts).timestamp() * 1000) for r in rings if r.action == "prompt"
     ]
-    _agent_store(cost.opencode_db(), starts)
 
     frames, durations = [], []
     for index, count in enumerate(stages):
+        slice_rings = rings[:count]
+        _agent_store(cost.opencode_db(), starts, _progress(slice_rings))
         data = work / f"s{index:03}.json"
-        data.write_text(json.dumps(graph_data(rings[:count], days=0)))
+        data.write_text(json.dumps(graph_data(slice_rings, days=0)))
         frames.append({"json": str(data), "hover": None})
         durations.append(STEP_SECONDS)
     durations[-1] = 1.6

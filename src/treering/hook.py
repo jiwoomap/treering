@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from treering.context import detect_item_from_call, snapshot_context
 from treering.cost import cursor_lineage, opencode_lineage
 from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
@@ -207,6 +208,18 @@ def _succeeded(response: Any) -> bool | None:
     return None
 
 
+def _last_bundle_sha(log: RingLog, run_id: Any) -> str | None:
+    if not run_id:
+        return None
+    for ring in reversed(log.rings()[-ADOPTION_WINDOW:]):
+        if ring.run_id != run_id:
+            continue
+        ctx = ring.payload.get("context")
+        if isinstance(ctx, dict) and ctx.get("bundle_sha"):
+            return str(ctx["bundle_sha"])
+    return None
+
+
 def _already_recorded(log: RingLog, payload: dict[str, Any]) -> bool:
     recent = log.rings()[-DEDUPE_WINDOW:]
     same = [r for r in recent if r.action == payload["action"] and r.run_id == payload.get(RUN_ID)]
@@ -298,6 +311,9 @@ def run_hook(
     if name == "PreToolUse":
         decision, reason = _decide(summary, deny or [], ask or [])
         payload["action"] = f"tool:{tool}"
+        ref = detect_item_from_call(tool, tool_input, event.get("cwd"))
+        if ref:
+            payload["harness_ref"] = ref
         if decision != "deny" and rules:
             verdict = evaluate(
                 tool,
@@ -351,6 +367,18 @@ def run_hook(
         log = RingLog(log_path)
         if cursor and not payload.get("child_run"):
             _adopt_by_parent(log, payload)
+        if name in ("UserPromptSubmit", "PreToolUse"):
+            last_sha = _last_bundle_sha(log, payload.get(RUN_ID))
+            if name == "UserPromptSubmit" or last_sha is None:
+                snap = snapshot_context(
+                    event.get("cwd"),
+                    home=home,
+                    agent=payload["module"],
+                    observe=observe,
+                    rules_count=len(rules),
+                )
+                if snap["items"] and snap["bundle_sha"] != last_sha:
+                    payload["context"] = snap
         if not _already_recorded(log, payload):
             log.append(**payload)
     return HookResult(stdout, 0)

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import locale
+import shutil
+import subprocess
+import sys
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
@@ -10,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from treering.context import version_stats
 from treering.graph import graph_data
 from treering.insights import PHASES, _bar_cells, insights_data
 from treering.policy import DEFAULT_RULES
@@ -28,10 +32,12 @@ TABS = (
 )
 MIN_SPLIT_WIDTH = 90
 MIN_LEFT_WIDTH = 44
-KEYS_HELP = "1-5 views  ↑↓/jk move  Enter fold  f flagged  i inspector  a all  q quit   ● live"
+KEYS_HELP = "1-5 views  ↑↓/jk move  Enter fold  o open  f flagged  i inspector  q quit   ● live"
 _WHY = {rule.id: rule.why for rule in DEFAULT_RULES}
 _PHASE_STYLE = {"read": "lane0", "edit": "ok", "run": "ask", "fail": "deny", "other": "lane1"}
 _PHASE_GLYPH = {"read": "█", "edit": "█", "run": "█", "fail": "█", "other": "█"}
+_HARNESS_ICONS = {"harness": "⚙", "rule": "§", "skill": "★", "mcp": "◈"}
+_HARNESS_STYLE = {"harness": "lane0", "rule": "lane0", "skill": "ask", "mcp": "lane1"}
 
 
 @dataclass
@@ -274,6 +280,10 @@ def _build_graph_items(
                     parts.append((f" {model['text']}", "text"))
             items.append(RowItem("modelrow", parts, data={"session": session}))
 
+        h_row = _harness_row(session)
+        if h_row is not None:
+            items.append(h_row)
+
         for node in session.get("nodes", []):
             kind = node["kind"]
             if kind == "request":
@@ -487,6 +497,24 @@ def _build_flagged_items(flagged: list[Ring]) -> list[RowItem]:
     return items
 
 
+def _harness_row(session: dict[str, Any]) -> RowItem | None:
+    ctx = session.get("context") or {}
+    h_items = ctx.get("items") or []
+    if not h_items:
+        return None
+    parts: list[Token] = [("   ", "dim")]
+    for idx, item in enumerate(h_items[:6]):
+        if idx:
+            parts.append(("  ", "dim"))
+        icon = _HARNESS_ICONS.get(item.get("kind", ""), "·")
+        style = _HARNESS_STYLE.get(item.get("kind", ""), "dim")
+        ver = f" {item['version']}" if item.get("version") else ""
+        parts.append((f"{icon} {item['name']}{ver}", style))
+    if len(h_items) > 6:
+        parts.append((f"  +{len(h_items) - 6}", "dim"))
+    return RowItem("harness", parts, data={"context": ctx, "session": session})
+
+
 def _build_insights_items(
     sessions: list[dict[str, Any]],
     state: UiState,
@@ -496,6 +524,50 @@ def _build_insights_items(
         return [RowItem("empty", [("  No sessions recorded yet.", "dim")])]
     auto_open = _auto_open_sessions(sessions, body_height)
     items: list[RowItem] = []
+
+    versions = version_stats(sessions)
+    if versions:
+        v_open = state.open_sessions.get("__versions__", True)
+        v_arrow = "▾ " if v_open else "▸ "
+        items.append(
+            RowItem(
+                "versions_header",
+                [(v_arrow, "lane0"), ("HARNESS & SKILL VERSIONS", "head" if v_open else "dim")],
+                [(f"{len(versions)} tracked", "dim")],
+                data={"versions": versions},
+                toggle_key=("session", "__versions__"),
+            )
+        )
+        if v_open:
+            for entry in versions[:6]:
+                icon = _HARNESS_ICONS.get(entry["kind"], "·")
+                style = _HARNESS_STYLE.get(entry["kind"], "lane0")
+                for v_idx, ver in enumerate(entry["versions"]):
+                    sha = f" #{ver['sha']}" if ver.get("sha") else ""
+                    left_v: list[Token] = [
+                        ("  ", "dim"),
+                        (f"{icon} {entry['name']} ", style if v_idx == 0 else "dim"),
+                        (f"{ver['version']}", "ok" if v_idx == 0 else "lane0"),
+                        (sha, "dim"),
+                    ]
+                    cost = ver.get("cost_text") or f"{ver['calls']} calls"
+                    avg = f" ({ver['avg_cost_text']}/req)" if ver.get("avg_cost_text") else ""
+                    right_v: list[Token] = [
+                        (f"{ver['requests']} req · {cost}{avg}", "text"),
+                        (f" · ⚡ {ver['friction_reqs']}", "ask" if ver["friction_reqs"] else "ok"),
+                    ]
+                    delta = ver.get("cost_delta_pct")
+                    if delta is not None:
+                        arrow_d = "↓" if delta < 0 else "↑"
+                        right_v.append((f" {arrow_d}{abs(delta)}%", "ok" if delta < 0 else "deny"))
+                    items.append(
+                        RowItem(
+                            "version_entry",
+                            left_v,
+                            right_v,
+                            data={"entry": entry, "version": ver},
+                        )
+                    )
 
     for idx, session in enumerate(sessions):
         run_key = str(session.get("run") or idx)
@@ -521,6 +593,10 @@ def _build_insights_items(
         )
         if not is_open:
             continue
+
+        h_row = _harness_row(session)
+        if h_row is not None:
+            items.append(h_row)
 
         for req in session.get("requests") or []:
             prompt = f'"{req["prompt"]}"' if req.get("prompt") else NO_PROMPT
@@ -772,6 +848,60 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
         else:
             lines.append([("✓ no friction signals detected", "ok")])
 
+    elif item.kind == "harness":
+        ctx = data["context"]
+        lines.append([("ACTIVE HARNESS & SKILLS", "lane0")])
+        if ctx.get("mode"):
+            lines.append([(f"mode: {ctx['mode']} · bundle #{ctx.get('bundle_sha', '')}", "dim")])
+        for entry in ctx.get("items") or []:
+            icon = _HARNESS_ICONS.get(entry.get("kind", ""), "·")
+            style = _HARNESS_STYLE.get(entry.get("kind", ""), "text")
+            ver = f" {entry['version']}" if entry.get("version") else ""
+            sha = f" #{entry['sha']}" if entry.get("sha") else ""
+            used_tag = " · used" if entry.get("used") else ""
+            add_wrapped(f"{icon} {entry['name']}{ver}{sha}{used_tag}", style)
+            if entry.get("path"):
+                add_wrapped(str(entry["path"]), "dim", prefix="  ")
+        lines.append([("press o to open first file", "dim")])
+
+    elif item.kind == "versions_header":
+        lines.append([("HARNESS & SKILL VERSIONS", "lane0")])
+        add_wrapped(
+            "Content-addressed versions tracked automatically whenever a harness, rule, or skill "
+            "file changes.",
+            "dim",
+        )
+
+    elif item.kind == "version_entry":
+        entry = data["entry"]
+        ver = data["version"]
+        icon = _HARNESS_ICONS.get(entry["kind"], "·")
+        lines.append([(f"{icon} {entry['name']} · {ver['version']}", "head")])
+        if ver.get("sha"):
+            lines.append([(f"content sha: #{ver['sha']} · {entry.get('scope', '')}", "dim")])
+        if entry.get("path"):
+            add_wrapped(str(entry["path"]), "lane0")
+        lines.append([(f"sessions: {ver['sessions']} · requests: {ver['requests']}", "text")])
+        if ver.get("cost_text"):
+            avg = f" ({ver['avg_cost_text']}/req)" if ver.get("avg_cost_text") else ""
+            lines.append([(f"spend: {ver['cost_text']}{avg}", "ask")])
+        lines.append(
+            [(f"avg calls/req: {ver['avg_calls']} · friction: {ver['friction_reqs']}", "text")]
+        )
+        if ver.get("cost_delta_pct") is not None:
+            pct = ver["cost_delta_pct"]
+            arrow_d = "↓" if pct < 0 else "↑"
+            lines.append(
+                [
+                    (
+                        f"vs previous version: {arrow_d}{abs(pct)}% cost/req",
+                        "ok" if pct < 0 else "deny",
+                    )
+                ]
+            )
+        if entry.get("path"):
+            lines.append([("press o to open file", "dim")])
+
     elif item.kind in ("flagged_call", "live_call"):
         ring: Ring = data["ring"]
         lines.append([(f"{_tool(ring)} · {_local_clock(ring.ts)} · {agent_of(ring)}", "lane0")])
@@ -1003,6 +1133,37 @@ def _build_layout(
     return cleaned, items, selected_screen_y, split, body_start_y
 
 
+def _item_file_path(item: RowItem) -> str:
+    data = item.data
+    if item.kind == "version_entry":
+        return str((data.get("entry") or {}).get("path") or "")
+    if item.kind == "harness":
+        for entry in (data.get("context") or {}).get("items") or []:
+            if entry.get("path"):
+                return str(entry["path"])
+    return ""
+
+
+def _open_file(path: str) -> None:
+    if not path or not Path(path).exists():
+        return
+    opener = (
+        shutil.which("cursor")
+        or shutil.which("code")
+        or ("open" if sys.platform == "darwin" else shutil.which("xdg-open"))
+    )
+    if not opener:
+        return
+    try:
+        subprocess.Popen(
+            [opener, path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return
+
+
 def build_screen(
     rings: list[Ring],
     width: int,
@@ -1222,6 +1383,11 @@ def run(path: Path, poll: float = 0.5) -> None:
                 state.switch_tab("live")
             elif key == ord("5"):
                 state.switch_tab("insights")
+            elif key in (ord("o"), ord("O")):
+                if items and 0 <= state.cursor < len(items):
+                    target = _item_file_path(items[state.cursor])
+                    if target:
+                        _open_file(target)
             elif key in (ord("f"), ord("F")):
                 state.switch_tab("graph" if state.tab == "flagged" else "flagged")
             elif key in (9, curses.KEY_RIGHT, ord("l")):

@@ -48,12 +48,12 @@ Sessions are ordered by when they were last active. The latest is open; earlier 
 <div class="tr-shot tr-shot--narrow"><img src="../media/graph.gif" alt="The sidebar graph filling in, then hover cards"></div>
 </div>
 
-## Insights: phase bars and friction diagnosis
+## Insights: phase bars, friction diagnosis, and skill versions
 
 <div class="tr-split" markdown>
 <div markdown>
 
-`treering insights` in a terminal, tab `5` in `treering ui`, or the **Insights** view in the sidebar. Each request is broken down into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`) and tagged with deterministic friction causes and hints. No LLM is consulted.
+`treering insights` in a terminal, tab `5` in `treering ui`, or the **Insights** view in the sidebar. Each request is broken down into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), tagged with deterministic friction causes and hints, and paired with **automatic content-hash versions (`v1`, `v2`, …)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`) so you can compare cost/request and friction before and after editing a skill. Click any pill or version title in the Cursor sidebar (or Cmd+Click OSC 8 links in the terminal, or press `o` in `treering ui`) to jump straight to that file. No LLM is consulted.
 
 | Tag | When |
 |---|---|

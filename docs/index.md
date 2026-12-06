@@ -93,13 +93,13 @@ $ treering summary
 <div class="tr-shot tr-shot--narrow"><img src="media/insights-sidebar.gif" alt="TreeRing Cursor sidebar Insights view: per-request phase breakdown bars, friction diagnosis badges and hover cards with hints"></div>
 <div markdown>
 
-### Insights & friction diagnosis
+### Insights & skill version tracking
 
-See *why* a request stalled or looped, straight from the ring log with deterministic rules:
+See *why* a request stalled — and whether editing a skill or harness actually lowered cost and friction:
 
+- **Harness & skill versioning (`v1`, `v2`, …)**: automatic content-hash revisions for `CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, and MCP configs, with cost/request deltas (`↓62%`) and **clickable file links**
 - **Phase breakdown bars** per request (`read`, `edit`, `run`, `fail`, `other`)
-- **Friction tags** (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`)
-- **Actionable hints** in the sidebar hover cards and terminal Inspector
+- **Friction tags** (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`) with actionable hints
 
 Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the Cursor sidebar.
 

@@ -6,6 +6,7 @@ from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from treering.context import build_version_registry, format_context_line, session_context
 from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_session
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import RUN_ID, TS, Ring
@@ -224,12 +225,15 @@ def summarize(
     last: int = 3,
     newest_first: bool = True,
 ) -> list[dict[str, Any]]:
+    registry = build_version_registry(rings)
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff and (run is None or r.run_id == run)]
     rings = with_stored_requests(rings)
 
     results: dict[tuple[Any, ...], deque[Ring]] = defaultdict(deque)
+    by_run_rings: dict[str | None, list[Ring]] = defaultdict(list)
     for ring in rings:
+        by_run_rings[ring.run_id].append(ring)
         if ring.action.startswith("result:"):
             results[_result_key(ring)].append(ring)
 
@@ -292,6 +296,7 @@ def summarize(
             request["lines"] = [list(line) for line in request_lines(request)]
             del request["marks"]
         session["cost_text"] = money(session["cost"])
+        session["context"] = session_context(by_run_rings[session["run"]], registry)
     ordered = sorted(sessions.values(), key=lambda s: s["end"])
     shown = ordered[-last:] if last else ordered
     for session in shown:
@@ -381,6 +386,9 @@ def render_summary(sessions: list[dict[str, Any]]) -> str:
         )
         if len(models) > 1:
             out.append(f"   models   {session['models_text']}")
+        ctx_line = format_context_line(session.get("context"))
+        if ctx_line:
+            out.append(f"   harness  {ctx_line}")
         for request in session["requests"]:
             prompt = f'"{request["prompt"]}"' if request["prompt"] else NO_PROMPT
             took = _minutes(request["start"], request["end"])

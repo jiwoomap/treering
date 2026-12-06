@@ -43,11 +43,11 @@ treering protect       # OS append-only 속성으로 로그 삭제·덮어쓰기
 treering report        # 주간 요약: 워크스페이스 외부 읽기, 플래그된 호출, 비용, 낭비
 treering summary       # 요청별 요약: 읽은 파일, 수정, 실행 명령, 서브에이전트, 모델, 비용
 treering graph         # 세션별 Git 스타일 트리 (서브에이전트 갈래, 모델 전환 ⇄, 낭비 ↯, 봉인 상태)
-treering insights      # 요청별 호출 구성 바차트 (read/edit/run/fail) 및 마찰 원인 진단
+treering insights      # 요청별 호출 구성 바차트, 마찰 원인 진단, 하네스·스킬 버전(v1/v2)별 비용 비교
 treering ui            # 풀스크린 터미널 대시보드 (Graph / Summary / Flagged / Live / Insights + 실시간 Inspector)
 ```
 
-Cursor에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph**, **Insights**, **Summary**, **Flagged**, **Live**)를 실시간으로 볼 수 있고, 터미널 환경(Claude Code·opencode 포함)에서는 `treering ui`로 동일한 그래프·인사이트·인스펙터를 바로 확인할 수 있습니다.
+Cursor에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph**, **Insights**, **Summary**, **Flagged**, **Live**)를 실시간으로 볼 수 있으며, `CLAUDE.md` · `.cursor/rules/*.mdc` · `SKILL.md` · MCP 구성의 **자동 콘텐츠 해시 버전(`v1`, `v2`, …)** 별 비용·마찰 비교와 파일 클릭 바로가기까지 지원합니다. 터미널 환경(Claude Code·opencode 포함)에서는 `treering ui`(`o` 키로 파일 열기)와 CLI의 클릭 가능한 터미널 링크(OSC 8)로 동일하게 확인할 수 있습니다.
 
 <div class="tr-split" markdown>
 <div class="tr-shot tr-shot--narrow"><img src="../media/insights-sidebar.gif" alt="Cursor 사이드바 Insights 뷰: 요청별 호출 구성 바차트, 마찰 진단 배지 및 호버 힌트 카드"></div>

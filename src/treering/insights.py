@@ -7,6 +7,7 @@ from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from treering.context import format_context_line, osc8_link, version_stats
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import Ring
 from treering.summary import (
@@ -354,6 +355,7 @@ def insights_data(
                 "cost_text": session["cost_text"],
                 "model": session.get("model", ""),
                 "models": session.get("models", []),
+                "context": session.get("context") or {},
                 "phases": session_phases,
                 "pct": s_pct,
                 "friction_counts": dict(friction_counts.most_common()),
@@ -362,6 +364,45 @@ def insights_data(
             }
         )
     return out[::-1] if newest_first else out
+
+
+def versions_data(
+    rings: list[Ring],
+    days: int = 7,
+    run: str | None = None,
+    last: int = 0,
+) -> list[dict[str, Any]]:
+    sessions = insights_data(rings, days=days, run=run, last=last, newest_first=False)
+    return version_stats(sessions)
+
+
+def _render_versions(versions: list[dict[str, Any]], color: bool) -> str:
+    if not versions:
+        return ""
+    icons = {"harness": "⚙", "rule": "§", "skill": "★", "mcp": "◈"}
+    lines = [
+        _paint("harness & skill versions", "head", color) if color else "harness & skill versions"
+    ]
+    for entry in versions[:10]:
+        icon = icons.get(entry["kind"], "·")
+        title = osc8_link(f"{icon} {entry['name']}", entry.get("path", ""), color)
+        lines.append(f"  {title}")
+        for ver in entry["versions"]:
+            sha = f" #{ver['sha']}" if ver.get("sha") else ""
+            cost = f" · {ver['cost_text']}" if ver.get("cost_text") else ""
+            avg = f" ({ver['avg_cost_text']}/req)" if ver.get("avg_cost_text") else ""
+            calls = f" · {ver['avg_calls']} calls/req" if ver.get("avg_calls") else ""
+            fric = f" · ⚡ {ver['friction_reqs']}/{ver['requests']} friction"
+            delta = ""
+            if ver.get("cost_delta_pct") is not None:
+                pct = ver["cost_delta_pct"]
+                arrow = "↓" if pct < 0 else "↑"
+                tone = "edit" if pct < 0 else "high"
+                delta = "  " + _paint(f"{arrow}{abs(pct)}% cost/req", tone, color)
+            lines.append(
+                f"    {ver['version']}{sha}  {ver['requests']} req{cost}{avg}{calls}{fric}{delta}"
+            )
+    return "\n".join(lines)
 
 
 def _render_bar(phases: dict[str, int], color: bool, width: int = BAR_WIDTH) -> str:
@@ -388,12 +429,18 @@ def render_insights(
     if not sessions:
         return "no sessions recorded in this window"
     blocks: list[str] = []
+    ver_block = _render_versions(version_stats(sessions), color)
+    if ver_block:
+        blocks.append(ver_block)
     for session in sessions:
         span = f"{_clock(session['start'])}-{_clock(session['end'])}"
         spent = f" · {session['cost_text']}" if session.get("cost_text") else ""
         mix = " · ".join(f"{k} {session['pct'][k]}%" for k in PHASES if session["phases"][k])
         mix_part = f" · {mix}" if mix else ""
         lines = [f"{session['agent']} session {session['run']} · {span}{spent}{mix_part}"]
+        ctx_line = format_context_line(session.get("context"), color)
+        if ctx_line:
+            lines.append("   " + _paint(ctx_line, "dim", color))
         if session["friction_counts"]:
             counts = " · ".join(f"{k} {n}" for k, n in session["friction_counts"].items())
             lines.append("   " + _paint(f"⚡ {counts}", "warn", color))

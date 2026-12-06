@@ -173,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
     ins.add_argument("--run", help="only this session id")
     ins.add_argument("--last", type=int, default=3, help="most recent sessions to show (0: all)")
     ins.add_argument("--json", action="store_true", help="machine-readable output")
+    ins.add_argument(
+        "--with-versions",
+        action="store_true",
+        help="include harness and skill version rollup in JSON output",
+    )
     ins.add_argument("--oldest-first", action="store_true", help="oldest at the top")
 
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
@@ -278,11 +283,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(sessions, indent=2) if args.json else render_summary(sessions))
             return 0
         if args.cmd == "insights":
+            from treering.context import version_stats
             from treering.insights import insights_data, render_insights
 
             scope = (RingLog(args.path).rings(), args.days, args.run, args.last)
             if args.json:
-                print(json.dumps(insights_data(*scope, not args.oldest_first), indent=2))
+                sessions = insights_data(*scope, not args.oldest_first)
+                if args.with_versions:
+                    out = {"sessions": sessions, "versions": version_stats(sessions)}
+                else:
+                    out = sessions
+                print(json.dumps(out, indent=2))
             else:
                 colour = sys.stdout.isatty()
                 print(render_insights(*scope, colour, not args.oldest_first))

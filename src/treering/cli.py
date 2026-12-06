@@ -120,10 +120,10 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--disable", action="append", default=[], help="rule id to switch off")
     h.add_argument("--observe", action="store_true", help="log what rules would do; block nothing")
 
-    i = sub.add_parser("init", help="attach the hook to Claude Code and opencode")
+    i = sub.add_parser("init", help="attach the hook to Claude Code, Grok Build and opencode")
     i.add_argument(
         "--agent",
-        choices=["auto", "claude", "opencode", "cursor", "all"],
+        choices=["auto", "claude", "opencode", "grok-build", "cursor", "all"],
         default="auto",
         help="which agent to attach to (default: every one found on this machine)",
     )
@@ -140,7 +140,9 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--observe", action="store_true", help=argparse.SUPPRESS)
     i.add_argument("--disable", action="append", default=[], help="rule id to switch off")
     i.add_argument("--remove", action="store_true", help="detach the hook again")
-    i.add_argument("--no-sidebar", action="store_true", help="skip the Cursor sidebar extension")
+    i.add_argument(
+        "--no-sidebar", action="store_true", help="skip the Grok Build sidebar extension"
+    )
 
     sub.add_parser("rules", help="list the default policy pack")
 
@@ -404,13 +406,13 @@ def _init(args: argparse.Namespace) -> int:
         sidebar=not args.no_sidebar,
         disable=args.disable,
     )
-    agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "cursor"]}.get(
+    agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "grok-build"]}.get(
         args.agent, [args.agent]
     )
     try:
         select_rules(args.disable)
         if not agents:
-            raise init.InitError("found no Claude Code, opencode or Cursor; pass --agent")
+            raise init.InitError("found no Claude Code, opencode or Grok Build; pass --agent")
         lines = init.run(plan, agents, remove=args.remove)
     except (init.InitError, ValueError) as e:
         print(f"treering init: {e}", file=sys.stderr)

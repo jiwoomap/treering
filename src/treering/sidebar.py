@@ -1,4 +1,4 @@
-"""Install the bundled sidebar extension into Cursor without Node or a marketplace."""
+"""Install the bundled sidebar extension into Grok Build without Node or a marketplace."""
 
 from __future__ import annotations
 
@@ -13,6 +13,10 @@ from xml.sax.saxutils import escape
 
 EXTENSION_ID = "jiwoomap.treering"
 CURSOR_CLI_PATHS = (
+    "/Applications/Grok Build.app/Contents/Resources/app/bin/grok-build",
+    "~/Applications/Grok Build.app/Contents/Resources/app/bin/grok-build",
+    "/Applications/Grok Build.app/Contents/Resources/app/bin/cursor",
+    "~/Applications/Grok Build.app/Contents/Resources/app/bin/cursor",
     "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
     "~/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
 )
@@ -73,7 +77,7 @@ def build_vsix(source: Path, dest: Path) -> Path:
 
 
 def find_cursor_cli() -> str | None:
-    found = shutil.which("cursor")
+    found = shutil.which("grok-build") or shutil.which("cursor")
     if found:
         return found
     for candidate in CURSOR_CLI_PATHS:
@@ -101,12 +105,16 @@ def install_sidebar() -> str:
         vsix = build_vsix(source, Path(tmp) / "treering-sidebar.vsix")
         outcome = _cursor(["--install-extension", str(vsix), "--force"])
     if outcome is None:
-        return "sidebar   skipped: Cursor's command-line tool was not found on this machine"
+        return "sidebar   skipped: Grok Build's command-line tool was not found on this machine"
     if outcome != "ok":
         return f"sidebar   not installed: {outcome}"
-    return "sidebar   installed in Cursor: reload the window, then click the ring icon on the left"
+    return (
+        "sidebar   installed in Grok Build: reload the window, then click the ring icon on the left"
+    )
 
 
 def remove_sidebar() -> str:
     outcome = _cursor(["--uninstall-extension", EXTENSION_ID])
-    return f"sidebar   {'removed from Cursor' if outcome == 'ok' else 'not found in Cursor'}"
+    return (
+        f"sidebar   {'removed from Grok Build' if outcome == 'ok' else 'not found in Grok Build'}"
+    )

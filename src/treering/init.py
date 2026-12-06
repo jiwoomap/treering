@@ -1,4 +1,4 @@
-"""`treering init`: attach the hook to Claude Code and opencode in one command."""
+"""`treering init`: attach the hook to Claude Code, Grok Build and opencode in one command."""
 
 from __future__ import annotations
 
@@ -238,8 +238,18 @@ def remove_cursor(path: Path) -> bool:
     return True
 
 
-INSTALLERS = {"claude": install_claude, "opencode": install_opencode, "cursor": install_cursor}
-REMOVERS = {"claude": remove_claude, "opencode": remove_opencode, "cursor": remove_cursor}
+INSTALLERS = {
+    "claude": install_claude,
+    "opencode": install_opencode,
+    "grok-build": install_cursor,
+    "cursor": install_cursor,
+}
+REMOVERS = {
+    "claude": remove_claude,
+    "opencode": remove_opencode,
+    "grok-build": remove_cursor,
+    "cursor": remove_cursor,
+}
 
 
 def detect_agents(home: Path) -> list[str]:
@@ -251,7 +261,7 @@ def detect_agents(home: Path) -> list[str]:
     if (config / "opencode").exists() or shutil.which("opencode"):
         found.append("opencode")
     if (home / ".cursor").exists() or find_cursor_cli():
-        found.append("cursor")
+        found.append("grok-build")
     return found
 
 
@@ -260,23 +270,26 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
     targets = {
         "claude": plan.claude_settings,
         "opencode": plan.opencode_plugin,
+        "grok-build": plan.cursor_hooks,
         "cursor": plan.cursor_hooks,
     }
     if remove:
         for agent in agents:
             removed = REMOVERS[agent](targets[agent])
+            label = "grok-build" if agent == "cursor" else agent
             lines.append(
-                f"{agent:<9} {'removed from' if removed else 'not found in'} {targets[agent]}"
+                f"{label:<10} {'removed from' if removed else 'not found in'} {targets[agent]}"
             )
-            if agent == "cursor" and plan.sidebar:
+            if agent in ("cursor", "grok-build") and plan.sidebar:
                 lines.append(remove_sidebar())
         return lines
 
     pre, post = hook_commands(plan)
     for agent in agents:
         INSTALLERS[agent](targets[agent], pre, post)
-        lines.append(f"{agent:<9} hook installed in {targets[agent]}")
-        if agent == "cursor" and plan.sidebar:
+        label = "grok-build" if agent == "cursor" else agent
+        lines.append(f"{label:<10} hook installed in {targets[agent]}")
+        if agent in ("cursor", "grok-build") and plan.sidebar:
             lines.append(install_sidebar())
     lines.append(f"log       {plan.log_path}")
     if key_file_for(plan.log_path).exists():

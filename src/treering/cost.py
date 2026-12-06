@@ -83,6 +83,8 @@ def opencode_turns(session_id: str | None, db: Path | None = None) -> list[dict[
 
 
 def cursor_db() -> Path:
+    if os.environ.get("TREERING_GROK_BUILD_DB"):
+        return Path(os.environ["TREERING_GROK_BUILD_DB"])
     if os.environ.get("TREERING_CURSOR_DB"):
         return Path(os.environ["TREERING_CURSOR_DB"])
     if sys.platform == "darwin":
@@ -91,6 +93,9 @@ def cursor_db() -> Path:
         base = Path(os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming"))
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
+    grok = base / "Grok Build" / "User" / "globalStorage" / "state.vscdb"
+    if grok.exists():
+        return grok
     return base / "Cursor" / "User" / "globalStorage" / "state.vscdb"
 
 

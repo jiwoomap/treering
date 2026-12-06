@@ -8,7 +8,7 @@
   "repository": { "type": "git", "url": "https://github.com/jiwoomap/treering" },
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other"],
-  "keywords": ["ai agent", "audit", "claude code", "cursor", "security"],
+  "keywords": ["ai agent", "audit", "claude code", "grok build", "security"],
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
   "contributes": {

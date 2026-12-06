@@ -1,6 +1,6 @@
 ---
 title: Get started
-description: Install TreeRing and attach it to Claude Code, Cursor and opencode in one command, then turn on sealing and protection yourself.
+description: Install TreeRing and attach it to Claude Code, Grok Build and opencode in one command, then turn on sealing and protection yourself.
 ---
 
 # Get started
@@ -29,15 +29,15 @@ treering init
 
     Attaching both ways is harmless: an event that arrives twice is recorded once.
 
-=== "Cursor"
+=== "Grok Build"
 
     Hooks are written to `~/.cursor/hooks.json`, and the TreeRing sidebar extension is installed for you. No marketplace and no Node are needed.
 
     1. Open the Command Palette and run **Developer: Reload Window**.
     2. Click the ring icon in the activity bar on the left. If it is not there, it is folded under the `…` at the end of the bar.
-    3. Ask Cursor's agent to do something. Rows appear as it works.
+    3. Ask Grok Build's agent to do something. Rows appear as it works.
 
-    If `init` prints `sidebar   skipped`, install Cursor's `cursor` shell command from the Command Palette (search for "Shell Command") and run `treering init` again.
+    If `init` prints `sidebar   skipped`, install Grok Build's shell command from the Command Palette (search for "Shell Command") and run `treering init` again.
 
 === "opencode"
 
@@ -47,10 +47,10 @@ Useful options:
 
 | Command | What it does |
 |---|---|
-| `treering init --agent cursor` | attach to one agent only |
+| `treering init --agent grok-build` | attach to one agent only |
 | `treering init --scope project` | this repository only |
 | `treering init --enforce` | let the rules deny and ask instead of only logging |
-| `treering init --no-sidebar` | skip the Cursor sidebar |
+| `treering init --no-sidebar` | skip the Grok Build sidebar |
 | `treering init --remove` | detach again, and uninstall the sidebar |
 
 ## 2. Look at what it recorded

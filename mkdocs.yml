@@ -2,7 +2,7 @@ site_name: TreeRing
 site_description: >-
   TreeRing records what your coding agent actually did: every tool call and request
   in a tamper-evident log, read back as a summary, a git-style graph and a sidebar,
-  with waste and cost per request. For Claude Code, Cursor and opencode.
+  with waste and cost per request. For Claude Code, Grok Build and opencode.
 site_url: https://jiwoomap.github.io/treering/
 site_author: jiwoomap
 repo_url: https://github.com/jiwoomap/treering

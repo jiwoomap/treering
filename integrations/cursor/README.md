@@ -1,4 +1,4 @@
-# TreeRing for Cursor
+# TreeRing for Grok Build
 
 Reverse-engineer what your coding agent did. This plugin adds `preToolUse`,
 `postToolUse`, `postToolUseFailure`, `beforeSubmitPrompt`, `subagentStart`, and
@@ -49,8 +49,8 @@ treering verify    # later, also yourself: asks for the passphrase and checks ev
 
 To let the rule pack deny or ask (`treering rules` lists it) and install the
 TreeRing activity-bar sidebar (**Graph**, **Insights**, **Summary**, **Flagged**,
-**Live**), attach through the CLI: `treering init --agent cursor --enforce`.
-Cursor does not enforce `ask` from hooks, so a rule that wants a human blocks
+**Live**), attach through the CLI: `treering init --agent grok-build --enforce`.
+Grok Build does not enforce `ask` from hooks, so a rule that wants a human blocks
 the call there.
 
 License: Apache-2.0.

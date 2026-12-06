@@ -87,7 +87,7 @@ for (const frame of JSON.parse(fs.readFileSync(process.argv[3]))) {
 def _setup_workspace(work: Path) -> tuple[Path, Path, Path]:
     project = work / "app"
     home = work / "home"
-    skill_dir = project / ".cursor" / "skills" / "auth-review"
+    skill_dir = project / ".agents" / "skills" / "auth-review"
     skill_dir.mkdir(parents=True)
     home.mkdir(parents=True)
     (project / "CLAUDE.md").write_text("# Project harness\nRun pytest -q after edits.\n")

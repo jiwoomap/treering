@@ -1,6 +1,6 @@
 ---
 title: What you can look at
-description: The TreeRing views - report, summary, graph, the Cursor and VS Code sidebar and the live terminal dashboard - and how waste and cost are shown.
+description: The TreeRing views - report, summary, graph, the Grok Build and VS Code sidebar and the live terminal dashboard - and how waste and cost are shown.
 ---
 
 # What you can look at
@@ -54,7 +54,7 @@ Sessions are ordered by when they were last active. The latest is open; earlier 
 <div class="tr-split" markdown>
 <div markdown>
 
-`treering insights` in a terminal, tab `5` in `treering ui`, or the **Insights** view in the sidebar. Each request is broken down into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), tagged with deterministic friction causes and hints, and paired with **automatic content-hash versions (`v1`, `v2`, …)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`) so you can compare cost/request and friction before and after editing a skill. Click any pill or version title in the Cursor sidebar (or Cmd+Click OSC 8 links in the terminal, or press `o` in `treering ui`) to jump straight to that file. No LLM is consulted.
+`treering insights` in a terminal, tab `5` in `treering ui`, or the **Insights** view in the sidebar. Each request is broken down into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), tagged with deterministic friction causes and hints, and paired with **automatic content-hash versions (`v1`, `v2`, …)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`) so you can compare cost/request and friction before and after editing a skill. Click any pill or version title in the Grok Build sidebar (or Cmd+Click OSC 8 links in the terminal, or press `o` in `treering ui`) to jump straight to that file. No LLM is consulted.
 
 | Tag | When |
 |---|---|
@@ -71,9 +71,9 @@ Sessions are ordered by when they were last active. The latest is open; earlier 
 
 <div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints"></div>
 
-## Sidebar for Cursor and VS Code
+## Sidebar for Grok Build and VS Code
 
-Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Cursor. For VS Code, build it from `integrations/vscode` in the repository.
+Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Grok Build. For VS Code, build it from `integrations/vscode` in the repository.
 
 ## Live dashboard
 
@@ -106,7 +106,7 @@ Tokens are spent on what goes into the conversation. These signals point at the 
 Each request and session carries a dollar figure.
 
 - **opencode**: exact. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request.
-- **Claude Code and Cursor**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Estimates under $0.05 are not shown.
+- **Claude Code and Grok Build**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Estimates under $0.05 are not shown.
 
 The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
 
@@ -118,4 +118,4 @@ When the agent reports which model it used, TreeRing keeps it and splits the cos
 - **request**: a `model` line when a request used more than one model, and a `⇄ model` marker on the request where the model changed from the one before.
 - **subagent**: the branch label carries the model the subagent ran on and what it cost, so a cheap helper model is not mixed up with the main one.
 
-opencode gives exact figures per model from its own store. Cursor reports the model on each hook event, so its split is an estimate. Claude Code's hooks do not report the model, so nothing is shown there.
+opencode gives exact figures per model from its own store. Grok Build reports the model on each hook event, so its split is an estimate. Claude Code's hooks do not report the model, so nothing is shown there.

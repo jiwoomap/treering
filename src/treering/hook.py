@@ -157,7 +157,7 @@ def _adopt_by_parent(log: RingLog, payload: dict[str, Any]) -> None:
 def _from_cursor(event: dict[str, Any]) -> dict[str, Any]:
     child = _child_conversation(event)
     return event | {
-        "agent": "cursor",
+        "agent": "grok-build",
         "hook_event_name": CURSOR_EVENTS[event["hook_event_name"]],
         "session_id": (
             event.get("parent_conversation_id")
@@ -281,7 +281,7 @@ def run_hook(
             top = lineage[0] if lineage else (opencode_lineage(parent) or (parent, ""))[0]
             title = str(event.get("agent_type") or (lineage or ("", ""))[1])
             lineage = (top, title)
-    elif payload["module"] == "cursor":
+    elif payload["module"] in ("cursor", "grok-build"):
         if event.get("child_run"):
             if name == "UserPromptSubmit":
                 return HookResult(json.dumps({"continue": True}), 0)

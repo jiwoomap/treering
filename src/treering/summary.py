@@ -33,6 +33,8 @@ COMMAND_WIDTH = 40
 def agent_of(ring: Ring) -> str:
     if ring.module == "claude-code" and str(ring.run_id or "").startswith("ses_"):
         return "opencode"
+    if ring.module == "cursor":
+        return "grok-build"
     return ring.module
 
 

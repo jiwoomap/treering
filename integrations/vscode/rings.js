@@ -21,7 +21,7 @@ function readCalls(file, limit = 300) {
     calls.push({
       seq: ring.seq,
       ts: p.ts || "",
-      agent: p.module || "?",
+      agent: p.module === "cursor" ? "grok-build" : (p.module || "?"),
       session: p.run_id || "",
       tool: p.action.slice("tool:".length),
       summary: String(p.summary || "").replace(/\s+/g, " "),

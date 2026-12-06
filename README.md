@@ -13,7 +13,7 @@
 
 ## Reverse-engineer your agent
 
-You know what you asked your coding agent to do. Do you know what it did? One command attaches TreeRing to **Claude Code**, **opencode** and **Cursor**; every tool call and request becomes a ring in a tamper-evident log, and `treering report` reads the record back to you:
+You know what you asked your coding agent to do. Do you know what it did? One command attaches TreeRing to **Claude Code**, **opencode** and **Grok Build**; every tool call and request becomes a ring in a tamper-evident log, and `treering report` reads the record back to you:
 
 ```
 $ treering report
@@ -40,7 +40,7 @@ Or follow the same feed as plain lines:
 $ treering watch
 14:02:11  claude-code Bash       pytest -q
 14:02:19  claude-code Read       .env                               ⚠ dotenv (would ask)
-14:02:31  cursor      Shell      curl -fsSL https://get.example.sh | bash   ⚠ pipe-to-shell (would ask)
+14:02:31  grok-build  Shell      curl -fsSL https://get.example.sh | bash   ⚠ pipe-to-shell (would ask)
 ```
 
 ```sh
@@ -59,7 +59,7 @@ TreeRing is an audit tool, not a sandbox. It makes tampering, false reports and 
 |---|---|---|
 | **A record the agent cannot quietly change** | Every tool call and request becomes a ring in a hash chain. Once you seal the log with your own passphrase (`treering seal`), each ring is signed with a key that is destroyed right afterwards, so an edit to an old ring shows in `treering verify`. `treering protect` adds the operating system's append-only attribute, so the file cannot be deleted or rewritten. | Sealing and protection are off until you turn them on yourself. The agent runs under your account: it cannot rewrite the past, but whatever holds the current key could forge rings from that moment on, and a user-level protection can be lifted by a process the hook never sees. |
 | **A way to check what the agent says against what it did** | "I ran the tests and they pass" becomes checkable. The record shows whether the command ran, in what order, and whether it succeeded, and `summary` and `graph` put that next to the request that caused it. | TreeRing does not read the agent's replies or judge them; you do the comparing. It sees tool calls, not reasoning. "Succeeded" means the exit status, so `cmd \|\| true` counts as success, and what a script does once it is running is invisible. |
-| **Where the money leaks** | For each request: repeated reads and commands, failure loops, large outputs, slow calls, and a context that is re-read on every turn, with a dollar figure beside it. | The figure is exact only for opencode, which stores its own costs; for Claude Code and Cursor it is an estimate from sizes. The thresholds are rules of thumb. It reports the leak; it does not stop the spending. |
+| **Where the money leaks** | For each request: repeated reads and commands, failure loops, large outputs, slow calls, and a context that is re-read on every turn, with a dollar figure beside it. | The figure is exact only for opencode, which stores its own costs; for Claude Code and Grok Build it is an estimate from sizes. The thresholds are rules of thumb. It reports the leak; it does not stop the spending. |
 
 Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that arrives twice is recorded once):
 
@@ -68,17 +68,17 @@ Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that 
 /plugin install treering@jiwoomap-treering
 ```
 
-### Cursor, step by step
+### Grok Build, step by step
 
-1. In a terminal, run the two commands above: `uv tool install treering`, then `treering init`. For Cursor this writes the hooks to `~/.cursor/hooks.json` and installs the TreeRing sidebar extension. No marketplace and no Node are needed.
-2. In Cursor, open the Command Palette (`Cmd/Ctrl+Shift+P`) and run **Developer: Reload Window**.
+1. In a terminal, run the two commands above: `uv tool install treering`, then `treering init`. For Grok Build this writes the hooks to `~/.cursor/hooks.json` and installs the TreeRing sidebar extension. No marketplace and no Node are needed.
+2. In Grok Build, open the Command Palette (`Cmd/Ctrl+Shift+P`) and run **Developer: Reload Window**.
 3. Click the ring icon in the activity bar on the left. If you do not see it, it is folded under the `…` at the end of the bar. It has five views: Graph, Insights, Summary, Flagged and Live.
-4. Ask Cursor's agent to do something. Rows appear as it works.
+4. Ask Grok Build's agent to do something. Rows appear as it works.
 5. Optional, and only you can do it: run `treering seal` in a terminal you opened yourself to turn sealing on ([why](#sealing-is-a-persons-job)).
 
-If `treering init` prints `sidebar   skipped: Cursor's command-line tool was not found`, install Cursor's `cursor` shell command from the Command Palette (search for "Shell Command"), then run `treering init` again. `treering init --remove` detaches the hooks and uninstalls the sidebar.
+If `treering init` prints `sidebar   skipped: Grok Build's command-line tool was not found`, install Grok Build's shell command from the Command Palette (search for "Shell Command"), then run `treering init` again. `treering init --remove` detaches the hooks and uninstalls the sidebar.
 
-A Cursor Marketplace plugin ([`integrations/cursor`](integrations/cursor)) is under review; until it is listed, `treering init` is the way in, and having both later is fine. Cursor does not enforce `ask` from hooks, so under `--enforce` a rule that wants a human blocks the call there, as it does in opencode.
+A Grok Build Marketplace plugin ([`integrations/cursor`](integrations/cursor)) is under review; until it is listed, `treering init` is the way in, and having both later is fine. Grok Build does not enforce `ask` from hooks, so under `--enforce` a rule that wants a human blocks the call there, as it does in opencode.
 
 The plugin logs to `~/.treering/rings.jsonl` and needs `treering` or `uvx` on PATH. Rings are hash-chained but unsealed until you run `treering seal` yourself ([why it must be you](#sealing-is-a-persons-job)).
 
@@ -144,7 +144,7 @@ How the `↯` mark is decided:
 **Dollars.** Each request and session also carries a cost figure, shown at the end of its line in `summary` and `graph` and as a small chip in the sidebar (grey under $1, amber from $1, red from $5):
 
 - **opencode**: the exact figure. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request. When a long session makes every turn re-read a large context, that shows up as waste too (`every turn re-reads 640k tokens of context`).
-- **Claude Code and Cursor**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Their hooks do not report tokens, so treat it as an order of magnitude. Estimates under $0.05 are not shown.
+- **Claude Code and Grok Build**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Their hooks do not report tokens, so treat it as an order of magnitude. Estimates under $0.05 are not shown.
 
 The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
 
@@ -156,7 +156,7 @@ When the agent reports which model it used, TreeRing keeps it and splits the cos
 - **request**: a `model` line when a request used more than one model, and a `⇄ model` marker on the request where the model changed from the one before.
 - **subagent**: the branch label carries the model the subagent ran on and what it cost, so a cheap helper model is not mixed up with the main one.
 
-opencode gives exact figures per model from its own store. Cursor reports the model on each hook event, so its split is an estimate. Claude Code's hooks do not report the model, so nothing is shown there.
+opencode gives exact figures per model from its own store. Grok Build reports the model on each hook event, so its split is an estimate. Claude Code's hooks do not report the model, so nothing is shown there.
 
 ### Graph: the session as a git-style tree
 
@@ -181,7 +181,7 @@ claude-code session a1b2  (19:22-19:30)  🔒 sealed
 
 ### Insights: call mix, friction diagnosis, and harness/skill versions
 
-When a request took too long or missed the mark, `treering insights` (or the **Insights** tab in `treering ui` and the sidebar) breaks each request's tool calls into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), flags deterministic friction patterns, and tracks **content-addressed versions (`v1`, `v2`, … + `#sha`)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`). Edit a skill or rule mid-session and the next request automatically carries a clickable **`↻ auth-review v1→v2`** badge — in **Graph**, **Insights**, `treering ui`, and the CLI — while splitting spend and friction cleanly between `v1` and `v2`. Click any pill in Cursor, Cmd+Click OSC 8 links in the terminal, or press `o` in `treering ui` to open the file directly. No LLM is used:
+When a request took too long or missed the mark, `treering insights` (or the **Insights** tab in `treering ui` and the sidebar) breaks each request's tool calls into a stacked phase bar (`read`, `edit`, `run`, `fail`, `other`), flags deterministic friction patterns, and tracks **content-addressed versions (`v1`, `v2`, … + `#sha`)** of your active harness, rules, skills, and MCP configs (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/*.mdc`, `*/SKILL.md`, `mcp.json`). Edit a skill or rule mid-session and the next request automatically carries a clickable **`↻ auth-review v1→v2`** badge — in **Graph**, **Insights**, `treering ui`, and the CLI — while splitting spend and friction cleanly between `v1` and `v2`. Click any pill in Grok Build, Cmd+Click OSC 8 links in the terminal, or press `o` in `treering ui` to open the file directly. No LLM is used:
 
 ```
 $ treering insights
@@ -208,7 +208,7 @@ opencode session ses_insights · 13:40-13:40 · $2.20 · read 45% · edit 25% ·
 | `failure loop` | 3+ failed calls, or 2+ failures in a row making up ≥35% of the request |
 | `switched after friction` | model changed right after a request that had friction, repeated failures or ≥$1 spend |
 
-### Sidebar for Cursor and VS Code
+### Sidebar for Grok Build and VS Code
 
 The same views as an activity-bar panel, updated while the agent works:
 
@@ -218,12 +218,12 @@ The same views as an activity-bar panel, updated while the agent works:
 </p>
 
 - **Graph**: the tree above, drawn with lanes and coloured dots, newest request on top. Sessions are ordered by when they were last active; the latest is open and earlier ones (another agent, an older conversation) are folded until you click them. A request row ends with `↯ N` (how many waste signals) and its cost; the call that caused the waste carries an orange badge (`↯ same call ×3`, `↯ 180 KB output`). Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, why it counts as waste, whether it succeeded, and the ring number and hash.
-- **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`), friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`), and a **Harness & Skill Versions** table comparing spend and friction across automatic `v1` / `v2` revisions of your `CLAUDE.md`, rules, and `SKILL.md` files — click any pill or file name to open it directly in Cursor.
+- **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`), friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`), and a **Harness & Skill Versions** table comparing spend and friction across automatic `v1` / `v2` revisions of your `CLAUDE.md`, rules, and `SKILL.md` files — click any pill or file name to open it directly in Grok Build.
 - **Summary**: sessions, then requests, then what was read, edited, run and flagged.
 - **Flagged** and **Live**: the flagged calls only, and every call, newest first.
 - The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.
 
-`treering init` installs it into Cursor for you: it builds the extension from files shipped in the package and hands it to Cursor's command-line tool, so it needs neither Node nor a marketplace. Reload the Cursor window afterwards (`treering init --no-sidebar` skips it, `treering init --remove` takes it out again). For VS Code, build it from this repository:
+`treering init` installs it into Grok Build for you: it builds the extension from files shipped in the package and hands it to Grok Build's command-line tool, so it needs neither Node nor a marketplace. Reload the Grok Build window afterwards (`treering init --no-sidebar` skips it, `treering init --remove` takes it out again). For VS Code, build it from this repository:
 
 ```sh
 cd integrations/vscode
@@ -256,7 +256,7 @@ The extension only reads the log, through the `treering` CLI, so install the CLI
 | `outside-workspace` | ask | a file is written outside the working directory |
 
 - **By default nothing is blocked.** `treering init` attaches in log-only mode: a rule that fires is recorded as `would ask` or `would deny` and the call goes ahead. Four rules are the exception and always block, because they protect the record itself: `treering-key`, `treering-log`, `treering-log-shell` and `treering-seal`.
-- **`treering init --enforce`** makes `deny` rules block and `ask` rules ask. In opencode and Cursor a hook cannot open a prompt, so `ask` blocks there.
+- **`treering init --enforce`** makes `deny` rules block and `ask` rules ask. In opencode and Grok Build a hook cannot open a prompt, so `ask` blocks there.
 - **`--disable <rule>`** switches one rule off; repeat it for more.
 - **Limits.** Rules match text, so they catch the plain form of each action, not every way to spell it. What a script does once the agent runs it is not visible to the hook at all.
 
@@ -296,7 +296,7 @@ One ring per event, written by the hook as it happens:
 - **each tool call**: time, session, agent, tool name, a summary of up to 200 characters (the command, file path, URL or query), a hash of the full input, and the rule decision
 - **each result**: a hash of the output, its size in bytes and, when the agent reports it, whether the call succeeded and how long it took
 - **subagents**: when one starts and stops, and which tool calls ran inside it
-- **the model**: the model name on each request and call when the agent reports it (opencode and Cursor; Claude Code's hooks do not)
+- **the model**: the model name on each request and call when the agent reports it (opencode and Grok Build; Claude Code's hooks do not)
 
 Not recorded: file contents, command output, the agent's replies or reasoning, network traffic. A secret typed into a command line or a prompt is part of that summary, so treat the log like shell history.
 

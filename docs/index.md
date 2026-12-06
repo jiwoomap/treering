@@ -1,6 +1,6 @@
 ---
 title: TreeRing — see what your coding agent actually did
-description: TreeRing records every tool call and request your coding agent makes in a tamper-evident log and reads it back as a summary, a git-style graph and a sidebar, with waste and cost per request. For Claude Code, Cursor and opencode.
+description: TreeRing records every tool call and request your coding agent makes in a tamper-evident log and reads it back as a summary, a git-style graph and a sidebar, with waste and cost per request. For Claude Code, Grok Build and opencode.
 hide:
   - navigation
   - toc
@@ -24,7 +24,7 @@ hide:
 
 <pre class="tr-hero__install"><code>uv tool install treering &amp;&amp; treering init</code></pre>
 
-Works with **Claude Code**, **Cursor** and **opencode** on macOS and Linux.
+Works with **Claude Code**, **Grok Build** and **opencode** on macOS and Linux.
 
 </div>
 <div class="tr-hero__shot"><img src="media/graph.gif" alt="newest request on top, cost chips, a subagent branch whose external curl|bash is flagged and marked as 220 KB of waste, then hover cards explaining each"></div>
@@ -90,7 +90,7 @@ $ treering summary
 </div>
 
 <div class="tr-split" markdown>
-<div class="tr-shot tr-shot--narrow"><img src="media/insights-sidebar.gif" alt="TreeRing Cursor sidebar Insights view: per-request phase breakdown bars, friction diagnosis badges and hover cards with hints"></div>
+<div class="tr-shot tr-shot--narrow"><img src="media/insights-sidebar.gif" alt="TreeRing Grok Build sidebar Insights view: per-request phase breakdown bars, friction diagnosis badges and hover cards with hints"></div>
 <div markdown>
 
 ### Insights & skill version tracking
@@ -101,7 +101,7 @@ See *why* a request stalled — and whether editing a skill or harness actually 
 - **Phase breakdown bars** per request (`read`, `edit`, `run`, `fail`, `other`)
 - **Friction tags** (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`) with actionable hints
 
-Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the Cursor sidebar.
+Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the Grok Build sidebar.
 
 <div class="tr-shot"><img src="media/insights.png" alt="treering ui Insights tab: per-request stacked phase bars, friction tags and Inspector hints"></div>
 
@@ -122,11 +122,11 @@ Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the
 
     Per-request phase breakdown bars (`read` / `edit` / `run` / `fail`) and deterministic friction tags (`heavy search`, `rework`, `failure loop`, `quick follow-up`) with hints.
 
--   :material-dock-left: **Sidebar for Cursor and VS Code**
+-   :material-dock-left: **Sidebar for Grok Build and VS Code**
 
     ---
 
-    Five live views (`Graph`, `Insights`, `Summary`, `Flagged`, `Live`) in the activity bar. `treering init` installs it into Cursor for you.
+    Five live views (`Graph`, `Insights`, `Summary`, `Flagged`, `Live`) in the activity bar. `treering init` installs it into Grok Build for you.
 
 -   :material-monitor-dashboard: **Live dashboard**
 

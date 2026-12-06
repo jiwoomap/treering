@@ -1,4 +1,4 @@
-# TreeRing for VS Code and Cursor
+# TreeRing for VS Code and Grok Build
 
 A sidebar for the [TreeRing](https://github.com/jiwoomap/treering) ring log: see what your
 coding agent did, as it does it.
@@ -11,7 +11,7 @@ coding agent did, as it does it.
 - **Summary**: sessions, then requests, then what was read, edited, run, wasted, and flagged.
 - **Flagged**: tool calls a rule flagged (reading `.env`, `curl | bash`, `git push -f`, …),
   newest first, with a count badge on the activity-bar icon.
-- **Live**: every tool call from Claude Code, Cursor and opencode, newest first.
+- **Live**: every tool call from Claude Code, Grok Build and opencode, newest first.
 
 The extension only reads the log. Recording is done by the TreeRing hook:
 

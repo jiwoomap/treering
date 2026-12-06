@@ -89,7 +89,7 @@ def test_cursor_prompt_and_failure_events(tmp_path):
     run_hook(base | call | failure, log_path)
     (session,) = summarize(RingLog(log_path).rings(), newest_first=False)
     request = session["requests"][0]
-    assert (session["agent"], request["prompt"]) == ("cursor", "run tests")
+    assert (session["agent"], request["prompt"]) == ("grok-build", "run tests")
     assert request["ran"] == [{"command": "npm test", "count": 1, "results": ["failed"]}]
 
 

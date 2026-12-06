@@ -33,6 +33,7 @@ SKILL_GLOBS = (
 )
 MCP_PROJECT_FILES = (".mcp.json", ".cursor/mcp.json")
 MCP_USER_FILES = {
+    "grok-build": (".cursor/mcp.json",),
     "cursor": (".cursor/mcp.json",),
     "claude-code": (".claude.json",),
     "opencode": (".config/opencode/opencode.json",),

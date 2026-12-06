@@ -53,7 +53,7 @@ def main(log: Path, pause: float) -> None:
 
     project = log.parent / "app"
     home_dir = log.parent / "home"
-    skill_dir = project / ".cursor" / "skills" / "auth-review"
+    skill_dir = project / ".agents" / "skills" / "auth-review"
     skill_dir.mkdir(parents=True, exist_ok=True)
     home_dir.mkdir(parents=True, exist_ok=True)
     (project / "CLAUDE.md").write_text("# Project harness\nRun pytest -q after edits.\n")
@@ -72,7 +72,7 @@ def main(log: Path, pause: float) -> None:
     _call(log, oc, "read", {"file_path": "src/auth.py"}, "o1", 0, home)
     _call(log, oc, "bash", {"command": "pytest -q"}, "o2", 0, home, response={"exitCode": 0})
 
-    cur = {"agent": "cursor", "session_id": "cursor-1", "cwd": cwd, "model": "claude-sonnet-4-6"}
+    cur = {"agent": "grok-build", "session_id": "grok-1", "cwd": cwd, "model": "claude-sonnet-4-6"}
     _emit(
         log,
         cur | {"hook_event_name": "UserPromptSubmit", "prompt": "locate auth token helpers"},

@@ -13,7 +13,7 @@ One ring per event, written by the hook as it happens:
 - **each tool call**: time, session, agent, tool name, a summary of up to 200 characters (the command, file path, URL or query), a hash and the size of the full input, and the rule decision
 - **each result**: a hash of the output, its size and, when the agent reports it, whether the call succeeded and how long it took
 - **subagents**: when one starts and stops
-- **the model**: the model name on each request and call, when the agent's hook or store reports it (opencode and Cursor; Claude Code's hooks do not). A change of model mid-session is kept, not overwritten
+- **the model**: the model name on each request and call, when the agent's hook or store reports it (opencode and Grok Build; Claude Code's hooks do not). A change of model mid-session is kept, not overwritten
 
 Not recorded: file contents, command output, the agent's replies or reasoning, network traffic.
 
@@ -77,7 +77,7 @@ This sets the operating system's append-only attribute: the file can still grow 
 | `agent-config` | ask | the agent's own hook or plugin configuration is edited |
 | `outside-workspace` | ask | a file is written outside the working directory |
 
-By default nothing is blocked: a rule that fires is recorded as `would ask` or `would deny`. The four `treering-*` rules always block, because they protect the record itself. `treering init --enforce` makes the rest block too; in Cursor and opencode a hook cannot open a prompt, so `ask` blocks there.
+By default nothing is blocked: a rule that fires is recorded as `would ask` or `would deny`. The four `treering-*` rules always block, because they protect the record itself. `treering init --enforce` makes the rest block too; in Grok Build and opencode a hook cannot open a prompt, so `ask` blocks there.
 
 ## Where it stops
 

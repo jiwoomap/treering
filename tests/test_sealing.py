@@ -137,10 +137,12 @@ def test_init_installs_the_sidebar_only_for_cursor_and_reports_a_missing_cli(tmp
 
     assert not any(line.startswith("sidebar") for line in init.run(plan, ["claude"]))
     assert not calls
-    lines = init.run(plan, ["cursor"])
-    assert any(line.startswith("sidebar   installed in Cursor") for line in lines)
+    lines = init.run(plan, ["grok-build"])
+    assert any(line.startswith("sidebar   installed in Grok Build") for line in lines)
     assert calls[0][:2] == ["/fake/cursor", "--install-extension"] and calls[0][-1] == "--force"
-    assert any("removed from Cursor" in line for line in init.run(plan, ["cursor"], remove=True))
+    assert any(
+        "removed from Grok Build" in line for line in init.run(plan, ["grok-build"], remove=True)
+    )
     assert calls[-1] == ["/fake/cursor", "--uninstall-extension", "jiwoomap.treering"]
 
     monkeypatch.setattr(sidebar, "find_cursor_cli", lambda: None)

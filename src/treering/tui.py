@@ -1,4 +1,4 @@
-"""`treering ui`: full-screen terminal dashboard mirroring the Cursor sidebar."""
+"""`treering ui`: full-screen terminal dashboard mirroring the Grok Build sidebar."""
 
 from __future__ import annotations
 
@@ -1177,7 +1177,8 @@ def _open_file(path: str) -> None:
     if not path or not Path(path).exists():
         return
     opener = (
-        shutil.which("cursor")
+        shutil.which("grok-build")
+        or shutil.which("cursor")
         or shutil.which("code")
         or ("open" if sys.platform == "darwin" else shutil.which("xdg-open"))
     )

@@ -47,7 +47,7 @@ def test_cursor_events_are_recorded_and_denied_in_cursor_format(tmp_path):
     assert run_hook(post, log_path).stdout is None
 
     first, _, last = RingLog(log_path).rings()
-    assert (first.module, first.run_id, first.action) == ("cursor", "conv-1", "tool:Read")
+    assert (first.module, first.run_id, first.action) == ("grok-build", "conv-1", "tool:Read")
     assert last.action == "result:Shell" and last.payload["output_hash"]
 
 
@@ -162,7 +162,7 @@ def test_cursor_subagents_are_linked_to_their_parent_and_drawn_as_a_branch(tmp_p
     run_hook(stop | {"cwd": CWD, "status": "completed"}, log_path)
 
     rings = RingLog(log_path).rings()
-    assert {r.run_id for r in rings} == {"conv-1"} and {r.module for r in rings} == {"cursor"}
+    assert {r.run_id for r in rings} == {"conv-1"} and {r.module for r in rings} == {"grok-build"}
     started = rings[1]
     assert started.action == "event:SubagentStart"
     assert started.payload["summary"] == "explore: Explore the authentication flow"

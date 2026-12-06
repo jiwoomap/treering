@@ -1,7 +1,7 @@
 {
   "name": "treering",
   "displayName": "TreeRing",
-  "description": "See what your coding agent did: live tool calls and flagged calls from the TreeRing log, in the sidebar.",
+  "description": "See what your coding agent did: live Graph, Insights (phase breakdown & friction diagnosis), Summary, Flagged and Live views from the TreeRing log, in the sidebar.",
   "version": "0.0.10",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
@@ -45,6 +45,10 @@
     ],
     "menus": {
       "view/title": [
+        { "command": "treering.refresh", "when": "view == treering.graph", "group": "navigation" },
+        { "command": "treering.openDashboard", "when": "view == treering.graph", "group": "navigation" },
+        { "command": "treering.refresh", "when": "view == treering.insights", "group": "navigation" },
+        { "command": "treering.openDashboard", "when": "view == treering.insights", "group": "navigation" },
         { "command": "treering.refresh", "when": "view == treering.live", "group": "navigation" },
         { "command": "treering.openDashboard", "when": "view == treering.live", "group": "navigation" }
       ]

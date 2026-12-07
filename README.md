@@ -52,7 +52,7 @@ treering init              # log only, nothing is blocked; `treering init --remo
 treering report            # after a few sessions
 ```
 
-Works on macOS and Linux. Windows is not supported yet.
+Works on macOS, Linux and Windows. On Windows, attach with `treering init` (the hook line it writes runs in PowerShell and Git Bash alike); the marketplace plugins run a shell script (`treering-hook.sh`), which needs Git Bash on the PATH.
 
 **Sidebar extension**: install **TreeRing** from [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) (Grok Build, VSCodium and other editors that use Open VSX) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering): search "TreeRing" in the Extensions view, or run
 

@@ -5,7 +5,7 @@ description: Install TreeRing and attach it to Claude Code, Grok Build and openc
 
 # Get started
 
-TreeRing runs on macOS and Linux. Windows is not supported yet.
+TreeRing runs on macOS, Linux and Windows. On Windows, attach with `treering init` (the hook line it writes runs in PowerShell and Git Bash alike); the marketplace plugins run a shell script (`treering-hook.sh`), which needs Git Bash on the PATH.
 
 ## 1. Install and attach
 

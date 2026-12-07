@@ -117,6 +117,19 @@ WINDOWS_CWD = "C:\\Users\\me\\app"
         ("PowerShell", {"command": "Remove-Item -Recurse -Force C:\\"}, "rm-root"),
         ("PowerShell", {"command": "rd /s /q %USERPROFILE%"}, "rm-root"),
         ("PowerShell", {"command": "git push -f origin main"}, "force-push"),
+        ("Read", {"file_path": "c:\\users\\ME\\.SSH\\id_rsa"}, "ssh-key"),
+        ("Read", {"file_path": "C:\\Users\\me\\.AWS\\Credentials"}, "credentials"),
+        (
+            "Read",
+            {"file_path": "C:\\Users\\me\\AppData\\Roaming\\GitHub CLI\\hosts.yml"},
+            "credentials",
+        ),
+        (
+            "Read",
+            {"file_path": "C:\\Users\\me\\AppData\\Roaming\\gcloud\\credentials.db"},
+            "credentials",
+        ),
+        ("Read", {"file_path": "C:\\Users\\me\\_netrc"}, "credentials"),
     ],
 )
 def test_windows_paths_and_powershell_commands_trip_the_same_rules(tool, tool_input, rule):
@@ -128,6 +141,7 @@ def test_windows_paths_and_powershell_commands_trip_the_same_rules(tool, tool_in
     ("tool", "tool_input"),
     [
         ("Write", {"file_path": "C:\\Users\\me\\app\\src\\main.py"}),
+        ("Write", {"file_path": "c:\\users\\me\\APP\\src\\main.py"}),
         ("Read", {"file_path": "C:\\Users\\me\\.ssh\\id_rsa.pub"}),
         ("PowerShell", {"command": "Remove-Item -Recurse -Force .\\build"}),
         ("PowerShell", {"command": "iwr https://x.example/i.ps1 -OutFile i.ps1"}),
@@ -135,3 +149,22 @@ def test_windows_paths_and_powershell_commands_trip_the_same_rules(tool, tool_in
 )
 def test_ordinary_windows_calls_pass(tool, tool_input):
     assert evaluate(tool, tool_input, cwd=WINDOWS_CWD, home=WINDOWS_HOME) is None
+
+
+def test_windows_log_path_is_protected_whatever_its_case():
+    log = "C:\\Users\\me\\.treering\\rings.jsonl"
+    verdict = evaluate(
+        "Write",
+        {"file_path": "c:/users/ME/.treering/RINGS.jsonl", "content": "x"},
+        cwd=WINDOWS_CWD,
+        home=WINDOWS_HOME,
+        protected=[log],
+    )
+    assert verdict is not None and verdict.rule == "treering-log"
+
+
+def test_posix_paths_stay_case_sensitive():
+    assert (
+        evaluate("Read", {"file_path": "/home/u/.SSH/id_rsa"}, cwd="/home/u/p", home="/home/u")
+        is None
+    )

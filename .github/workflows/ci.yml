@@ -50,6 +50,8 @@ jobs:
       - run: uv run pytest -q
       - run: uv run treering demo
       - run: uv run treering demo --hook
+      - name: The full-screen dashboard's curses loads
+        run: uv run python -c "import curses, treering.tui"
       - name: Hooks written by treering init run in PowerShell
         shell: pwsh
         run: |
@@ -72,6 +74,12 @@ jobs:
           if (@($summaries | Where-Object { $_ -eq "C:/프로젝트/메모.txt" }).Count -ne 2) {
             Write-Error "expected two rings carrying the Korean path"; exit 1
           }
+          '{"hook_event_name":"stop","conversation_id":"c1","generation_id":"g1","model":"grok-4.7-high-fast","input_tokens":44457,"output_tokens":44,"cache_read_tokens":6784,"cache_write_tokens":0}' | Set-Content -Encoding utf8NoBOM stop.json
+          $stop = (Get-Content "$env:USERPROFILE\.cursor\hooks.json" -Raw | ConvertFrom-Json).hooks.stop[0].command
+          & ([scriptblock]::Create("Get-Content stop.json -Raw | $stop"))
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $usage = uv run treering log $log --json | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.payload.action -eq "event:Stop" } | ForEach-Object { $_.payload.usage.input }
+          if ($usage -ne 44457) { Write-Error "the stop hook did not record the turn's tokens"; exit 1 }
       - name: The same hook line runs in Git Bash
         shell: bash
         run: |

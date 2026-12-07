@@ -142,3 +142,17 @@ def test_graph_summary_live_inspector_and_folding(tmp_path):
     state.show_inspector = False
     no_insp = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))
     assert "INSPECTOR" not in no_insp
+
+
+def test_ui_without_curses_falls_back_to_the_live_feed(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from treering import cli, watch
+
+    followed = []
+    monkeypatch.setitem(sys.modules, "treering.tui", None)
+    monkeypatch.setattr(watch, "follow", lambda *args, **kwargs: followed.append(args))
+    log = tmp_path / "rings.jsonl"
+    assert cli.main(["ui", str(log)]) == 0
+    assert followed == [(log, False, 10)]
+    assert "windows-curses" in capsys.readouterr().err

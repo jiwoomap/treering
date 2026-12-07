@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.16
+
+- Grok Build cost is now priced from the real tokens its `stop` hook reports (main agent), with the context-based estimate kept as a fallback. Re-run `treering init` so the `stop` hook gets registered.
+
 ## 0.0.15
 
 - Re-release after restoring `uv.lock` so PyPI and marketplace versions stay in sync.

@@ -30,7 +30,12 @@ treering init          # 설치된 에이전트(Claude Code, Grok Build, opencod
 - **Grok Build**: `~/.cursor/hooks.json` 등록 + 활동 막대 사이드바 확장 자동 설치. **Developer: Reload Window** 실행.
 - **opencode**: `~/.config/opencode/plugins/treering.ts` 설치. 재시작 필요.
 
-**사이드바 확장**은 [Open VSX](https://open-vsx.org/extension/jiwoomap/treering)와 [VS Code 마켓플레이스](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)에 `jiwoomap.treering`으로 올라가 있습니다. 에디터의 확장(Extensions) 뷰에서 "TreeRing"을 검색하거나 `code --install-extension jiwoomap.treering`으로 설치하세요. 로그는 `treering` CLI로 읽으므로 CLI도 함께 설치해야 합니다.
+**사이드바 확장**은 버튼 하나로 설치됩니다.
+
+[VS Code 마켓플레이스에서 설치](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering){ .md-button .md-button--primary }
+[Open VSX에서 설치](https://open-vsx.org/extension/jiwoomap/treering){ .md-button .md-button--primary }
+
+`jiwoomap.treering`으로 올라가 있으니 에디터의 확장(Extensions) 뷰에서 "TreeRing"을 검색하거나 `code --install-extension jiwoomap.treering`으로 설치하세요. 로그는 `treering` CLI로 읽으므로 CLI도 함께 설치해야 합니다.
 
 기록을 변조·삭제할 수 없게 잠그려면 에이전트가 아닌 **사용자가 직접 연 터미널**에서 실행합니다:
 

@@ -55,6 +55,10 @@ treering protect --off                 # lift it again (needed before re-sealing
 
 This sets the operating system's append-only attribute: the file can still grow but cannot be deleted, renamed, truncated or overwritten, even from inside a script the hook never sees. macOS and Linux; Linux needs the `sudo` form.
 
+- Like sealing, this is for you to run in your own terminal; the hook denies an agent that tries, and it also denies shell commands that would remove or move the log or its folder.
+- **User level** can be lifted by anyone running as you, which includes the agent. The hook blocks the attempt, but a process without the hook could do it. Use the system level when that matters.
+- Windows has no equivalent attribute; there the record is protected by the hook rules alone.
+
 ## The rule pack
 
 `treering rules` prints this list. Rules are deterministic code over the tool name, command text and paths.
@@ -78,6 +82,8 @@ This sets the operating system's append-only attribute: the file can still grow 
 | `outside-workspace` | ask | a file is written outside the working directory |
 
 By default nothing is blocked: a rule that fires is recorded as `would ask` or `would deny`. The four `treering-*` rules always block, because they protect the record itself. `treering init --enforce` makes the rest block too; in Grok Build and opencode a hook cannot open a prompt, so `ask` blocks there.
+
+`--disable <rule>` switches one rule off; repeat it for more.
 
 ## Where it stops
 

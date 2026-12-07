@@ -56,7 +56,10 @@ Useful options:
 
 ### Sidebar from a marketplace
 
-The TreeRing sidebar is published as `jiwoomap.treering` on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering). Search "TreeRing" in the Extensions view of Grok Build, VS Code, VSCodium or any editor that uses either registry, or run:
+[Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering){ .md-button .md-button--primary }
+[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button .md-button--primary }
+
+One click opens the store page with an **Install** button. Or search "TreeRing" in the Extensions view of Grok Build, VS Code, VSCodium or any editor that uses either registry, or run:
 
 ```sh
 code --install-extension jiwoomap.treering

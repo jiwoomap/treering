@@ -12,7 +12,7 @@ from treering.context import (
     request_contexts,
     session_context,
 )
-from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_session
+from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_sessions
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import RUN_ID, TS, Ring
 
@@ -89,6 +89,7 @@ def _new_request(prompt: str | None, ts: str) -> dict[str, Any]:
         "_calls": [],
         "_subagents": set(),
         "_model": "",
+        "_usage": [],
     }
 
 
@@ -128,6 +129,9 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
             "seconds": _seconds(ring, result),
             "model": str(p.get("model") or ""),
             "sub": str(p.get("child_run") or p.get("agent_id") or ""),
+            "ts": ring.ts,
+            "done": result.ts if result else None,
+            "use": str(p.get("tool_use_id") or ""),
         }
     )
     if kind in READ_TOOLS:
@@ -276,9 +280,13 @@ def summarize(
                 request["_subagents"].add(str(sub_id))
         elif ring.action == "event:SubagentStart":
             request["subagents"] += 1
+        elif ring.action == "event:Stop" and ring.payload.get("usage"):
+            if not ring.payload.get("child_run"):
+                model = str(ring.payload.get("model") or request["_model"])
+                request["_usage"].append(ring.payload["usage"] | {"model": model, "ts": ring.ts})
 
+    price_sessions(list(sessions.values()))
     for session in sessions.values():
-        price_session(session)
         previous = ""
         for request in session["requests"]:
             request["main_model"] = request["main_model"] or request["_model"]
@@ -286,6 +294,8 @@ def summarize(
             request["switched"] = bool(previous and current and current != previous)
             previous = current or previous
             del request["_model"]
+            del request["_usage"]
+            request.pop("_turn", None)
         session["model"] = previous or session["model"]
         if not session.get("models") and session["model"]:
             session["models"] = [

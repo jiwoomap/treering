@@ -1,8 +1,8 @@
 # TreeRing for Grok Build
 
 Reverse-engineer what your coding agent did. This plugin adds `preToolUse`,
-`postToolUse`, `postToolUseFailure`, `beforeSubmitPrompt`, `subagentStart`, and
-`subagentStop` hooks that record every request, subagent, and tool call to a
+`postToolUse`, `postToolUseFailure`, `beforeSubmitPrompt`, `subagentStart`,
+`subagentStop`, and `stop` hooks that record every request, subagent, and tool call to a
 tamper-evident log at `~/.treering/rings.jsonl`. Nothing is blocked by default —
 it only records.
 

@@ -28,6 +28,7 @@ CURSOR_HOOK_EVENTS = (
     "beforeSubmitPrompt",
     "subagentStart",
     "subagentStop",
+    "stop",
 )
 PLUGIN_MARK = "treering-managed"
 _OURS = re.compile(r"treering(?:\.cli)?(?:\.exe)?[\"']?\s+[\"']?hook\b")

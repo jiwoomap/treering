@@ -37,6 +37,13 @@ CURSOR_EVENTS = {
     "beforeSubmitPrompt": "UserPromptSubmit",
     "subagentStart": "SubagentStart",
     "subagentStop": "SubagentStop",
+    "stop": "Stop",
+}
+USAGE_FIELDS = {
+    "input_tokens": "input",
+    "output_tokens": "output",
+    "cache_read_tokens": "cache_read",
+    "cache_write_tokens": "cache_write",
 }
 OPENCODE_SESSION_PREFIX = "ses_"
 DEDUPE_WINDOW = 40
@@ -176,6 +183,15 @@ def _from_cursor(event: dict[str, Any]) -> dict[str, Any]:
         "tool_response": event.get("tool_output", event.get("tool_response")),
         "error": event.get("error_message", event.get("error")),
     }
+
+
+def _usage(event: dict[str, Any]) -> dict[str, int]:
+    usage = {}
+    for field, name in USAGE_FIELDS.items():
+        value = event.get(field)
+        if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0:
+            usage[name] = int(value)
+    return usage if "input" in usage or "output" in usage else {}
 
 
 def _byte_size(value: Any) -> int:
@@ -356,6 +372,13 @@ def run_hook(
         }
         if cursor:
             stdout = json.dumps({"continue": True})
+    elif name == "Stop":
+        payload |= {"action": "event:Stop", "summary": str(event.get("generation_id") or "")}
+        usage = _usage(event)
+        if usage:
+            payload["usage"] = usage
+        if cursor:
+            stdout = json.dumps({})
     else:
         payload |= {"action": f"event:{name or 'unknown'}"}
         if event.get("agent_type"):

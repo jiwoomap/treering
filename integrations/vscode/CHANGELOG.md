@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.20
+
+- Shorter marketplace name: "TreeRing: What Did Your Agent Do?".
+
 ## 0.0.19
 
 - Marketplace listing: the name now reads "TreeRing: Reverse-Engineer Your AI Coding Agent", with a clearer description, the AI category and more search keywords, so the extension shows up when people search for what it does.

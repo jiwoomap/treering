@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.18
+
+- The marketplace page now says plainly that sealing is off until you run `treering seal` yourself, in your own terminal and never through the agent, and how to check it (`treering verify`, the `sealed` chip).
+
 ## 0.0.17
 
 - Windows support: proper Windows hook command quoting, `.exe` hook detection for reinstall/removal, `msvcrt` non-blocking file locking for parallel hooks, `file://` OSC 8 links on Windows paths, and bundled demo manifest.

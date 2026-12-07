@@ -12,7 +12,7 @@ from treering.context import (
     request_contexts,
     session_context,
 )
-from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_session
+from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_sessions
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import RUN_ID, TS, Ring
 
@@ -128,6 +128,9 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
             "seconds": _seconds(ring, result),
             "model": str(p.get("model") or ""),
             "sub": str(p.get("child_run") or p.get("agent_id") or ""),
+            "ts": ring.ts,
+            "done": result.ts if result else None,
+            "use": str(p.get("tool_use_id") or ""),
         }
     )
     if kind in READ_TOOLS:
@@ -277,8 +280,8 @@ def summarize(
         elif ring.action == "event:SubagentStart":
             request["subagents"] += 1
 
+    price_sessions(list(sessions.values()))
     for session in sessions.values():
-        price_session(session)
         previous = ""
         for request in session["requests"]:
             request["main_model"] = request["main_model"] or request["_model"]

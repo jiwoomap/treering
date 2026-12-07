@@ -59,7 +59,7 @@ TreeRing is an audit tool, not a sandbox. It makes tampering, false reports and 
 |---|---|---|
 | **A record the agent cannot quietly change** | Every tool call and request becomes a ring in a hash chain. Once you seal the log with your own passphrase (`treering seal`), each ring is signed with a key that is destroyed right afterwards, so an edit to an old ring shows in `treering verify`. `treering protect` adds the operating system's append-only attribute, so the file cannot be deleted or rewritten. | Sealing and protection are off until you turn them on yourself. The agent runs under your account: it cannot rewrite the past, but whatever holds the current key could forge rings from that moment on, and a user-level protection can be lifted by a process the hook never sees. |
 | **A way to check what the agent says against what it did** | "I ran the tests and they pass" becomes checkable. The record shows whether the command ran, in what order, and whether it succeeded, and `summary` and `graph` put that next to the request that caused it. | TreeRing does not read the agent's replies or judge them; you do the comparing. It sees tool calls, not reasoning. "Succeeded" means the exit status, so `cmd \|\| true` counts as success, and what a script does once it is running is invisible. |
-| **Where the money leaks** | For each request: repeated reads and commands, failure loops, large outputs, slow calls, and a context that is re-read on every turn, with a dollar figure beside it. | The figure is exact only for opencode, which stores its own costs; for Claude Code and Grok Build it is an estimate from sizes. The thresholds are rules of thumb. It reports the leak; it does not stop the spending. |
+| **Where the money leaks** | For each request: repeated reads and commands, failure loops, large outputs, slow calls, and a context that is re-read on every turn, with a dollar figure beside it. | The figure is exact only for opencode, which stores its own costs; for Claude Code and Grok Build it is an estimate. The thresholds are rules of thumb. It reports the leak; it does not stop the spending. |
 
 Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that arrives twice is recorded once):
 
@@ -144,7 +144,10 @@ How the `↯` mark is decided:
 **Dollars.** Each request and session also carries a cost figure, shown at the end of its line in `summary` and `graph` and as a small chip in the sidebar (grey under $1, amber from $1, red from $5):
 
 - **opencode**: the exact figure. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request. When a long session makes every turn re-read a large context, that shows up as waste too (`every turn re-reads 640k tokens of context`).
-- **Claude Code and Grok Build**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Their hooks do not report tokens, so treat it as an order of magnitude. Estimates under $0.05 are not shown.
+- **Grok Build**: an estimate marked `~`. Grok Build keeps no tokens or cost per message, so TreeRing uses what it does keep on your machine: the context size at the start of each request, and the spend and token totals per model and day behind your plan's usage page. Each call is charged for the context it re-read, at the rate you were billed for that model. A model missing from the usage data falls back to opencode's price list (models.dev) when that is installed, then to an assumed mid-tier price. A model's total for a finished day is never shown above what was billed for it. Calls that ran one after another count as separate turns, so a request that batches many edits reads high.
+- **Claude Code**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Its hooks do not report tokens, so treat it as an order of magnitude.
+
+Estimates under $0.05 are not shown.
 
 The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
 

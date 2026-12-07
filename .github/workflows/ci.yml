@@ -72,6 +72,16 @@ jobs:
           if (@($summaries | Where-Object { $_ -eq "C:/프로젝트/메모.txt" }).Count -ne 2) {
             Write-Error "expected two rings carrying the Korean path"; exit 1
           }
+          # Grok Build's stop hook reports the tokens a turn used.
+          $stop = (Get-Content "$env:USERPROFILE\.cursor\hooks.json" -Raw | ConvertFrom-Json).hooks.stop[0].command
+          '{"conversation_id":"c1","generation_id":"g1","hook_event_name":"stop","status":"completed","input_tokens":1200,"output_tokens":300}' | Set-Content -Encoding utf8NoBOM stop.json
+          Write-Host "running: $stop"
+          $out = & ([scriptblock]::Create("Get-Content stop.json -Raw | $stop"))
+          if ($LASTEXITCODE -ne 0 -or $out -ne "{}") { Write-Error "stop hook answered '$out'"; exit 1 }
+          $last = uv run treering log $log --json | Select-Object -Last 1 | ConvertFrom-Json
+          if ($last.payload.action -ne "event:Stop" -or $last.payload.usage.input -ne 1200) {
+            Write-Error "stop ring missing its usage: $($last | ConvertTo-Json -Depth 5)"; exit 1
+          }
       - name: The same hook line runs in Git Bash
         shell: bash
         run: |

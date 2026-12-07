@@ -26,6 +26,12 @@ USAGE_KEY = "aiSettings.enterprisePlanUsageSnapshot"
 Billed = dict[str, dict[Any, dict[str, Any]]]
 
 
+def _connect_read_only(db: str | Path) -> sqlite3.Connection:
+    # A file: URI built from a bare path breaks on Windows drive letters and on any
+    # path holding `?`, `#` or `%`; as_uri() percent-encodes it on every platform.
+    return sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)
+
+
 def opencode_db() -> Path:
     data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(data_home) / "opencode" / "opencode.db"
@@ -55,7 +61,7 @@ def opencode_turns(session_id: str | None, db: Path | None = None) -> list[dict[
         return []
     turns = []
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        connection = _connect_read_only(db)
         try:
             family = _opencode_family(connection, session_id)
             marks = ",".join("?" for _ in family)
@@ -146,7 +152,7 @@ def cursor_lineage(conversation_id: str | None, db: Path | None = None) -> tuple
     if not conversation_id or not db.exists():
         return None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        connection = _connect_read_only(db)
         try:
             head = _cursor_header(connection, conversation_id)
             if not head or (not head["subagent"] and not head["parent"] and not head["root"]):
@@ -175,7 +181,7 @@ def opencode_lineage(session_id: str | None, db: Path | None = None) -> tuple[st
     if not session_id or not session_id.startswith("ses_") or not db.exists():
         return None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        connection = _connect_read_only(db)
         try:
             look_up = "select parent_id, title from session where id = ?"
             row = connection.execute(look_up, (session_id,)).fetchone()
@@ -212,7 +218,7 @@ def opencode_prompts(session_id: str | None, db: Path | None = None) -> list[tup
     )
     prompts: dict[str, tuple[int, str]] = {}
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        connection = _connect_read_only(db)
         try:
             rows = connection.execute(query, (session_id,)).fetchall()
         finally:
@@ -277,7 +283,7 @@ def cursor_contexts(
     )
     prefix = f"bubbleId:{conversation_id}"
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        connection = _connect_read_only(db)
         try:
             rows = connection.execute(query, (prefix + ":", prefix + ";")).fetchall()
             latest = connection.execute(
@@ -298,7 +304,7 @@ def cursor_billing(db: Path | None = None) -> dict[tuple[int, str], dict[str, An
         return {}
     billed: dict[tuple[int, str], dict[str, Any]] = {}
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        connection = _connect_read_only(db)
         try:
             row = connection.execute(
                 "select value from ItemTable where key = ?", (USAGE_KEY,)

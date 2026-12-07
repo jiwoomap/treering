@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from importlib import resources
@@ -31,7 +32,13 @@ CURSOR_HOOK_EVENTS = (
     "stop",
 )
 PLUGIN_MARK = "treering-managed"
-_OURS = re.compile(r"treering(?:\.cli)?[\"']?\s+hook\b")
+_OURS = re.compile(r"treering(?:\.cli|\.exe)?[\"']?\s+hook\b", re.IGNORECASE)
+
+
+def _join_command(argv: list[str]) -> str:
+    if os.name == "nt":
+        return subprocess.list2cmdline(argv)
+    return shlex.join(argv)
 
 
 class InitError(Exception):
@@ -80,7 +87,7 @@ def find_executable() -> list[str]:
     if not found:
         raise InitError(f"`treering` is not on PATH. Install it first:\n  {INSTALL_HINT}")
     path = os.path.abspath(found)
-    if any(m in path for m in EPHEMERAL_MARKERS):
+    if any(m in path.replace("\\", "/") for m in EPHEMERAL_MARKERS):
         raise InitError(
             f"{path} lives in a throwaway cache (uvx), so a hook pointing at it would "
             f"break when the cache is cleaned. Install it first:\n  {INSTALL_HINT}"
@@ -161,7 +168,7 @@ def install_claude(path: Path, pre: list[str], post: list[str]) -> None:
     for event in HOOK_EVENTS:
         argv = pre if event == "PreToolUse" else post
         group: dict[str, Any] = {
-            "hooks": [{"type": "command", "command": shlex.join(argv), "timeout": 10}]
+            "hooks": [{"type": "command", "command": _join_command(argv), "timeout": 10}]
         }
         if event in TOOL_EVENTS:
             group = {"matcher": "*", **group}
@@ -225,7 +232,7 @@ def install_cursor(path: Path, pre: list[str], post: list[str]) -> None:
         raise InitError(f"{path}: `hooks` is not an object; left untouched")
     for event in CURSOR_HOOK_EVENTS:
         argv = pre if event == "preToolUse" else post
-        hooks.setdefault(event, []).append({"command": shlex.join(argv)})
+        hooks.setdefault(event, []).append({"command": _join_command(argv)})
     _write_json(path, config)
 
 

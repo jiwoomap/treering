@@ -25,7 +25,7 @@ hide:
 
 <pre class="tr-hero__install"><code>uv tool install treering &amp;&amp; treering init</code></pre>
 
-Works with **Claude Code**, **Grok Build** and **opencode** on macOS and Linux. The sidebar extension is on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering).
+Works with **Claude Code**, **Grok Build** and **opencode** on macOS, Linux and Windows. The sidebar extension is on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering).
 
 </div>
 <div class="tr-hero__shot"><img src="media/graph.gif" alt="newest request on top, cost chips, a subagent branch whose external curl|bash is flagged and marked as 220 KB of waste, then hover cards explaining each"></div>

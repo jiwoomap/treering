@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import shlex
 
 import pytest
@@ -9,6 +10,15 @@ from treering.cli import main
 from treering.ringlog import RingLog, key_file_for
 
 FAKE = ["/opt/bin/treering"]
+
+
+def _split(cmd: str) -> list[str]:
+    if os.name == "nt":
+        return [
+            part[1:-1] if len(part) >= 2 and part[0] == part[-1] == '"' else part
+            for part in shlex.split(cmd, posix=False)
+        ]
+    return shlex.split(cmd)
 
 
 def plan(tmp_path, **kw):
@@ -42,8 +52,8 @@ def test_claude_install_keeps_existing_settings_and_hooks(tmp_path):
     assert settings["model"] == "opus"
     pre = _commands(settings, "PreToolUse")
     assert pre[0] == "my-linter"
-    assert shlex.split(pre[1]) == [*FAKE, "hook", "--log", str(p.log_path), "--policy", "default"]
-    assert shlex.split(_commands(settings, "PostToolUse")[0]) == [
+    assert _split(pre[1]) == [*FAKE, "hook", "--log", str(p.log_path), "--policy", "default"]
+    assert _split(_commands(settings, "PostToolUse")[0]) == [
         *FAKE,
         "hook",
         "--log",
@@ -60,7 +70,7 @@ def test_install_is_idempotent_and_picks_up_new_options(tmp_path):
     settings = json.loads(p.claude_settings.read_text())
     pre = _commands(settings, "PreToolUse")
     assert len(pre) == 1 and len(_commands(settings, "PostToolUse")) == 1
-    assert shlex.split(pre[0])[-3:] == ["--disable", "dotenv", "--observe"]
+    assert _split(pre[0])[-3:] == ["--disable", "dotenv", "--observe"]
 
 
 def test_remove_takes_out_only_our_hooks(tmp_path):
@@ -137,7 +147,20 @@ def test_uvx_cache_executable_is_refused(monkeypatch):
     with pytest.raises(init.InitError, match="uv tool install"):
         init.find_executable()
     monkeypatch.setattr(init.shutil, "which", lambda _: "/Users/u/.local/bin/treering")
-    assert init.find_executable() == ["/Users/u/.local/bin/treering"]
+    assert init.find_executable() == [os.path.abspath("/Users/u/.local/bin/treering")]
+
+
+def test_windows_exe_hook_is_recognized_for_removal(tmp_path):
+    p = init.Plan(
+        home=tmp_path / "home",
+        cwd=tmp_path / "proj",
+        command=[r"C:\Users\u\.local\bin\treering.EXE"],
+    )
+    p.home.mkdir()
+    p.cwd.mkdir()
+    init.run(p, ["claude", "grok-build"])
+    lines = init.run(p, ["claude", "grok-build"], remove=True)
+    assert all("removed from" in line for line in lines)
 
 
 def test_installed_command_blocks_end_to_end(tmp_path, monkeypatch, capsys):
@@ -146,7 +169,7 @@ def test_installed_command_blocks_end_to_end(tmp_path, monkeypatch, capsys):
     init.run(p, ["claude"])
     sealing.seal(p.log_path, lambda _prompt: "correct horse battery")
     settings = json.loads(p.claude_settings.read_text())
-    argv = shlex.split(_commands(settings, "PreToolUse")[0])[1:]
+    argv = _split(_commands(settings, "PreToolUse")[0])[1:]
     event = {
         "session_id": "s",
         "hook_event_name": "PreToolUse",

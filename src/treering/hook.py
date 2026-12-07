@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -85,28 +86,49 @@ def summarize(tool_input: Any) -> str:
     return _canonical(tool_input)[:SUMMARY_LIMIT]
 
 
-def _lock_on_windows(lock: Any) -> None:
+def _lock_on_windows(lock: Any) -> bool:
+    try:
+        import msvcrt
+    except ImportError:
+        return False
+    deadline = time.monotonic() + 10.0
+    while True:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
+
+
+def _unlock_on_windows(lock: Any) -> None:
     try:
         import msvcrt
 
-        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
     except (ImportError, OSError):
-        return
+        pass
 
 
 @contextmanager
 def _locked(log_path: Path):
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(str(log_path) + ".lock", "w")
+    lock = open(str(log_path) + ".lock", "a+b")
+    win_locked = False
     try:
-        import fcntl
+        try:
+            import fcntl
 
-        fcntl.flock(lock, fcntl.LOCK_EX)
-    except ImportError:
-        _lock_on_windows(lock)
-    try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except ImportError:
+            win_locked = _lock_on_windows(lock)
         yield
     finally:
+        if win_locked:
+            _unlock_on_windows(lock)
         lock.close()
 
 

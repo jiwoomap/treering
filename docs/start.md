@@ -5,7 +5,7 @@ description: Install TreeRing and attach it to Claude Code, Grok Build and openc
 
 # Get started
 
-TreeRing runs on macOS and Linux. Windows is not supported yet.
+TreeRing runs on macOS, Linux and Windows.
 
 ## 1. Install and attach
 

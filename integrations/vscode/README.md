@@ -65,7 +65,7 @@ terminal, then open the **TreeRing** icon in the activity bar.
 
 ## Limits
 
-Early prototype; macOS and Linux. An audit tool, not a sandbox—it runs as your user. Cost is
+Early prototype; macOS, Linux and Windows. An audit tool, not a sandbox—it runs as your user. Cost is
 exact for opencode and estimated for Claude Code / Grok Build. VS Code's built-in chat does not
 expose tool-call hooks; use Claude Code, Grok Build, or opencode in the integrated terminal.
 

@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.17
+
+- Windows support: proper Windows hook command quoting, `.exe` hook detection for reinstall/removal, `msvcrt` non-blocking file locking for parallel hooks, `file://` OSC 8 links on Windows paths, and bundled demo manifest.
+
 ## 0.0.16
 
 - Grok Build cost is now priced from the real tokens its `stop` hook reports (main agent), with the context-based estimate kept as a fallback. Re-run `treering init` so the `stop` hook gets registered.

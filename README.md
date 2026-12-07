@@ -19,7 +19,7 @@ treering init              # log only, nothing is blocked; `treering init --remo
 treering report            # after a few sessions
 ```
 
-Works on macOS and Linux. Windows is not supported yet.
+Works on macOS, Linux and Windows.
 
 Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usual, then run `treering report`, `treering graph` or `treering ui`. Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
 
@@ -49,4 +49,4 @@ It is an audit tool, not a sandbox: it makes problems visible, not impossible ([
 
 **[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
 
-Early prototype (v0.0.16). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).
+Early prototype (v0.0.17). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).

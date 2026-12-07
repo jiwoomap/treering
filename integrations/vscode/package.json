@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing",
   "description": "What was your agent doing? TreeRing hooks Claude Code, Grok Build and opencode, logs every tool call on your machine, and shows cost, waste (loops, repeats), and risky actions in the sidebar.",
-  "version": "0.0.16",
+  "version": "0.0.17",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",

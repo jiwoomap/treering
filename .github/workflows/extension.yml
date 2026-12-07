@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   sidebar:
@@ -36,9 +37,16 @@ jobs:
       - name: Publish to the Visual Studio Marketplace
         if: env.VSCE_PAT != '' && env.RELEASING == 'true'
         run: npx --yes @vscode/vsce publish --packagePath treering.vsix
+      - name: Ensure Open VSX namespace
+        if: env.OVSX_PAT != '' && env.RELEASING == 'true'
+        continue-on-error: true
+        run: npx --yes ovsx create-namespace jiwoomap
       - name: Publish to Open VSX
         if: env.OVSX_PAT != '' && env.RELEASING == 'true'
         run: npx --yes ovsx publish treering.vsix
+      - name: Publish to Open VSX (trusted publishing)
+        if: env.OVSX_PAT == '' && env.RELEASING == 'true'
+        run: npx --yes ovsx publish treering.vsix --trusted-publishing
       - name: Nothing published
-        if: env.RELEASING != 'true' || (env.VSCE_PAT == '' && env.OVSX_PAT == '')
-        run: echo "Built and uploaded only. Publishing needs a v* tag or a manual run, and the VSCE_PAT / OVSX_PAT secrets."
+        if: env.RELEASING != 'true'
+        run: echo "Built and uploaded only. Publishing needs a v* tag or workflow_dispatch."

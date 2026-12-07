@@ -1,8 +1,8 @@
 {
   "name": "treering",
-  "displayName": "TreeRing",
-  "description": "What was your agent doing? TreeRing hooks Claude Code, Grok Build and opencode, logs every tool call on your machine, and shows cost, waste (loops, repeats), and risky actions in the sidebar.",
-  "version": "0.0.18",
+  "displayName": "TreeRing: Reverse-Engineer Your AI Coding Agent",
+  "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar. Flags risky actions; tamper-evident log on your machine.",
+  "version": "0.0.19",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -11,8 +11,8 @@
   "bugs": { "url": "https://github.com/jiwoomap/treering/issues" },
   "repository": { "type": "git", "url": "https://github.com/jiwoomap/treering" },
   "engines": { "vscode": "^1.85.0" },
-  "categories": ["Visualization", "Other"],
-  "keywords": ["ai agent", "audit", "claude code", "grok build", "opencode", "cost", "observability", "security"],
+  "categories": ["AI", "Visualization", "Other"],
+  "keywords": ["ai agent", "coding agent", "agent monitor", "agent log", "agent observability", "claude code", "claude", "grok build", "grok", "cursor", "opencode", "llm", "token usage", "llm cost", "cost tracking", "tool calls", "audit log", "audit", "security", "prompt injection", "mcp", "debugging", "reverse engineering", "observability"],
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
   "contributes": {

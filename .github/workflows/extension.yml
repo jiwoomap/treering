@@ -47,6 +47,7 @@ jobs:
         run: npx --yes @vscode/vsce publish --packagePath treering.vsix
       - name: Publish to Open VSX (trusted publishing)
         if: env.OVSX_PAT == '' && env.RELEASING == 'true'
+        continue-on-error: true
         run: npx --yes ovsx publish treering.vsix --trusted-publishing
       - name: Nothing published
         if: env.RELEASING != 'true'

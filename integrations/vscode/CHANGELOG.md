@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.13
+
+- Republish to Open VSX with the marketplace icon in the VSIX.
+
 ## 0.0.12
 
 - Updated marketplace README and description.

@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing",
   "description": "What was your coding agent actually doing? Every tool call from Claude Code, Grok Build and opencode, live in the sidebar: cost, waste and risky actions.",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",

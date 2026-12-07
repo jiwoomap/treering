@@ -21,7 +21,14 @@ treering report            # after a few sessions
 
 Works on macOS and Linux. Windows is not supported yet.
 
-Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usual, then run `treering report`, `treering graph` or `treering ui`. The sidebar is on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering). Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
+Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usual, then run `treering report`, `treering graph` or `treering ui`. Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
+
+**Editor sidebar**: one click, no setup. It reads the log through the CLI above.
+
+[![Install from VS Code Marketplace](https://img.shields.io/badge/VS%20Code%20Marketplace-Install-007ACC?style=for-the-badge)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
+[![Install from Open VSX](https://img.shields.io/badge/Open%20VSX-Install-A60EE5?style=for-the-badge)](https://open-vsx.org/extension/jiwoomap/treering)
+
+In Grok Build, `treering init` has already installed it.
 
 ## What you get
 

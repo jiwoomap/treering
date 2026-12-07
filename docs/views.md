@@ -125,7 +125,11 @@ treering sidebar --remove   # takes it out again
 
 It needs VS Code's `code` shell command (Command Palette: "Shell Command: Install 'code' command in PATH"; on macOS the app in `/Applications` is found without it). VS Code's own chat does not expose tool-call hooks, so it is not recorded: run Claude Code or opencode in the integrated terminal and the sidebar shows what they do.
 
-Or install it from a marketplace like any other extension: [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering) (search "TreeRing", or `code --install-extension jiwoomap.treering`). Marketplace installs update themselves.
+Or install it from a marketplace like any other extension (search "TreeRing", or `code --install-extension jiwoomap.treering`). Marketplace installs update themselves.
+
+[Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering){ .md-button .md-button--primary }
+[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button .md-button--primary }
+
 
 The extension only reads the log, through the `treering` CLI, so install the CLI too.
 

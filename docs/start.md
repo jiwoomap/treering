@@ -54,6 +54,16 @@ Useful options:
 | `treering init --remove` | detach again, and uninstall the sidebar |
 | `treering sidebar` | install the sidebar into VS Code as well (and `--remove` to take it out) |
 
+### Sidebar from a marketplace
+
+The TreeRing sidebar is published as `jiwoomap.treering` on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering). Search "TreeRing" in the Extensions view of Grok Build, VS Code, VSCodium or any editor that uses either registry, or run:
+
+```sh
+code --install-extension jiwoomap.treering
+```
+
+A marketplace install updates itself. It reads the log through the `treering` CLI, so keep the CLI installed (step 1).
+
 ## 2. Look at what it recorded
 
 ```sh

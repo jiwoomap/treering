@@ -3,6 +3,9 @@
 [![CI](https://github.com/jiwoomap/treering/actions/workflows/ci.yml/badge.svg)](https://github.com/jiwoomap/treering/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![PyPI](https://img.shields.io/pypi/v/treering.svg)](https://pypi.org/project/treering/)
+[![Open VSX](https://img.shields.io/open-vsx/v/jiwoomap/treering?label=Open%20VSX)](https://open-vsx.org/extension/jiwoomap/treering)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/jiwoomap.treering?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
 
 **TreeRing** is an open-source (Apache-2.0) Python security layer for LLM agents that defends against **prompt injection** by *isolation* rather than detection: the privileged planner never sees untrusted data, quarantined readers have no tools, values carry **provenance tags**, and every decision is written to a **tamper-evident, hash-chained audit log** with **human-in-the-loop approval** where it matters. The design borrows from dendrochronology — tree rings (나이테) record the conditions of each year without the tree ever being asked.
 
@@ -50,6 +53,14 @@ treering report            # after a few sessions
 ```
 
 Works on macOS and Linux. Windows is not supported yet.
+
+**Sidebar extension**: install **TreeRing** from [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) (Grok Build, VSCodium and other editors that use Open VSX) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering): search "TreeRing" in the Extensions view, or run
+
+```sh
+code --install-extension jiwoomap.treering      # use your editor's own command, e.g. codium
+```
+
+It reads the log through the `treering` CLI, so install the CLI as above too. `treering init` still installs the sidebar into Grok Build for you without a marketplace.
 
 ### What it gives you, and where it stops
 
@@ -234,6 +245,8 @@ treering sidebar --remove   # takes it out again
 ```
 
 It needs VS Code's `code` shell command (Command Palette: "Shell Command: Install 'code' command in PATH"; on macOS the app in `/Applications` is found without it). VS Code's own chat does not expose tool-call hooks, so it is not recorded: run Claude Code or opencode in the integrated terminal and the sidebar shows what they do.
+
+Or install it from a marketplace like any other extension: [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering) (search "TreeRing", or `code --install-extension jiwoomap.treering`). Marketplace installs update themselves.
 
 The extension only reads the log, through the `treering` CLI, so install the CLI too.
 

@@ -17,6 +17,10 @@ Guardrails inspect what the model *says* after it has read the poisoned input. T
 
 Those gate what the agent *executes* and log it. TreeRing additionally gates what each module is allowed to *know*, forces structured schemas between modules, and treats human review as a fixed budget. The audit-log part is shared ground; the isolation part is not. See [Related work](related-work.md).
 
+## How is this different from other agent recorders like gryph, patchwork-audit, dashcam or agent-flight-recorder?
+
+Several tools record coding-agent tool calls, and some make the log tamper-evident; we have not audited them, so check each project for what it guarantees. TreeRing's combination is: rings hold hashes rather than content, each ring is sealed with a key that is destroyed afterwards (stealing today's key does not let anyone rewrite yesterday), the log head can be anchored outside the machine, and `treering report` / `treering watch` are built for one question: what did this agent, skill or MCP server actually do? What it does not do yet: the writer runs as your user, so it is not an OS sandbox.
+
 ## What is the relationship to CaMeL from Google DeepMind?
 
 TreeRing implements CaMeL's privileged/quarantined split and capability tags as a reusable runtime configured by a declarative manifest, and adds the provenance log and the approval budget.

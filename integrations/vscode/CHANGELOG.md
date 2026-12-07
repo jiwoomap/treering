@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.21
+
+- Claude Code: unwrap `<wake>`, `<relay>`, and `<task-notification>` prompt envelopes, preserve non-ASCII tool summaries (no `\uXXXX` escapes), and read exact model and cost from Claude Code transcripts.
+
 ## 0.0.20
 
 - Shorter marketplace name: "TreeRing: What Did Your Agent Do?".

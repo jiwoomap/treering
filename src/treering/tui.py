@@ -15,6 +15,7 @@ from typing import Any
 
 from treering.context import version_stats
 from treering.graph import graph_data
+from treering.hook import clean_tool_summary
 from treering.insights import PHASES, _bar_cells, insights_data
 from treering.policy import DEFAULT_RULES
 from treering.ringlog import Ring, RingLog
@@ -131,7 +132,7 @@ def _tool(ring: Ring) -> str:
 
 
 def _summary(ring: Ring) -> str:
-    return str(ring.payload.get("summary", "")).replace("\n", " ")
+    return clean_tool_summary(str(ring.payload.get("summary", ""))).replace("\n", " ")
 
 
 def _outcome(ring: Ring) -> str:

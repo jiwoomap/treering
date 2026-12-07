@@ -1,5 +1,54 @@
 const fs = require("fs");
 
+const SUMMARY_KEYS = [
+  "command",
+  "file_path",
+  "filePath",
+  "target_file",
+  "path",
+  "pattern",
+  "url",
+  "query",
+  "prompt",
+  "message",
+  "text",
+  "content",
+  "description",
+];
+
+function decodeJsonEscapes(text) {
+  return text
+    .replace(/\\(?:u[0-9a-fA-F]{0,3})?$/, "")
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\[nrt]/g, " ")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanSummary(raw) {
+  const text = String(raw || "");
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    return text.replace(/\s+/g, " ");
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const key of SUMMARY_KEYS) {
+        if (parsed[key]) return String(parsed[key]).replace(/\s+/g, " ");
+      }
+      return JSON.stringify(parsed).replace(/\s+/g, " ");
+    }
+  } catch {
+    const match = trimmed.match(/"(?:message|text|content|description)"\s*:\s*"((?:[^"\\]|\\.)*)/s);
+    if (match) return decodeJsonEscapes(match[1]);
+    if (trimmed.includes("\\u")) return decodeJsonEscapes(trimmed);
+  }
+  return text.replace(/\s+/g, " ");
+}
+
 function readCalls(file, limit = 300) {
   let text;
   try {
@@ -24,7 +73,7 @@ function readCalls(file, limit = 300) {
       agent: p.module === "cursor" ? "grok-build" : (p.module || "?"),
       session: p.run_id || "",
       tool: p.action.slice("tool:".length),
-      summary: String(p.summary || "").replace(/\s+/g, " "),
+      summary: cleanSummary(p.summary),
       rule: p.rule || null,
       outcome: p.would ? `would ${p.would}` : String(p.decision || ""),
     });
@@ -32,4 +81,4 @@ function readCalls(file, limit = 300) {
   return calls.slice(-limit).reverse();
 }
 
-module.exports = { readCalls };
+module.exports = { readCalls, cleanSummary };

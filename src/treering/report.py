@@ -8,6 +8,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 from treering.cost import money
+from treering.hook import clean_tool_summary
 from treering.policy import READ_TOOLS, TMP_ROOTS
 from treering.ringlog import Ring
 from treering.summary import summarize
@@ -23,7 +24,7 @@ def _tool(ring: Ring) -> str:
 
 
 def _summary(ring: Ring) -> str:
-    return str(ring.payload.get("summary", ""))
+    return clean_tool_summary(str(ring.payload.get("summary", "")))
 
 
 def _calls(rings: list[Ring], days: int, run: str | None) -> list[Ring]:

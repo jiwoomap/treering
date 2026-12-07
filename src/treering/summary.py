@@ -12,7 +12,15 @@ from treering.context import (
     request_contexts,
     session_context,
 )
-from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_sessions
+from treering.cost import (
+    BIG_CONTEXT_TOKENS,
+    _ms,
+    claude_prompts,
+    money,
+    opencode_prompts,
+    price_sessions,
+)
+from treering.hook import clean_prompt, clean_tool_summary
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import RUN_ID, TS, Ring
 
@@ -28,6 +36,9 @@ MANY_SUBAGENTS = 3
 SLOW_SECONDS = 60
 WASTE_SHOWN = 5
 COMMAND_WIDTH = 40
+_CLAUDE_PROMPT_SLACK_MS = 10_000
+_ENVELOPE_PREFIXES = ("<wake", "<relay", "<task-notification", '@"')
+_ENVELOPE_TAGS = ("<command-name>", "<system-reminder>", "<local-command-caveat>")
 
 
 def agent_of(ring: Ring) -> str:
@@ -38,10 +49,71 @@ def agent_of(ring: Ring) -> str:
     return ring.module
 
 
+def _needs_prompt_cleanup(text: str) -> bool:
+    stripped = text.lstrip()
+    return stripped.startswith(_ENVELOPE_PREFIXES) or any(tag in stripped for tag in _ENVELOPE_TAGS)
+
+
+def _match_transcript_prompt(
+    ts_ms: float, stored_summary: str, prompts: list[tuple[float, str]]
+) -> str | None:
+    nearby = [
+        (abs(ms - ts_ms), raw) for ms, raw in prompts if abs(ms - ts_ms) <= _CLAUDE_PROMPT_SLACK_MS
+    ]
+    if not nearby:
+        return None
+    prefix = stored_summary[:32]
+    same = [(gap, raw) for gap, raw in nearby if prefix and raw.startswith(prefix)]
+    pool = same or nearby
+    return min(pool, key=lambda item: item[0])[1]
+
+
 def with_stored_requests(rings: list[Ring]) -> list[Ring]:
     by_run: dict[str | None, list[Ring]] = defaultdict(list)
     for ring in rings:
         by_run[ring.run_id].append(ring)
+
+    claude_cache: dict[str | None, list[tuple[float, str]]] = {}
+    cleaned: list[Ring] = []
+    changed = False
+    for ring in rings:
+        summary = ring.payload.get("summary")
+        if isinstance(summary, str) and summary:
+            if ring.action == "prompt" and _needs_prompt_cleanup(summary):
+                raw = summary
+                if agent_of(ring) == "claude-code":
+                    if ring.run_id not in claude_cache:
+                        claude_cache[ring.run_id] = claude_prompts(ring.run_id)
+                    matched = _match_transcript_prompt(
+                        _ms(ring.ts), summary, claude_cache[ring.run_id]
+                    )
+                    if matched:
+                        raw = matched
+                new_summary = clean_prompt(raw)[:STORED_PROMPT_LIMIT]
+                if new_summary != summary:
+                    ring = Ring(
+                        ring.seq,
+                        ring.hash,
+                        ring.prev_hash,
+                        ring.payload | {"summary": new_summary},
+                        ring.seal,
+                    )
+                    changed = True
+            elif ring.action.startswith(("tool:", "result:")) and summary.lstrip().startswith(
+                ("{", "[")
+            ):
+                new_summary = clean_tool_summary(summary)
+                if new_summary != summary:
+                    ring = Ring(
+                        ring.seq,
+                        ring.hash,
+                        ring.prev_hash,
+                        ring.payload | {"summary": new_summary},
+                        ring.seal,
+                    )
+                    changed = True
+        cleaned.append(ring)
+
     extra: list[Ring] = []
     for run, group in by_run.items():
         if agent_of(group[0]) != "opencode" or any(r.action == "prompt" for r in group):
@@ -60,8 +132,8 @@ def with_stored_requests(rings: list[Ring]) -> list[Ring]:
             }
             extra.append(Ring(-1, "", "", payload, None))
     if not extra:
-        return rings
-    return sorted(rings + extra, key=lambda ring: _ms(ring.ts))
+        return cleaned if changed else rings
+    return sorted(cleaned + extra, key=lambda ring: _ms(ring.ts))
 
 
 def _result_key(ring: Ring) -> tuple[Any, ...]:

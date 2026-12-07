@@ -34,9 +34,6 @@ jobs:
         with:
           name: treering-vsix
           path: integrations/vscode/treering.vsix
-      - name: Publish to the Visual Studio Marketplace
-        if: env.VSCE_PAT != '' && env.RELEASING == 'true'
-        run: npx --yes @vscode/vsce publish --packagePath treering.vsix
       - name: Ensure Open VSX namespace
         if: env.OVSX_PAT != '' && env.RELEASING == 'true'
         continue-on-error: true
@@ -44,6 +41,10 @@ jobs:
       - name: Publish to Open VSX
         if: env.OVSX_PAT != '' && env.RELEASING == 'true'
         run: npx --yes ovsx publish treering.vsix
+      - name: Publish to the Visual Studio Marketplace
+        if: env.VSCE_PAT != '' && env.RELEASING == 'true'
+        continue-on-error: true
+        run: npx --yes @vscode/vsce publish --packagePath treering.vsix
       - name: Publish to Open VSX (trusted publishing)
         if: env.OVSX_PAT == '' && env.RELEASING == 'true'
         run: npx --yes ovsx publish treering.vsix --trusted-publishing

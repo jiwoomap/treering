@@ -7,7 +7,7 @@ import os
 import secrets
 import uuid
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -33,8 +33,22 @@ def _ratchet(key: bytes) -> bytes:
     return hashlib.sha256(key).digest()
 
 
+_last_now: datetime | None = None
+
+
 def now_iso() -> str:
-    return datetime.now(UTC).isoformat(timespec="microseconds")
+    """The current time, strictly later than any earlier call in this process.
+
+    Windows clocks on Python 3.11 and 3.12 tick every few milliseconds, so rings written
+    back to back would share a timestamp and lose their order when calls are grouped
+    into turns by time.
+    """
+    global _last_now
+    now = datetime.now(UTC)
+    if _last_now is not None and now <= _last_now:
+        now = _last_now + timedelta(microseconds=1)
+    _last_now = now
+    return now.isoformat(timespec="microseconds")
 
 
 def new_run_id() -> str:

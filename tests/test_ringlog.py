@@ -41,3 +41,22 @@ def test_persists_and_reloads(tmp_path):
     assert len(reloaded) == 2
     assert reloaded.verify() == (True, None)
     assert reloaded.rings()[1].prev_hash == log.rings()[0].hash
+
+
+def test_timestamps_stay_in_order_on_a_coarse_clock(monkeypatch):
+    """Windows clocks on Python 3.11/3.12 tick every few ms; rings must still be ordered."""
+    from datetime import UTC, datetime
+
+    from treering import ringlog
+
+    frozen = datetime(2026, 12, 7, tzinfo=UTC)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen
+
+    monkeypatch.setattr(ringlog, "datetime", Frozen)
+    monkeypatch.setattr(ringlog, "_last_now", None)
+    stamps = [ringlog.now_iso() for _ in range(3)]
+    assert stamps == sorted(set(stamps)) and len(set(stamps)) == 3

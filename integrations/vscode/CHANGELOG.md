@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.19
+
+- Marketplace listing: the name now reads "TreeRing: Reverse-Engineer Your AI Coding Agent", with a clearer description, the AI category and more search keywords, so the extension shows up when people search for what it does.
+
 ## 0.0.18
 
 - The marketplace page now says plainly that sealing is off until you run `treering seal` yourself, in your own terminal and never through the agent, and how to check it (`treering verify`, the `sealed` chip).

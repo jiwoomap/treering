@@ -457,11 +457,38 @@ def _price_grok_build(session: dict[str, Any], billed: Billed) -> None:
             call["usd"] = (micro_dollars + answered * price["input"]) / 1_000_000
 
 
+def _turn_usd(usage: dict[str, Any], billed: Billed) -> dict[str, Any]:
+    model = str(usage.get("model") or "")
+    day = int(_ms(usage.get("ts") or "") // DAY_MS) * DAY_MS
+    fed, said = usage.get("input", 0), usage.get("output", 0)
+    turn: dict[str, Any] = {"model": model}
+    rate = _billed_rate(billed, day, model)
+    if rate is not None:
+        return turn | {"usd": (fed + said) * rate, "billed": (day, model)}
+    price = table_price(model) or ASSUMED_PRICE_PER_MTOK
+    read = usage.get("cache_read", 0)
+    micro_dollars = max(fed - read, 0) * price["input"] + read * price["cache_read"]
+    micro_dollars += said * price["output"]
+    return turn | {"usd": micro_dollars / 1_000_000}
+
+
+def _use_reported_usage(session: dict[str, Any], billed: Billed) -> None:
+    for request in session["requests"]:
+        usage = request.get("_usage")
+        if not usage:
+            continue
+        request["_turn"] = [_turn_usd(u, billed) for u in usage]
+        for call in request["_calls"]:
+            if not call.get("sub"):
+                call["usd"] = 0.0
+                call.pop("billed", None)
+
+
 def _cap_at_billed(sessions: list[dict[str, Any]], billed: Billed) -> None:
     groups: dict[Any, list[dict[str, Any]]] = {}
     for session in sessions:
         for request in session["requests"]:
-            for call in request["_calls"]:
+            for call in request["_calls"] + request.get("_turn", []):
                 if call.get("billed"):
                     groups.setdefault(call["billed"], []).append(call)
     for key, calls in groups.items():
@@ -479,6 +506,7 @@ def price_sessions(sessions: list[dict[str, Any]]) -> None:
         billed = _billed_by_model(cursor_billing(), {c["model"] for c in calls if c.get("model")})
         for session in grok_build:
             _price_grok_build(session, billed)
+            _use_reported_usage(session, billed)
         _cap_at_billed(grok_build, billed)
     for session in sessions:
         price_session(session)
@@ -546,10 +574,11 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
         preset = bool(calls) and all("usd" in c for c in calls)
         per_call = [c["usd"] for c in calls] if preset else estimate_calls(calls)
         usd_of = per_call if per_call is not None else [0.0] * len(calls)
+        turn = request.get("_turn") or []
         priced_calls = [
             (c.get("model") or "", c.get("sub") or "", usd)
             for c, usd in zip(calls, usd_of, strict=True)
-        ]
+        ] + [(t["model"], "", t["usd"]) for t in turn]
         own = [(model, usd) for model, sub, usd in priced_calls if not sub]
         everything = [(model, usd) for model, _, usd in priced_calls]
         request["models"] = by_model(everything, False)
@@ -557,9 +586,11 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
         request["sub_models"] = _by_subagent([(s, m, u) for m, s, u in priced_calls], False)
         spent += everything
         request["cost"] = None
-        if per_call is not None:
-            usd = sum(per_call)
+        if per_call is not None or turn:
+            usd = sum(per_call or []) + sum(t["usd"] for t in turn)
             request["cost"] = {"usd": round(usd, 4), "exact": False, "context": None}
+            if turn:
+                request["cost"]["reported"] = True
             total, priced = total + usd, True
     session["cost"] = {"usd": round(total, 4), "exact": False} if priced else None
     session["models"] = by_model(spent, False)

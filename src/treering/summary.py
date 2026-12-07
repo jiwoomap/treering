@@ -89,6 +89,7 @@ def _new_request(prompt: str | None, ts: str) -> dict[str, Any]:
         "_calls": [],
         "_subagents": set(),
         "_model": "",
+        "_usage": [],
     }
 
 
@@ -279,6 +280,10 @@ def summarize(
                 request["_subagents"].add(str(sub_id))
         elif ring.action == "event:SubagentStart":
             request["subagents"] += 1
+        elif ring.action == "event:Stop" and ring.payload.get("usage"):
+            if not ring.payload.get("child_run"):
+                model = str(ring.payload.get("model") or request["_model"])
+                request["_usage"].append(ring.payload["usage"] | {"model": model, "ts": ring.ts})
 
     price_sessions(list(sessions.values()))
     for session in sessions.values():
@@ -289,6 +294,8 @@ def summarize(
             request["switched"] = bool(previous and current and current != previous)
             previous = current or previous
             del request["_model"]
+            del request["_usage"]
+            request.pop("_turn", None)
         session["model"] = previous or session["model"]
         if not session.get("models") and session["model"]:
             session["models"] = [

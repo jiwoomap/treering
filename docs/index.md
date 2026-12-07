@@ -20,11 +20,12 @@ hide:
 <div class="tr-hero__actions" markdown>
 [Get started](start.md){ .md-button .md-button--primary }
 [View on GitHub](https://github.com/jiwoomap/treering){ .md-button }
+[Sidebar on Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button }
 </div>
 
 <pre class="tr-hero__install"><code>uv tool install treering &amp;&amp; treering init</code></pre>
 
-Works with **Claude Code**, **Grok Build** and **opencode** on macOS and Linux.
+Works with **Claude Code**, **Grok Build** and **opencode** on macOS and Linux. The sidebar extension is on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering).
 
 </div>
 <div class="tr-hero__shot"><img src="media/graph.gif" alt="newest request on top, cost chips, a subagent branch whose external curl|bash is flagged and marked as 220 KB of waste, then hover cards explaining each"></div>
@@ -126,7 +127,7 @@ Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the
 
     ---
 
-    Five live views (`Graph`, `Insights`, `Summary`, `Flagged`, `Live`) in the activity bar. `treering init` installs it into Grok Build for you.
+    Five live views (`Graph`, `Insights`, `Summary`, `Flagged`, `Live`) in the activity bar. Install **TreeRing** from [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering), or let `treering init` put it into Grok Build for you.
 
 -   :material-monitor-dashboard: **Live dashboard**
 
@@ -145,6 +146,8 @@ uv tool install treering
 treering init          # attaches to the agents it finds; logs only, blocks nothing
 treering report        # after a few sessions
 ```
+
+For the sidebar, search "TreeRing" in your editor's Extensions view ([Open VSX](https://open-vsx.org/extension/jiwoomap/treering), [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)) or run `code --install-extension jiwoomap.treering`.
 
 Then, in a terminal **you** opened, turn on the two protections only a person may turn on:
 

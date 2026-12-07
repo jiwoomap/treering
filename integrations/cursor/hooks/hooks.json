@@ -30,6 +30,11 @@
       {
         "command": "sh \"${CURSOR_PLUGIN_ROOT}/hooks/treering-hook.sh\""
       }
+    ],
+    "stop": [
+      {
+        "command": "sh \"${CURSOR_PLUGIN_ROOT}/hooks/treering-hook.sh\""
+      }
     ]
   }
 }

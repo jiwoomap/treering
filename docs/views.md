@@ -106,7 +106,10 @@ Tokens are spent on what goes into the conversation. These signals point at the 
 Each request and session carries a dollar figure.
 
 - **opencode**: exact. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request.
-- **Claude Code and Grok Build**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Estimates under $0.05 are not shown.
+- **Grok Build**: an estimate marked `~`. When a turn ends, Grok Build's `stop` hook reports the tokens the main agent used in it, and TreeRing prices those at the rate you were billed for that model that day (the spend and token totals behind your plan's usage page). Subagents and turns recorded before this hook was attached have no reported tokens, so TreeRing falls back to what Grok Build keeps on your machine: the context size at the start of each request, with each call charged for the context it re-read. A model missing from the usage data falls back to opencode's price list (models.dev) when that is installed, then to an assumed mid-tier price. A model's total for a finished day is never shown above what was billed for it. In that fallback, calls that ran one after another count as separate turns, so a request that batches many edits reads high.
+- **Claude Code**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price.
+
+Estimates under $0.05 are not shown.
 
 The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
 

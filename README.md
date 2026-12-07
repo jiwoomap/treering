@@ -3,13 +3,16 @@
 [![CI](https://github.com/jiwoomap/treering/actions/workflows/ci.yml/badge.svg)](https://github.com/jiwoomap/treering/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![PyPI](https://img.shields.io/pypi/v/treering.svg)](https://pypi.org/project/treering/)
+[![Open VSX](https://img.shields.io/open-vsx/v/jiwoomap/treering?label=Open%20VSX)](https://open-vsx.org/extension/jiwoomap/treering)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/jiwoomap.treering?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
 
 **TreeRing** is an open-source (Apache-2.0) Python security layer for LLM agents that defends against **prompt injection** by *isolation* rather than detection: the privileged planner never sees untrusted data, quarantined readers have no tools, values carry **provenance tags**, and every decision is written to a **tamper-evident, hash-chained audit log** with **human-in-the-loop approval** where it matters. The design borrows from dendrochronology — tree rings (나이테) record the conditions of each year without the tree ever being asked.
 
 > A tree does not grow in order to keep records. Growing *is* the record.
 > If we can build AI agents the same way, we can cut them open later and read what happened.
 
-**Status**: early prototype (v0.0.12, 2026-12) · **License**: [Apache-2.0](LICENSE) · **Keywords**: AI agent security, LLM security, prompt injection defense, information flow control, capability-based security, provenance, audit log, AI safety, MCP
+**Status**: early prototype (v0.0.16, 2026-12) · **License**: [Apache-2.0](LICENSE) · **Keywords**: AI agent security, LLM security, prompt injection defense, information flow control, capability-based security, provenance, audit log, AI safety, MCP
 
 ## Reverse-engineer your agent
 
@@ -51,6 +54,14 @@ treering report            # after a few sessions
 
 Works on macOS and Linux. Windows is not supported yet.
 
+**Sidebar extension**: install **TreeRing** from [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) (Grok Build, VSCodium and other editors that use Open VSX) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering): search "TreeRing" in the Extensions view, or run
+
+```sh
+code --install-extension jiwoomap.treering      # use your editor's own command, e.g. codium
+```
+
+It reads the log through the `treering` CLI, so install the CLI as above too. `treering init` still installs the sidebar into Grok Build for you without a marketplace.
+
 ### What it gives you, and where it stops
 
 TreeRing is an audit tool, not a sandbox. It makes tampering, false reports and waste visible; it does not make them impossible.
@@ -59,7 +70,7 @@ TreeRing is an audit tool, not a sandbox. It makes tampering, false reports and 
 |---|---|---|
 | **A record the agent cannot quietly change** | Every tool call and request becomes a ring in a hash chain. Once you seal the log with your own passphrase (`treering seal`), each ring is signed with a key that is destroyed right afterwards, so an edit to an old ring shows in `treering verify`. `treering protect` adds the operating system's append-only attribute, so the file cannot be deleted or rewritten. | Sealing and protection are off until you turn them on yourself. The agent runs under your account: it cannot rewrite the past, but whatever holds the current key could forge rings from that moment on, and a user-level protection can be lifted by a process the hook never sees. |
 | **A way to check what the agent says against what it did** | "I ran the tests and they pass" becomes checkable. The record shows whether the command ran, in what order, and whether it succeeded, and `summary` and `graph` put that next to the request that caused it. | TreeRing does not read the agent's replies or judge them; you do the comparing. It sees tool calls, not reasoning. "Succeeded" means the exit status, so `cmd \|\| true` counts as success, and what a script does once it is running is invisible. |
-| **Where the money leaks** | For each request: repeated reads and commands, failure loops, large outputs, slow calls, and a context that is re-read on every turn, with a dollar figure beside it. | The figure is exact only for opencode, which stores its own costs; for Claude Code and Grok Build it is an estimate from sizes. The thresholds are rules of thumb. It reports the leak; it does not stop the spending. |
+| **Where the money leaks** | For each request: repeated reads and commands, failure loops, large outputs, slow calls, and a context that is re-read on every turn, with a dollar figure beside it. | The figure is exact only for opencode, which stores its own costs; for Claude Code and Grok Build it is an estimate. The thresholds are rules of thumb. It reports the leak; it does not stop the spending. |
 
 Or, in Claude Code, as a plugin (attaching both ways is harmless: an event that arrives twice is recorded once):
 
@@ -144,7 +155,10 @@ How the `↯` mark is decided:
 **Dollars.** Each request and session also carries a cost figure, shown at the end of its line in `summary` and `graph` and as a small chip in the sidebar (grey under $1, amber from $1, red from $5):
 
 - **opencode**: the exact figure. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request. When a long session makes every turn re-read a large context, that shows up as waste too (`every turn re-reads 640k tokens of context`).
-- **Claude Code and Grok Build**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Their hooks do not report tokens, so treat it as an order of magnitude. Estimates under $0.05 are not shown.
+- **Grok Build**: an estimate marked `~`. When a turn ends, Grok Build's `stop` hook reports the tokens the main agent used in it, and TreeRing prices those at the rate you were billed for that model that day (the spend and token totals behind your plan's usage page). Subagents and turns recorded before this hook was attached have no reported tokens, so TreeRing falls back to what Grok Build keeps on your machine: the context size at the start of each request, with each call charged for the context it re-read. A model missing from the usage data falls back to opencode's price list (models.dev) when that is installed, then to an assumed mid-tier price. A model's total for a finished day is never shown above what was billed for it. In that fallback, calls that ran one after another count as separate turns, so a request that batches many edits reads high.
+- **Claude Code**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Its hooks do not report tokens, so treat it as an order of magnitude.
+
+Estimates under $0.05 are not shown.
 
 The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
 
@@ -231,6 +245,8 @@ treering sidebar --remove   # takes it out again
 ```
 
 It needs VS Code's `code` shell command (Command Palette: "Shell Command: Install 'code' command in PATH"; on macOS the app in `/Applications` is found without it). VS Code's own chat does not expose tool-call hooks, so it is not recorded: run Claude Code or opencode in the integrated terminal and the sidebar shows what they do.
+
+Or install it from a marketplace like any other extension: [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering) (search "TreeRing", or `code --install-extension jiwoomap.treering`). Marketplace installs update themselves.
 
 The extension only reads the log, through the `treering` CLI, so install the CLI too.
 

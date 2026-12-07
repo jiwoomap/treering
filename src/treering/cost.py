@@ -7,7 +7,9 @@ import os
 import sqlite3
 import sys
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 BYTES_PER_TOKEN = 4
@@ -18,6 +20,10 @@ MIN_ESTIMATE_SHOWN = 0.05
 MAX_NESTING = 8
 BANNER_END = "\n---\n"
 AUTOMATED_PREFIX = "<system-reminder>"
+SAMPLE_SLACK_MS = 2_000
+DAY_MS = 86_400_000
+USAGE_KEY = "aiSettings.enterprisePlanUsageSnapshot"
+Billed = dict[str, dict[Any, dict[str, Any]]]
 
 
 def opencode_db() -> Path:
@@ -254,6 +260,258 @@ def estimate(calls: list[dict[str, Any]]) -> float | None:
     return None if per_call is None else sum(per_call)
 
 
+def _stamp(value: Any) -> float:
+    return float(value) if isinstance(value, int | float) else _ms(str(value))
+
+
+def cursor_contexts(
+    conversation_id: str | None, db: Path | None = None
+) -> tuple[list[tuple[float, int]], int]:
+    db = db or cursor_db()
+    if not conversation_id or not db.exists():
+        return [], 0
+    query = (
+        "select json_extract(value, '$.createdAt'), "
+        "json_extract(value, '$.contextWindowStatusAtCreation.tokensUsed') "
+        "from cursorDiskKV where key >= ? and key < ? and json_extract(value, '$.type') = 1"
+    )
+    prefix = f"bubbleId:{conversation_id}"
+    try:
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = connection.execute(query, (prefix + ":", prefix + ";")).fetchall()
+            latest = connection.execute(
+                "select json_extract(value, '$.contextTokensUsed') from cursorDiskKV where key = ?",
+                (f"composerData:{conversation_id}",),
+            ).fetchone()
+        finally:
+            connection.close()
+        samples = sorted((_stamp(at), int(used)) for at, used in rows if at and used)
+        return [s for s in samples if s[0]], int((latest or (0,))[0] or 0)
+    except (sqlite3.Error, ValueError, TypeError):
+        return [], 0
+
+
+def cursor_billing(db: Path | None = None) -> dict[tuple[int, str], dict[str, Any]]:
+    db = db or cursor_db()
+    if not db.exists():
+        return {}
+    billed: dict[tuple[int, str], dict[str, Any]] = {}
+    try:
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = connection.execute(
+                "select value from ItemTable where key = ?", (USAGE_KEY,)
+            ).fetchone()
+        finally:
+            connection.close()
+        if not row or not row[0]:
+            return {}
+        raw = row[0].decode("utf-8") if isinstance(row[0], bytes) else row[0]
+        for chart in json.loads(raw).get("charts") or []:
+            fetched = float(chart.get("fetchedAt") or 0)
+            for entry in json.loads(chart.get("response") or "{}").get("dailySpend") or []:
+                key = (int(entry["day"]), str(entry["category"]))
+                if key in billed and billed[key]["fetched"] > fetched:
+                    continue
+                billed[key] = {
+                    "usd": float(entry.get("spendCents") or 0) / 100,
+                    "tokens": int(entry.get("totalTokens") or 0),
+                    "complete": key[0] + DAY_MS <= fetched,
+                    "fetched": fetched,
+                }
+    except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+    return billed
+
+
+def _is_variant(category: str, model: str) -> bool:
+    rest = category.removeprefix(model)
+    if not category.startswith(model):
+        return False
+    return not rest or (rest[0] == "-" and not rest[1:2].isdigit())
+
+
+def _billed_by_model(billing: dict[tuple[int, str], dict[str, Any]], models: set[str]) -> Billed:
+    days: dict[Any, dict[str, Any]] = {}
+    whole: dict[Any, dict[str, Any]] = {}
+    for (day, category), entry in billing.items():
+        for model in models:
+            if not _is_variant(category, model):
+                continue
+            for group, key in ((days, (day, model)), (whole, model)):
+                bucket = group.setdefault(key, {"usd": 0.0, "tokens": 0, "complete": True})
+                bucket["usd"] += entry["usd"]
+                bucket["tokens"] += entry["tokens"]
+                bucket["complete"] = bucket["complete"] and entry["complete"]
+    return {"days": days, "models": whole}
+
+
+def _billed_rate(billed: Billed, day: int, model: str) -> float | None:
+    for bucket in (billed["days"].get((day, model)), billed["models"].get(model)):
+        if bucket and bucket["tokens"]:
+            return bucket["usd"] / bucket["tokens"]
+    return None
+
+
+def price_table_path() -> Path:
+    cache_home = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache_home) / "opencode" / "models.json"
+
+
+@lru_cache(maxsize=2)
+def _price_table(path: str, stamp: float) -> dict[str, dict[str, float]]:
+    listed: dict[str, list[dict[str, Any]]] = {}
+    table: dict[str, dict[str, float]] = {}
+    cached_share = ASSUMED_PRICE_PER_MTOK["cache_read"] / ASSUMED_PRICE_PER_MTOK["input"]
+    try:
+        providers = json.loads(Path(path).read_text(encoding="utf-8"))
+        for provider in providers.values():
+            for model_id, model in (provider.get("models") or {}).items():
+                listing = model.get("cost") or {}
+                if listing.get("input") and listing.get("output"):
+                    listed.setdefault(short_model(model_id), []).append(listing)
+        for name, listings in listed.items():
+            price = {f: median(float(c[f]) for c in listings) for f in ("input", "output")}
+            cached = [float(c["cache_read"]) for c in listings if c.get("cache_read")]
+            price["cache_read"] = median(cached) if cached else price["input"] * cached_share
+            table[name] = price
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+    return table
+
+
+def table_price(model: str) -> dict[str, float] | None:
+    path = price_table_path()
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return None
+    return _price_table(str(path), stamp).get(model)
+
+
+def _turns(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    turns: list[list[dict[str, Any]]] = []
+    busy_until = 0.0
+    for call in calls:
+        began = _ms(call.get("ts") or "")
+        same_use = bool(turns and call.get("use")) and call["use"] == turns[-1][-1].get("use")
+        if turns and (same_use or (began and began < busy_until)):
+            turns[-1].append(call)
+        else:
+            turns.append([call])
+            busy_until = 0.0
+        busy_until = max(busy_until, _ms(call.get("done") or ""))
+    return turns
+
+
+def _spread(calls: list[dict[str, Any]], start: float, end: float | None) -> None:
+    turns = _turns(calls)
+    context = start
+    for index, turn in enumerate(turns):
+        if end:
+            context = start + (end - start) * index / len(turns)
+        for call in turn:
+            asked = (call.get("in_bytes") or 0) / BYTES_PER_TOKEN
+            answered = (call.get("bytes") or 0) / BYTES_PER_TOKEN
+            call["tokens"] = (context / len(turn), asked, answered)
+        if not end:
+            context += sum(sum(call["tokens"][1:]) for call in turn)
+
+
+def _request_spans(session: dict[str, Any]) -> list[tuple[float, float | None]]:
+    samples, latest = cursor_contexts(session.get("run"))
+    starts = [_ms(r["start"]) for r in session["requests"]]
+    matched: dict[int, int] = {}
+    for at, used in samples:
+        begun = [i for i, start in enumerate(starts) if start <= at + SAMPLE_SLACK_MS]
+        if begun:
+            matched.setdefault(min(begun, key=lambda i: abs(starts[i] - at)), used)
+    spans: list[tuple[float, float | None]] = []
+    for index, start in enumerate(starts):
+        earlier = [used for at, used in samples if at < start]
+        begin = matched.get(index) or (earlier[-1] if earlier else BASE_CONTEXT_TOKENS)
+        after = matched.get(index + 1) if index + 1 < len(starts) else latest
+        spans.append((float(begin), float(after) if after and after > begin else None))
+    return spans
+
+
+def _price_grok_build(session: dict[str, Any], billed: Billed) -> None:
+    for request, (start, end) in zip(session["requests"], _request_spans(session), strict=True):
+        streams: dict[str, list[dict[str, Any]]] = {}
+        for call in request["_calls"]:
+            streams.setdefault(call.get("sub") or "", []).append(call)
+        for sub, calls in streams.items():
+            _spread(calls, BASE_CONTEXT_TOKENS if sub else start, None if sub else end)
+        for call in request["_calls"]:
+            shared, asked, answered = call.pop("tokens")
+            model = call.get("model") or ""
+            day = int(_ms(call.get("ts") or "") // DAY_MS) * DAY_MS
+            rate = _billed_rate(billed, day, model)
+            if rate is not None:
+                call["usd"] = (shared + asked + answered) * rate
+                call["billed"] = (day, model)
+                continue
+            price = table_price(model) or ASSUMED_PRICE_PER_MTOK
+            micro_dollars = shared * price["cache_read"] + asked * price["output"]
+            call["usd"] = (micro_dollars + answered * price["input"]) / 1_000_000
+
+
+def _turn_usd(usage: dict[str, Any], billed: Billed) -> dict[str, Any]:
+    model = str(usage.get("model") or "")
+    day = int(_ms(usage.get("ts") or "") // DAY_MS) * DAY_MS
+    fed, said = usage.get("input", 0), usage.get("output", 0)
+    turn: dict[str, Any] = {"model": model}
+    rate = _billed_rate(billed, day, model)
+    if rate is not None:
+        return turn | {"usd": (fed + said) * rate, "billed": (day, model)}
+    price = table_price(model) or ASSUMED_PRICE_PER_MTOK
+    read = usage.get("cache_read", 0)
+    micro_dollars = max(fed - read, 0) * price["input"] + read * price["cache_read"]
+    micro_dollars += said * price["output"]
+    return turn | {"usd": micro_dollars / 1_000_000}
+
+
+def _use_reported_usage(session: dict[str, Any], billed: Billed) -> None:
+    for request in session["requests"]:
+        usage = request.get("_usage")
+        if not usage:
+            continue
+        request["_turn"] = [_turn_usd(u, billed) for u in usage]
+        for call in request["_calls"]:
+            if not call.get("sub"):
+                call["usd"] = 0.0
+                call.pop("billed", None)
+
+
+def _cap_at_billed(sessions: list[dict[str, Any]], billed: Billed) -> None:
+    groups: dict[Any, list[dict[str, Any]]] = {}
+    for session in sessions:
+        for request in session["requests"]:
+            for call in request["_calls"] + request.get("_turn", []):
+                if call.get("billed"):
+                    groups.setdefault(call["billed"], []).append(call)
+    for key, calls in groups.items():
+        bucket = billed["days"].get(key)
+        total = sum(call["usd"] for call in calls)
+        if bucket and bucket["complete"] and total > bucket["usd"]:
+            for call in calls:
+                call["usd"] *= bucket["usd"] / total
+
+
+def price_sessions(sessions: list[dict[str, Any]]) -> None:
+    grok_build = [s for s in sessions if s.get("agent") == "grok-build"]
+    if grok_build:
+        calls = [c for s in grok_build for r in s["requests"] for c in r["_calls"]]
+        billed = _billed_by_model(cursor_billing(), {c["model"] for c in calls if c.get("model")})
+        for session in grok_build:
+            _price_grok_build(session, billed)
+            _use_reported_usage(session, billed)
+        _cap_at_billed(grok_build, billed)
+    for session in sessions:
+        price_session(session)
+
+
 def by_model(pairs: list[tuple[str, float]], exact: bool) -> list[dict[str, Any]]:
     totals: dict[str, float] = {}
     for model, usd in pairs:
@@ -313,12 +571,14 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
     spent: list[tuple[str, float]] = []
     for request in requests:
         calls = request["_calls"]
-        per_call = estimate_calls(calls)
+        preset = bool(calls) and all("usd" in c for c in calls)
+        per_call = [c["usd"] for c in calls] if preset else estimate_calls(calls)
         usd_of = per_call if per_call is not None else [0.0] * len(calls)
+        turn = request.get("_turn") or []
         priced_calls = [
             (c.get("model") or "", c.get("sub") or "", usd)
             for c, usd in zip(calls, usd_of, strict=True)
-        ]
+        ] + [(t["model"], "", t["usd"]) for t in turn]
         own = [(model, usd) for model, sub, usd in priced_calls if not sub]
         everything = [(model, usd) for model, _, usd in priced_calls]
         request["models"] = by_model(everything, False)
@@ -326,9 +586,11 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
         request["sub_models"] = _by_subagent([(s, m, u) for m, s, u in priced_calls], False)
         spent += everything
         request["cost"] = None
-        if per_call is not None:
-            usd = sum(per_call)
+        if per_call is not None or turn:
+            usd = sum(per_call or []) + sum(t["usd"] for t in turn)
             request["cost"] = {"usd": round(usd, 4), "exact": False, "context": None}
+            if turn:
+                request["cost"]["reported"] = True
             total, priced = total + usd, True
     session["cost"] = {"usd": round(total, 4), "exact": False} if priced else None
     session["models"] = by_model(spent, False)

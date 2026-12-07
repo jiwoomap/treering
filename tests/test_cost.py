@@ -472,3 +472,136 @@ def test_models_seen_on_hook_events_are_estimated_per_model(tmp_path):
     assert one["models"][0]["model"] == "gpt-5" and one["models"][0]["text"].startswith("~$")
     assert [m["model"] for m in session["models"]] == ["gpt-5", "sonnet-4"]
     assert ["model", "⇄ sonnet-4", ""] in two["lines"]
+
+
+DAY_MS = 86_400_000
+
+
+def _grok_build_rings(log_path, **usage):
+    def event(name, **fields):
+        return {"hook_event_name": name, "conversation_id": "c1", "model_id": "gem-1", **fields}
+
+    calls = [
+        {"tool_name": "Read", "tool_input": {"file_path": f"{name}.py"}, "tool_use_id": name}
+        for name in ("a", "b", "c")
+    ]
+    run_hook(event("beforeSubmitPrompt", prompt="go"), log_path)
+    for call in calls[:2]:
+        run_hook(event("preToolUse", **call), log_path)
+    for call in calls[:2]:
+        run_hook(event("postToolUse", **call, tool_output="ok"), log_path)
+    for call in (calls[2], calls[2] | {"tool_name": "Write"}):
+        run_hook(event("preToolUse", **call), log_path)
+        run_hook(event("postToolUse", **call, tool_output="ok"), log_path)
+    if usage:
+        _stop(log_path, **usage)
+    run_hook(event("beforeSubmitPrompt", prompt="thanks"), log_path)
+    return RingLog(log_path).rings()
+
+
+def _grok_build_state(tmp_path, monkeypatch, rings, category, cents, tokens, complete=False):
+    started = next(r.ts for r in rings if r.action == "prompt")
+    day = _ms(started) // DAY_MS * DAY_MS
+    spend = {"day": str(day), "category": category, "spendCents": cents, "totalTokens": str(tokens)}
+    chart = {
+        "fetchedAt": day + (DAY_MS if complete else 1),
+        "response": json.dumps({"dailySpend": [spend]}),
+    }
+    bubble = {
+        "type": 1,
+        "createdAt": started.replace("+00:00", "Z"),
+        "contextWindowStatusAtCreation": {"tokensUsed": 100_000},
+    }
+    db = tmp_path / "state.vscdb"
+    connection = sqlite3.connect(db)
+    connection.execute("create table cursorDiskKV (key text unique, value blob)")
+    connection.execute("create table ItemTable (key text unique, value blob)")
+    connection.execute(
+        "insert into cursorDiskKV values ('bubbleId:c1:b1', ?)", (json.dumps(bubble),)
+    )
+    connection.execute(
+        "insert into ItemTable values (?, ?)", (cost.USAGE_KEY, json.dumps({"charts": [chart]}))
+    )
+    connection.commit()
+    connection.close()
+    monkeypatch.setenv("TREERING_CURSOR_DB", str(db))
+
+
+def test_grok_build_uses_the_stored_context_and_the_billed_rate(tmp_path, monkeypatch):
+    rings = _grok_build_rings(tmp_path / "rings.jsonl")
+    _grok_build_state(tmp_path, monkeypatch, rings, "gem-1-high", 1000, 10_000_000)
+
+    assert cost.cursor_contexts("c1")[0][0][1] == 100_000
+    (session,) = summarize(rings, newest_first=False)
+    request = session["requests"][0]
+    assert session["agent"] == "grok-build" and request["calls"] == 4
+    assert 0.2 <= request["cost"]["usd"] < 0.201 and request["cost"]["exact"] is False
+    assert request["cost_text"] == "~$0.20" and session["models"][0]["model"] == "gem-1"
+
+
+def test_grok_build_day_total_never_exceeds_what_was_billed(tmp_path, monkeypatch):
+    rings = _grok_build_rings(tmp_path / "rings.jsonl")
+    _grok_build_state(tmp_path, monkeypatch, rings, "gem-1-high", 5, 50_000, complete=True)
+    (session,) = summarize(rings, newest_first=False)
+    assert session["cost"] == {"usd": 0.05, "exact": False}
+
+    (tmp_path / "open").mkdir()
+    _grok_build_state(tmp_path / "open", monkeypatch, rings, "gem-1-high", 5, 50_000)
+    (session,) = summarize(rings, newest_first=False)
+    assert 0.2 <= session["cost"]["usd"] < 0.201
+
+
+def test_grok_build_falls_back_to_the_price_table_for_unbilled_models(tmp_path, monkeypatch):
+    rings = _grok_build_rings(tmp_path / "rings.jsonl")
+    _grok_build_state(tmp_path, monkeypatch, rings, "another-model", 1000, 10_000_000)
+    table = {
+        "one": {"models": {"vendor/gem-1": {"cost": {"input": 10, "output": 50, "cache_read": 2}}}},
+        "two": {"models": {"gem-1@default": {"cost": {"input": 30, "output": 70}}}},
+        "free": {"models": {"gem-1": {"cost": {"input": 0, "output": 0}}}},
+    }
+    path = cost.price_table_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(table))
+
+    assert cost.table_price("gem-1") == {"input": 20.0, "output": 60.0, "cache_read": 2.0}
+    assert cost.table_price("unknown") is None
+    (session,) = summarize(rings, newest_first=False)
+    assert 0.4 <= session["cost"]["usd"] < 0.41
+
+
+def _stop(log_path, **usage):
+    event = {"hook_event_name": "stop", "conversation_id": "c1", "model_id": "gem-1"}
+    return run_hook(event | {"generation_id": "g1", "status": "completed"} | usage, log_path)
+
+
+def test_grok_build_stop_hook_records_the_turns_reported_tokens(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    result = _stop(log_path, input_tokens=44_457, output_tokens=44, cache_read_tokens=6_784)
+    assert result.stdout == "{}"
+    (ring,) = RingLog(log_path).rings()
+    assert ring.action == "event:Stop" and ring.payload["model"] == "gem-1"
+    assert ring.payload["usage"] == {"input": 44_457, "output": 44, "cache_read": 6_784}
+
+
+def test_grok_build_prices_the_main_agent_from_reported_tokens(tmp_path, monkeypatch):
+    usage = {"input_tokens": 900_000, "output_tokens": 100_000, "cache_read_tokens": 800_000}
+    rings = _grok_build_rings(tmp_path / "rings.jsonl", **usage)
+    _grok_build_state(tmp_path, monkeypatch, rings, "gem-1-high", 1000, 10_000_000)
+
+    (session,) = summarize(rings, newest_first=False)
+    request = session["requests"][0]
+    assert request["cost"]["usd"] == 1.0 and request["cost"]["reported"] is True
+    assert request["main_model"] == "gem-1" and request["cost_text"] == "~$1.00"
+
+
+def test_grok_build_reported_tokens_fall_back_to_list_prices(tmp_path, monkeypatch):
+    log_path = tmp_path / "rings.jsonl"
+    prompt = {"hook_event_name": "beforeSubmitPrompt", "conversation_id": "c1", "prompt": "hi"}
+    run_hook(prompt, log_path)
+    _stop(log_path, input_tokens=1_000_000, output_tokens=100_000, cache_read_tokens=500_000)
+    rings = RingLog(log_path).rings()
+    _grok_build_state(tmp_path, monkeypatch, rings, "another-model", 1000, 10_000_000)
+
+    (session,) = summarize(rings, newest_first=False)
+    expected = (500_000 * 3.0 + 500_000 * 0.30 + 100_000 * 15.0) / 1_000_000
+    assert abs(session["requests"][0]["cost"]["usd"] - expected) < 1e-4

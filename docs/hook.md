@@ -7,6 +7,14 @@ description: Wire treering hook into Claude Code settings or an opencode plugin 
 
 `treering init` does everything on this page for you ([Get started](start.md)). Read on if you want to see or write the wiring yourself.
 
+![treering init attaches the hook; four tool calls are allowed, denied or sent to a human; editing a ring makes verify fail](media/hook.gif)
+
+No agent at hand? Replay the second half of that recording against a throwaway log:
+
+```sh
+uvx treering demo --hook
+```
+
 ## Claude Code: one hook, zero agent code
 
 The fastest way to see real rings: let Claude Code call `treering hook` on every tool use. The hook runs as a **separate process** from the agent — which is exactly what the single-writer principle needs — reads the tool call as JSON on stdin, appends one sealed ring, and (optionally) denies or asks.

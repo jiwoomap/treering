@@ -77,20 +77,20 @@ extra:
 
 nav:
   - Home: index.md
-  - Use it:
-      - Get started: start.md
+  - Get started: start.md
+  - Guide:
       - What you can look at: views.md
       - The record and its limits: record.md
       - Attach the hook by hand: hook.md
-  - Background:
+      - FAQ: faq.md
+  - How it works:
+      - Design notes: design.md
       - How isolation works: concepts.md
       - Isolation demo: demo.md
-      - Design notes: design.md
       - Detection: detection.md
       - Manifest reference: manifest.md
       - Principles: principles.md
       - Threat model & limits: threat-model.md
       - Related work: related-work.md
       - Roadmap: roadmap.md
-  - FAQ: faq.md
   - 한국어: ko.md

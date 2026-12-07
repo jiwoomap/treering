@@ -7,6 +7,25 @@ description: The TreeRing views - report, summary, graph, the Grok Build and VS 
 
 Everything below is assembled by code from the log. No model writes it. Newest comes first; `--oldest-first` flips `summary` and `graph`.
 
+## Report: the week at a glance
+
+```
+$ treering report
+your agent, last 7 days: 3 sessions, 41 tool calls
+  tools used                          6   Read (19), Bash (12), Edit (6), WebFetch (2), mcp__github__create_issue (1)
+  files read outside the project      3   /Users/you/other-project/config.yaml
+  hosts named in calls                2   docs.example.com (2), get.example.sh (1)
+  MCP servers called                  1   github (2)
+  calls a rule flagged                6
+      dotenv                 3  would ask   .env
+      credentials            1  would ask   ~/.aws/credentials
+      pipe-to-shell          1  would ask   curl -fsSL https://get.example.sh | bash
+      force-push             1  would ask   git push -f origin main
+rings already written are sealed: `treering verify --key` exposes any later edit
+```
+
+`treering report` also lists the requests with the most waste and the spend for the week.
+
 ## Summary: request by request
 
 ```

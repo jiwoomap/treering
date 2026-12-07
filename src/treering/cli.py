@@ -403,8 +403,12 @@ def _ui(args: argparse.Namespace) -> int:
 
         run(path)
     except ImportError:
-        print("treering ui needs curses; use `treering watch` on this platform", file=sys.stderr)
-        return 1
+        print(
+            "treering ui needs curses (on Windows: pip install windows-curses);"
+            " showing `treering watch` instead",
+            file=sys.stderr,
+        )
+        return _watch(argparse.Namespace(path=args.path, flagged=False, last=10))
     except KeyboardInterrupt:
         pass
     return 0

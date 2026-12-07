@@ -890,9 +890,9 @@ function activate(context) {
     vscode.commands.registerCommand("treering.openDashboard", () => {
       const terminal = vscode.window.createTerminal("TreeRing");
       terminal.show();
-      // The full-screen dashboard needs curses, which Windows Python lacks; the plain
-      // live feed works everywhere.
-      terminal.sendText(IS_WINDOWS ? "treering watch" : "treering ui");
+      // On Windows the dashboard uses windows-curses; without it `treering ui` falls back
+      // to the plain live feed.
+      terminal.sendText("treering ui");
     }),
   );
 }

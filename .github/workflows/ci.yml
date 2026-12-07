@@ -50,6 +50,8 @@ jobs:
       - run: uv run pytest -q
       - run: uv run treering demo
       - run: uv run treering demo --hook
+      - name: The full-screen dashboard's curses loads
+        run: uv run python -c "import curses, treering.tui"
       - name: Hooks written by treering init run in PowerShell
         shell: pwsh
         run: |

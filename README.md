@@ -30,6 +30,9 @@ Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usua
 
 In Grok Build, `treering init` has already installed it.
 
+> [!IMPORTANT]
+> **Seal the log yourself.** Until you do, the log is only hash-chained and the agent could rewrite it. Open a terminal **yourself** (not through the agent) and run `treering seal`; then `treering verify` should print `seals    intact` and the sidebar shows `sealed`. Never ask the agent to do this: if it held the key, the seal would prove nothing. [Details](https://jiwoomap.github.io/treering/record/#sealing-is-a-persons-job)
+
 ## What you get
 
 - **A record the agent cannot quietly change**: hash-chained rings, sealed with your own passphrase.
@@ -49,4 +52,4 @@ It is an audit tool, not a sandbox: it makes problems visible, not impossible ([
 
 **[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
 
-Early prototype (v0.0.17). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).
+Early prototype (v0.0.18). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).

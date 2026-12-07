@@ -12,6 +12,9 @@ TreeRing answers that by recording **every tool call** from **Claude Code**, **G
 **Flagged**, and **Live** update as the agent works—what was read, edited, and run; what looked
 risky; what looked wasteful; and what it cost per request and per model.
 
+> **After installing, seal the log yourself in your own terminal: `treering seal`.**
+> The agent must not do it. Why, and how to check, is in "Seal the log yourself" below.
+
 Full story and lessons from real sessions:
 [What was my coding agent actually doing? (And why a cheaper model was often enough)](https://dev.to/jiwoomap/what-was-my-coding-agent-actually-doing-and-why-a-cheaper-model-was-often-enough-249o).
 
@@ -62,6 +65,31 @@ treering init                # attaches to the agents it finds; logs only, block
 
 The extension is the sidebar; the `treering` CLI does the recording. Work with your agent in the
 terminal, then open the **TreeRing** icon in the activity bar.
+
+## ⚠️ Seal the log yourself. Do not ask the agent.
+
+Until you seal it, the log is only hash-chained: anything that can write the file, the agent
+included, can rewrite a ring and recompute every hash after it. **Sealing** signs each ring with a
+key derived from your passphrase and then destroys that key, so a later edit shows up in
+`treering verify`. It is off until you turn it on.
+
+**A person has to do this, in a terminal window you opened yourself** (not the agent's chat and
+not the agent's terminal). If the agent ran it, the agent would have held the key, and the seal
+would prove nothing. The hook blocks an agent that tries.
+
+```sh
+treering seal       # type a long passphrase twice; nothing secret is printed
+treering protect    # optional: the log can grow but cannot be deleted or rewritten
+```
+
+**Check it**
+
+- The sidebar chip next to each session reads **`sealed`**. `unsealed` means sealing is still
+  off; `tampered at ring N` means a ring was changed.
+- Run `treering verify` yourself any time. It asks for the passphrase and should print
+  `chain    intact` and `seals    intact`.
+
+Keep the passphrase: it cannot be recovered, and without it the seals cannot be checked.
 
 ## Limits
 

@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.15
+
+- Re-release after restoring `uv.lock` so PyPI and marketplace versions stay in sync.
+
 ## 0.0.14
 
 - Richer marketplace short description and README (aligned with the dev.to write-up).

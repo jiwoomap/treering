@@ -84,7 +84,7 @@ def test_init_installs_and_removes_cursor_hooks(tmp_path):
     init.run(plan, ["cursor"])
     init.run(plan, ["cursor"])
     hooks = json.loads(path.read_text())["hooks"]
-    assert hooks["stop"] == original["hooks"]["stop"]
+    assert hooks["stop"][0] == original["hooks"]["stop"][0] and len(hooks["stop"]) == 2
     assert len(hooks["preToolUse"]) == 1 and len(hooks["postToolUse"]) == 1
     assert hooks["preToolUse"][0]["command"].endswith("--policy default --observe")
 

@@ -147,7 +147,12 @@ treering init          # attaches to the agents it finds; logs only, blocks noth
 treering report        # after a few sessions
 ```
 
-For the sidebar, search "TreeRing" in your editor's Extensions view ([Open VSX](https://open-vsx.org/extension/jiwoomap/treering), [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)) or run `code --install-extension jiwoomap.treering`.
+For the sidebar, one click:
+
+[Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering){ .md-button .md-button--primary }
+[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button .md-button--primary }
+
+Or search "TreeRing" in your editor's Extensions view, or run `code --install-extension jiwoomap.treering`.
 
 Then, in a terminal **you** opened, turn on the two protections only a person may turn on:
 

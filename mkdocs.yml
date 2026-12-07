@@ -57,7 +57,11 @@ markdown_extensions:
       permalink: true
   - pymdownx.details
   - pymdownx.highlight
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
   - pymdownx.emoji:
@@ -73,16 +77,20 @@ extra:
 
 nav:
   - Home: index.md
-  - Use it:
-      - Get started: start.md
+  - Get started: start.md
+  - Guide:
       - What you can look at: views.md
       - The record and its limits: record.md
-  - Background:
+      - Attach the hook by hand: hook.md
+      - FAQ: faq.md
+  - How it works:
+      - Design notes: design.md
       - How isolation works: concepts.md
+      - Isolation demo: demo.md
+      - Detection: detection.md
       - Manifest reference: manifest.md
       - Principles: principles.md
       - Threat model & limits: threat-model.md
       - Related work: related-work.md
       - Roadmap: roadmap.md
-  - FAQ: faq.md
   - 한국어: ko.md

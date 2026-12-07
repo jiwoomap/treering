@@ -21,7 +21,9 @@ Status: early prototype (v0.0.16)
 
 ## Files
 
-- [README](https://github.com/jiwoomap/treering/blob/main/README.md): problem, tree-ring inspiration, architecture, principles, scope, FAQ.
+- [README](https://github.com/jiwoomap/treering/blob/main/README.md): what it does, quick start, features, screenshots.
+- [Design notes](https://jiwoomap.github.io/treering/design/): problem, tree-ring inspiration, architecture, scope, limitations, next steps.
+- [Isolation demo](https://jiwoomap.github.io/treering/demo/): prompt-injection demo, run from source, how verify detects edits.
 - [examples/meeting_notes.yaml](https://github.com/jiwoomap/treering/blob/main/examples/meeting_notes.yaml): reference manifest (reader/planner/sender).
 - [src/treering/runtime.py](https://github.com/jiwoomap/treering/blob/main/src/treering/runtime.py): least-knowledge executor.
 - [src/treering/manifest.py](https://github.com/jiwoomap/treering/blob/main/src/treering/manifest.py): manifest model and validation rules.

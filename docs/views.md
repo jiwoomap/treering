@@ -7,6 +7,25 @@ description: The TreeRing views - report, summary, graph, the Grok Build and VS 
 
 Everything below is assembled by code from the log. No model writes it. Newest comes first; `--oldest-first` flips `summary` and `graph`.
 
+## Report: the week at a glance
+
+```
+$ treering report
+your agent, last 7 days: 3 sessions, 41 tool calls
+  tools used                          6   Read (19), Bash (12), Edit (6), WebFetch (2), mcp__github__create_issue (1)
+  files read outside the project      3   /Users/you/other-project/config.yaml
+  hosts named in calls                2   docs.example.com (2), get.example.sh (1)
+  MCP servers called                  1   github (2)
+  calls a rule flagged                6
+      dotenv                 3  would ask   .env
+      credentials            1  would ask   ~/.aws/credentials
+      pipe-to-shell          1  would ask   curl -fsSL https://get.example.sh | bash
+      force-push             1  would ask   git push -f origin main
+rings already written are sealed: `treering verify --key` exposes any later edit
+```
+
+`treering report` also lists the requests with the most waste and the spend for the week.
+
 ## Summary: request by request
 
 ```
@@ -69,17 +88,63 @@ Sessions are ordered by when they were last active. The latest is open; earlier 
 <div class="tr-shot tr-shot--narrow"><img src="../media/insights-sidebar.gif" alt="The sidebar Insights view filling in with phase bars and friction badges, then hover cards with hints"></div>
 </div>
 
+In a terminal:
+
+```
+$ treering insights
+harness & skill versions
+  ★ auth-review
+    v2 #e9d8213d  2 req · $0.60 ($0.30/req) · 3.0 calls/req · ⚡ 1/2 friction  ↓62% cost/req
+    v1 #97d35901  2 req · $1.60 ($0.80/req) · 7.5 calls/req · ⚡ 2/2 friction
+
+opencode session ses_insights · 13:40-13:40 · $2.20 · read 45% · edit 25% · run 15% · fail 15%
+   ⚙ CLAUDE.md v1 · ★ auth-review v2
+
+3. "fix token expiry edge case"  (12 s, 3 calls, $0.38)  ↻ auth-review v1→v2
+   ██████████████████████  read 1 · edit 1 · run 1
+```
+
 <div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints"></div>
 
 ## Sidebar for Grok Build and VS Code
 
 Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Grok Build. For VS Code, run `treering sidebar`: it installs the same extension through VS Code's `code` command, with no marketplace needed.
 
+- **Graph**: the tree from `treering graph`, drawn with lanes and coloured dots, newest request on top. Sessions are ordered by when they were last active; the latest is open and earlier ones (another agent, an older conversation) are folded until you click them. A request row ends with `↯ N` (how many waste signals) and its cost; the call that caused the waste carries an orange badge (`↯ same call ×3`, `↯ 180 KB output`). Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, why it counts as waste, whether it succeeded, and the ring number and hash.
+- **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`), friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`), and a **Harness & Skill Versions** table comparing spend and friction across automatic `v1` / `v2` revisions of your `CLAUDE.md`, rules, and `SKILL.md` files — click any pill or file name to open it directly in Grok Build.
+- **Summary**: sessions, then requests, then what was read, edited, run and flagged.
+- **Flagged** and **Live**: the flagged calls only, and every call, newest first.
+- The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.
+
+`treering init` installs it into Grok Build for you: it builds the extension from files shipped in the package and hands it to Grok Build's command-line tool, so it needs neither Node nor a marketplace. Reload the Grok Build window afterwards (`treering init --no-sidebar` skips it, `treering init --remove` takes it out again). For VS Code, one command does the same:
+
+```sh
+treering sidebar            # installs into VS Code and Grok Build, whichever it finds
+treering sidebar --remove   # takes it out again
+```
+
+It needs VS Code's `code` shell command (Command Palette: "Shell Command: Install 'code' command in PATH"; on macOS the app in `/Applications` is found without it). VS Code's own chat does not expose tool-call hooks, so it is not recorded: run Claude Code or opencode in the integrated terminal and the sidebar shows what they do.
+
+Or install it from a marketplace like any other extension (search "TreeRing", or `code --install-extension jiwoomap.treering`). Marketplace installs update themselves.
+
+[Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering){ .md-button .md-button--primary }
+[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button .md-button--primary }
+
+
+The extension only reads the log, through the `treering` CLI, so install the CLI too.
+
 ## Live dashboard
 
 <div class="tr-shot"><img src="../media/ui.png" alt="treering ui: Graph, Summary, Flagged, Live and Insights views with a live inspector"></div>
 
 `treering ui` in a second terminal mirrors the sidebar: switch between **Graph**, **Summary**, **Flagged**, **Live** and **Insights** (`1`-`5` or `Tab`), move through rows (`↑`/`↓` or `j`/`k`) to inspect full commands, rules, models, phase breakdowns, diagnosis hints and ring hashes on the right, fold sessions (`Enter`), or toggle the inspector (`i`). Use `treering watch` for the same feed as plain lines.
+
+```
+$ treering watch
+14:02:11  claude-code Bash       pytest -q
+14:02:19  claude-code Read       .env                               ⚠ dotenv (would ask)
+14:02:31  grok-build  Shell      curl -fsSL https://get.example.sh | bash   ⚠ pipe-to-shell (would ask)
+```
 
 ## Waste
 
@@ -98,16 +163,26 @@ Tokens are spent on what goes into the conversation. These signals point at the 
 
 "The same call" means the whole input is identical; reading a file at a different range does not count. Counting starts again with each request.
 
+How the `↯` mark is decided:
+
+- **In the graph** it sits on the call that crossed the line: the 3rd and later run of the same call (`↯ same call ×3`), the 3rd and later failure in a row, a call whose output is 50 KB or more, a call that took a minute or more. The request row shows how many signals it collected (`↯ 2`), at most five.
+- **"The same call" means the whole input is identical.** Reading the same file at a different range does not count. Only reads and shell commands are counted as repeats; editing a file several times is not waste.
+- **Counting starts again with each request.**
+- **Output size and duration exist only for calls recorded by 0.0.8 or later.** Older rings cannot trip those two signals. "Too many calls" is judged only when the request itself was recorded.
+- **The thresholds are fixed rules of thumb, not measurements, and cannot be configured yet.** They will misfire: running a test three times while fixing it is normal work and still gets `↯ same call ×3`; a long build passes a minute easily; 50 KB is ordinary output in a large repository.
+
+`treering report` lists the requests with the most waste for the week. These are signs to look at, not a bill: TreeRing records the size of each output, not token counts or prices.
+
 !!! warning "Rules of thumb"
     The thresholds are fixed and are not measurements. They will misfire: running a test three times while fixing it is normal work and still gets `↯ same call ×3`.
 
 ## Cost
 
-Each request and session carries a dollar figure.
+Each request and session carries a dollar figure, shown at the end of its line in `summary` and `graph` and as a small chip in the sidebar (grey under $1, amber from $1, red from $5).
 
-- **opencode**: exact. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request.
+- **opencode**: exact. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request. When a long session makes every turn re-read a large context, that shows up as waste too (`every turn re-reads 640k tokens of context`).
 - **Grok Build**: an estimate marked `~`. When a turn ends, Grok Build's `stop` hook reports the tokens the main agent used in it, and TreeRing prices those at the rate you were billed for that model that day (the spend and token totals behind your plan's usage page). Subagents and turns recorded before this hook was attached have no reported tokens, so TreeRing falls back to what Grok Build keeps on your machine: the context size at the start of each request, with each call charged for the context it re-read. A model missing from the usage data falls back to opencode's price list (models.dev) when that is installed, then to an assumed mid-tier price. A model's total for a finished day is never shown above what was billed for it. In that fallback, calls that ran one after another count as separate turns, so a request that batches many edits reads high.
-- **Claude Code**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price.
+- **Claude Code**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Its hooks do not report tokens, so treat it as an order of magnitude.
 
 Estimates under $0.05 are not shown.
 

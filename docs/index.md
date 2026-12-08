@@ -149,8 +149,9 @@ treering report        # after a few sessions
 
 For the sidebar, one click:
 
-[Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering){ .md-button .md-button--primary }
-[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button .md-button--primary }
+[Install in Grok Build](https://jiwoomap.github.io/treering/install/cursor.html){ .md-button .md-button--primary }
+[Install in VS Code](https://jiwoomap.github.io/treering/install/vscode.html){ .md-button .md-button--primary }
+[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button }
 
 Or search "TreeRing" in your editor's Extensions view, or run `code --install-extension jiwoomap.treering`.
 

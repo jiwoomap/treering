@@ -127,8 +127,9 @@ It needs VS Code's `code` shell command (Command Palette: "Shell Command: Instal
 
 Or install it from a marketplace like any other extension (search "TreeRing", or `code --install-extension jiwoomap.treering`). Marketplace installs update themselves.
 
-[Install from VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering){ .md-button .md-button--primary }
-[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button .md-button--primary }
+[Install in Grok Build](https://jiwoomap.github.io/treering/install/cursor.html){ .md-button .md-button--primary }
+[Install in VS Code](https://jiwoomap.github.io/treering/install/vscode.html){ .md-button .md-button--primary }
+[Install from Open VSX](https://open-vsx.org/extension/jiwoomap/treering){ .md-button }
 
 
 The extension only reads the log, through the `treering` CLI, so install the CLI too.

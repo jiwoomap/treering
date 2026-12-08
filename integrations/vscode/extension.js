@@ -105,19 +105,26 @@ async function openLocalFile(filePath) {
   }
 }
 
+const EXEC_MAX_BUFFER = 32 * 1024 * 1024;
+
 function runTreering(args) {
   const attempt = (candidates) =>
     new Promise((resolve) => {
       if (!candidates.length) return resolve(null);
       const [command, prefix] = candidates[0];
-      execFile(command, [...prefix, ...args], { timeout: 15000 }, (error, stdout) => {
-        if (error) return resolve(attempt(candidates.slice(1)));
-        try {
-          resolve(JSON.parse(stdout));
-        } catch {
-          resolve(attempt(candidates.slice(1)));
+      execFile(
+        command,
+        [...prefix, ...args],
+        { timeout: 15000, maxBuffer: EXEC_MAX_BUFFER },
+        (error, stdout) => {
+          if (error) return resolve(attempt(candidates.slice(1)));
+          try {
+            resolve(JSON.parse(stdout));
+          } catch {
+            resolve(attempt(candidates.slice(1)));
+          }
         }
-      });
+      );
     });
   return attempt(treeringCommands());
 }

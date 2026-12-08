@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.22
+
+- Fix sidebar Insights showing "No sessions yet." when `treering insights --json` output exceeds Node.js's 1 MB `execFile` buffer limit (raised to 32 MB).
+
 ## 0.0.21
 
 - Claude Code: unwrap `<wake>`, `<relay>`, and `<task-notification>` prompt envelopes, preserve non-ASCII tool summaries (no `\uXXXX` escapes), and read exact model and cost from Claude Code transcripts.

@@ -25,6 +25,7 @@ Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usua
 
 **Editor sidebar**: one click, no setup. It reads the log through the CLI above.
 
+[![Install in Grok Build](https://img.shields.io/badge/Grok%20Build-Install-111111?style=for-the-badge)](https://jiwoomap.github.io/treering/install/cursor.html)
 [![Install from VS Code Marketplace](https://img.shields.io/badge/VS%20Code%20Marketplace-Install-007ACC?style=for-the-badge)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
 [![Install from Open VSX](https://img.shields.io/badge/Open%20VSX-Install-A60EE5?style=for-the-badge)](https://open-vsx.org/extension/jiwoomap/treering)
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from treering.context import detect_item_from_call, detect_items_from_prompt, snapshot_context
-from treering.cost import cursor_lineage, opencode_lineage
+from treering.cost import cursor_effort, cursor_lineage, effort_from_model, opencode_lineage
 from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
 
@@ -349,6 +349,23 @@ def _model_name(event: dict[str, Any]) -> str:
     return str(model or "").split("@", 1)[0].rsplit("/", 1)[-1]
 
 
+def _model_effort(event: dict[str, Any], conversation_id: str) -> str:
+    for key in ("effort", "reasoning_effort", "variant"):
+        val = event.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip().lower()
+    for key in ("model", "model_id"):
+        raw = event.get(key)
+        if isinstance(raw, dict):
+            raw = raw.get("modelID") or raw.get("id")
+        found = effort_from_model(str(raw or ""))
+        if found:
+            return found
+    if conversation_id:
+        return cursor_effort(conversation_id)
+    return ""
+
+
 def _succeeded(response: Any) -> bool | None:
     if isinstance(response, str):
         try:
@@ -426,6 +443,10 @@ def run_hook(
     model = _model_name(event)
     if model:
         payload["model"] = model
+    conv_id = str(event.get("conversation_id") or "") if cursor else ""
+    effort = _model_effort(event, conv_id)
+    if effort:
+        payload["effort"] = effort
 
     session = str(payload[RUN_ID] or "")
     if payload["module"] == "claude-code" and session.startswith(OPENCODE_SESSION_PREFIX):

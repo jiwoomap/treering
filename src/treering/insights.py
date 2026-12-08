@@ -321,6 +321,8 @@ def insights_data(
                     "cost": req["cost"],
                     "cost_text": req["cost_text"],
                     "main_model": req.get("main_model", ""),
+                    "effort": req.get("effort", ""),
+                    "models": req.get("models", []),
                     "switched": req.get("switched", False),
                     "context_changes": req.get("context_changes", []),
                     "context_items": req.get("context_items", []),
@@ -455,7 +457,11 @@ def render_insights(
             model_tag = ""
             if req.get("main_model"):
                 prefix = "⇄ " if req.get("switched") else ""
-                model_tag = "  " + _paint(f"{prefix}{req['main_model']}", "model", color)
+                m_name = req["main_model"]
+                eff = req.get("effort") or ""
+                if eff and eff not in m_name.lower().replace("_", "-").split("-"):
+                    m_name = f"{m_name} · {eff}"
+                model_tag = "  " + _paint(f"{prefix}{m_name}", "model", color)
             chg_parts = [
                 osc8_link(f"↻ {c['label']}", str(c.get("path") or ""), color)
                 for c in (req.get("context_changes") or [])[:2]

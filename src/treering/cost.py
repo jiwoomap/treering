@@ -23,6 +23,8 @@ AUTOMATED_PREFIX = "<system-reminder>"
 SAMPLE_SLACK_MS = 2_000
 DAY_MS = 86_400_000
 USAGE_KEY = "aiSettings.enterprisePlanUsageSnapshot"
+EFFORT_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh", "max"})
+EFFORT_PARAM_IDS = frozenset({"effort", "reasoning_effort", "reasoning"})
 Billed = dict[str, dict[Any, dict[str, Any]]]
 
 
@@ -80,6 +82,7 @@ def opencode_turns(session_id: str | None, db: Path | None = None) -> list[dict[
                     "usd": float(message.get("cost") or 0),
                     "context": context,
                     "model": short_model(message.get("modelID")),
+                    "effort": str(message.get("variant") or "").lower(),
                     "session": owner,
                 }
             )
@@ -262,6 +265,42 @@ def estimate(calls: list[dict[str, Any]]) -> float | None:
 
 def _stamp(value: Any) -> float:
     return float(value) if isinstance(value, int | float) else _ms(str(value))
+
+
+def effort_from_model(model: str) -> str:
+    parts = str(model or "").lower().replace("_", "-").split("-")
+    for token in reversed(parts):
+        if token in EFFORT_LEVELS:
+            return token
+    return ""
+
+
+def cursor_effort(conversation_id: str | None, db: Path | None = None) -> str:
+    db = db or cursor_db()
+    if not conversation_id or not db.exists():
+        return ""
+    try:
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = connection.execute(
+                "select value from cursorDiskKV where key = ?",
+                (f"composerData:{conversation_id}",),
+            ).fetchone()
+        finally:
+            connection.close()
+        if not row or not row[0]:
+            return ""
+        data = json.loads(row[0])
+        selected = (data.get("modelConfig") or {}).get("selectedModels") or []
+        for entry in selected:
+            for param in entry.get("parameters") or []:
+                if str(param.get("id") or "").lower() in EFFORT_PARAM_IDS:
+                    val = str(param.get("value") or "").strip().lower()
+                    if val:
+                        return val
+    except (sqlite3.Error, ValueError, TypeError, AttributeError):
+        return ""
+    return ""
 
 
 def cursor_contexts(
@@ -713,6 +752,9 @@ def _apply_turns(session: dict[str, Any], turns: list[dict[str, Any]], exact: bo
         own = [t for t in mine if t["session"] == session.get("run")] or mine
         request["models"] = by_model([(t["model"], t["usd"]) for t in mine], exact)
         request["main_model"] = main_model([(t["model"], t["usd"]) for t in own])
+        efforts = [t.get("effort") for t in own if t.get("effort")]
+        if efforts:
+            request["effort"] = str(efforts[-1])
         inside = [t for t in mine if t["session"] != session.get("run")]
         request["sub_models"] = _by_subagent(
             [(t["session"], t["model"], t["usd"]) for t in inside], exact

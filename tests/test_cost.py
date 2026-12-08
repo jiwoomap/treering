@@ -711,3 +711,59 @@ def test_claude_code_transcript_supplies_exact_cost_model_and_clean_prompts(tmp_
     assert req_node["text"] == "했다"
     assert req_node["cost_text"] == "$0.42"
     assert call_node["text"] == "확인했습니다"
+
+
+def test_effort_is_captured_from_state_and_shown_in_insights(tmp_path, monkeypatch):
+    from treering.insights import insights_data, render_insights
+
+    db = tmp_path / "state.vscdb"
+    connection = sqlite3.connect(db)
+    connection.execute("create table cursorDiskKV (key text unique, value blob)")
+    composer = {
+        "modelConfig": {
+            "modelName": "gemini-4-neon",
+            "selectedModels": [
+                {
+                    "modelId": "gemini-4-neon",
+                    "parameters": [{"id": "reasoning_effort", "value": "medium"}],
+                }
+            ],
+        }
+    }
+    connection.execute(
+        "insert into cursorDiskKV values (?, ?)", ("composerData:c-eff", json.dumps(composer))
+    )
+    connection.commit()
+    connection.close()
+    monkeypatch.setenv("TREERING_CURSOR_DB", str(db))
+
+    assert cost.cursor_effort("c-eff") == "medium"
+    assert cost.effort_from_model("claude-opus-4-7-thinking-max") == "max"
+    assert cost.effort_from_model("gemini-4-neon") == ""
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        {
+            "hook_event_name": "beforeSubmitPrompt",
+            "conversation_id": "c-eff",
+            "model_id": "gemini-4-neon",
+            "prompt": "check effort",
+        },
+        log_path,
+    )
+    run_hook(
+        {
+            "hook_event_name": "preToolUse",
+            "conversation_id": "c-eff",
+            "model_id": "gemini-4-neon",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "a.py"},
+            "tool_use_id": "r1",
+        },
+        log_path,
+    )
+    rings = RingLog(log_path).rings()
+    assert rings[0].payload["effort"] == "medium"
+    (session,) = insights_data(rings, days=0, newest_first=False)
+    assert session["requests"][0]["effort"] == "medium"
+    assert "gemini-4-neon · medium" in render_insights(rings, days=0, newest_first=False)

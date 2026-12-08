@@ -591,6 +591,13 @@ const INSIGHTS_LEGEND = `<div class="legend">
 <span><i class="sw" style="background:${PHASE_COLORS.other}"></i>other</span>
 <span><b class="fricmark">⚡</b>friction</span></div>`;
 
+function modelLabel(model, effort) {
+  if (!model) return "";
+  if (!effort) return model;
+  const parts = String(model).toLowerCase().replace(/_/g, "-").split("-");
+  return parts.includes(String(effort).toLowerCase()) ? model : `${model} · ${effort}`;
+}
+
 function insightsTip(req) {
   const lines = [];
   if (req.prompt) {
@@ -606,8 +613,9 @@ function insightsTip(req) {
       ? [{ model: req.main_model, text: "" }]
       : [];
   for (const used of usedModels) {
+    const label = used.model === req.main_model ? modelLabel(used.model, req.effort) : used.model;
     const note = req.switched && used.model === req.main_model ? " · switched to this model here" : "";
-    lines.push(`<div class="modelline">model ${escapeHtml(`${used.model} ${used.text || ""}`.trim())}<span class="muted">${note}</span></div>`);
+    lines.push(`<div class="modelline">model ${escapeHtml(`${label} ${used.text || ""}`.trim())}<span class="muted">${note}</span></div>`);
   }
   for (const chg of req.context_changes || []) {
     const sha = chg.to_sha ? ` #${chg.to_sha}` : "";
@@ -641,10 +649,11 @@ function insightsHtml(payload, nonce) {
     const harness = harnessStrip(session.context);
     const reqs = (session.requests || []).map((req) => {
       const prompt = req.prompt ? `&ldquo;${escapeHtml(req.prompt)}&rdquo;` : "(earlier request, not recorded)";
-      const modelBadge = req.main_model
+      const mText = modelLabel(req.main_model, req.effort);
+      const modelBadge = mText
         ? req.switched
-          ? `<span class="swap" title="model switched: ${escapeHtml(req.main_model)}">⇄ ${escapeHtml(req.main_model)}</span>`
-          : `<span class="mtag" title="${escapeHtml(req.main_model)}">${escapeHtml(req.main_model)}</span>`
+          ? `<span class="swap" title="model switched: ${escapeHtml(mText)}">⇄ ${escapeHtml(mText)}</span>`
+          : `<span class="mtag" title="${escapeHtml(mText)}">${escapeHtml(mText)}</span>`
         : "";
       const chg = changeBadges(req.context_changes);
       const total = (req.phases && req.phases.total) || 0;
@@ -701,8 +710,8 @@ details[open] > summary.session .chev { transform: rotate(90deg); }
   color: var(--vscode-descriptionForeground, #9d9d9d); border: 1px solid currentColor; }
 .cost.mid { color: ${LEVEL_COLORS.ask}; }
 .cost.high { color: #1e1e1e; background: ${LEVEL_COLORS.deny}; border-color: ${LEVEL_COLORS.deny}; font-weight: 600; }
-.swap { flex: none; margin-left: 6px; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; }
-.mtag { flex: none; margin-left: 6px; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; opacity: 0.85; }
+.swap { flex: none; margin-left: 6px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; }
+.mtag { flex: none; margin-left: 6px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; opacity: 0.85; }
 .tip .modelline { color: ${LANE_COLORS[1]}; }
 .icard { position: relative; padding: 6px 10px 7px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
 .flag-ask { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.ask}; background: rgba(229, 192, 123, 0.04); }

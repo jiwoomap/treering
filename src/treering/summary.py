@@ -16,6 +16,8 @@ from treering.cost import (
     BIG_CONTEXT_TOKENS,
     _ms,
     claude_prompts,
+    cursor_effort,
+    effort_from_model,
     money,
     opencode_prompts,
     price_sessions,
@@ -156,11 +158,13 @@ def _new_request(prompt: str | None, ts: str) -> dict[str, Any]:
         "waste": [],
         "models": [],
         "main_model": "",
+        "effort": "",
         "switched": False,
         "sub_models": {},
         "_calls": [],
         "_subagents": set(),
         "_model": "",
+        "_effort": "",
         "_usage": [],
     }
 
@@ -200,6 +204,7 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
             "in_bytes": p.get("input_bytes"),
             "seconds": _seconds(ring, result),
             "model": str(p.get("model") or ""),
+            "effort": str(p.get("effort") or ""),
             "sub": str(p.get("child_run") or p.get("agent_id") or ""),
             "ts": ring.ts,
             "done": result.ts if result else None,
@@ -339,6 +344,7 @@ def summarize(
         if ring.action == "prompt":
             requests.append(_new_request(str(ring.payload.get("summary", "")), ring.ts))
             requests[-1]["_model"] = str(ring.payload.get("model") or "")
+            requests[-1]["_effort"] = str(ring.payload.get("effort") or "")
             continue
         if not requests:
             requests.append(_new_request(None, ring.ts))
@@ -360,12 +366,24 @@ def summarize(
     price_sessions(list(sessions.values()))
     for session in sessions.values():
         previous = ""
+        fallback_effort = (
+            cursor_effort(session.get("run")) if session.get("agent") == "grok-build" else ""
+        )
         for request in session["requests"]:
             request["main_model"] = request["main_model"] or request["_model"]
             current = request["main_model"]
             request["switched"] = bool(previous and current and current != previous)
             previous = current or previous
+            call_efforts = [c["effort"] for c in request["_calls"] if c.get("effort")]
+            request["effort"] = (
+                request.get("effort")
+                or (call_efforts[-1] if call_efforts else "")
+                or request["_effort"]
+                or effort_from_model(current)
+                or (fallback_effort if current else "")
+            )
             del request["_model"]
+            del request["_effort"]
             del request["_usage"]
             request.pop("_turn", None)
         session["model"] = previous or session["model"]

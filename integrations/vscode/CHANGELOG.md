@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.24
+
+- Record and display reasoning effort per request (`effort` / `reasoning_effort` / `variant`) in Insights sidebar next to the phase bar, in hover tooltips, and in `treering insights` CLI output.
+
 ## 0.0.23
 
 - Insights: show the model used on every request (aligned next to the phase breakdown bar in the sidebar, in the hover tooltip, and in `treering insights` CLI output), not only on model-switch requests.

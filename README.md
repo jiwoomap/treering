@@ -4,8 +4,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![PyPI](https://img.shields.io/pypi/v/treering.svg)](https://pypi.org/project/treering/)
-[![Open VSX](https://img.shields.io/open-vsx/v/jiwoomap/treering?label=Open%20VSX)](https://open-vsx.org/extension/jiwoomap/treering)
-[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/jiwoomap.treering?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
+[![Open VSX](https://img.shields.io/open-vsx/v/jiwoomap/treering?label=Open%20VSX&logo=vscodium&color=A60EE5)](https://open-vsx.org/extension/jiwoomap/treering)
+[![Open VSX downloads](https://img.shields.io/open-vsx/dt/jiwoomap/treering?label=downloads&logo=vscodium&color=A60EE5)](https://open-vsx.org/extension/jiwoomap/treering)
+[![VS Code Marketplace](https://vsmarketplacebadges.dev/version-short/jiwoomap.treering.svg?label=VS%20Code%20Marketplace&color=007ACC)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
 
 **TreeRing** records what your coding agent actually did. Attach it to **Claude Code**, **opencode** or **Grok Build** and every request and tool call becomes a ring in a tamper-evident log on your machine, which you read back as a report, a graph, a terminal dashboard or an editor sidebar.
 

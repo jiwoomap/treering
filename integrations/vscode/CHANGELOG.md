@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.25
+
+- Rename marketplace listing to "TreeRing: AI Agent Cost Monitor" so it shows up in searches for agent monitoring and cost tracking.
+
 ## 0.0.24
 
 - Record and display reasoning effort per request (`effort` / `reasoning_effort` / `variant`) in Insights sidebar next to the phase bar, in hover tooltips, and in `treering insights` CLI output.

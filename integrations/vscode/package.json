@@ -1,6 +1,6 @@
 {
   "name": "treering",
-  "displayName": "TreeRing: What Did Your Agent Do?",
+  "displayName": "TreeRing: AI Agent Monitor",
   "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar. Flags risky actions; tamper-evident log on your machine.",
   "version": "0.0.24",
   "publisher": "jiwoomap",

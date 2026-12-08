@@ -600,6 +600,15 @@ function insightsTip(req) {
   if (req.cost_text) {
     lines.push(`<div class="ask">cost ${escapeHtml(req.cost_text)}</div>`);
   }
+  const usedModels = req.models && req.models.length
+    ? req.models
+    : req.main_model
+      ? [{ model: req.main_model, text: "" }]
+      : [];
+  for (const used of usedModels) {
+    const note = req.switched && used.model === req.main_model ? " · switched to this model here" : "";
+    lines.push(`<div class="modelline">model ${escapeHtml(`${used.model} ${used.text || ""}`.trim())}<span class="muted">${note}</span></div>`);
+  }
   for (const chg of req.context_changes || []) {
     const sha = chg.to_sha ? ` #${chg.to_sha}` : "";
     lines.push(`<div class="chgline">↻ ${escapeHtml(chg.kind)} ${escapeHtml(chg.label)}<span class="muted">${escapeHtml(sha)}</span></div>`);
@@ -632,7 +641,11 @@ function insightsHtml(payload, nonce) {
     const harness = harnessStrip(session.context);
     const reqs = (session.requests || []).map((req) => {
       const prompt = req.prompt ? `&ldquo;${escapeHtml(req.prompt)}&rdquo;` : "(earlier request, not recorded)";
-      const swap = req.switched && req.main_model ? `<span class="swap">⇄ ${escapeHtml(req.main_model)}</span>` : "";
+      const modelBadge = req.main_model
+        ? req.switched
+          ? `<span class="swap" title="model switched: ${escapeHtml(req.main_model)}">⇄ ${escapeHtml(req.main_model)}</span>`
+          : `<span class="mtag" title="${escapeHtml(req.main_model)}">${escapeHtml(req.main_model)}</span>`
+        : "";
       const chg = changeBadges(req.context_changes);
       const total = (req.phases && req.phases.total) || 0;
       const segs = total
@@ -651,8 +664,8 @@ function insightsHtml(payload, nonce) {
       const hasHigh = (req.friction || []).some((f) => f.severity === "high");
       const tint = hasHigh ? " flag-deny" : (req.friction || []).length ? " flag-ask" : "";
       return `<div class="icard${tint}">
-        <div class="ihead"><span class="num">${req.number}.</span><span class="prompt">${prompt}</span><span class="chips right">${chg}${swap}${costChip(req)}</span></div>
-        <div class="ibarrow"><div class="ibar">${segs}</div><span class="icounts">${escapeHtml(counts)}</span></div>
+        <div class="ihead"><span class="num">${req.number}.</span><span class="prompt">${prompt}</span><span class="chips right">${chg}${costChip(req)}</span></div>
+        <div class="ibarrow"><div class="ibar">${segs}</div><span class="icounts">${escapeHtml(counts)}</span>${modelBadge}</div>
         ${fric ? `<div class="ifric">${fric}</div>` : ""}
         ${insightsTip(req)}
       </div>`;
@@ -688,7 +701,9 @@ details[open] > summary.session .chev { transform: rotate(90deg); }
   color: var(--vscode-descriptionForeground, #9d9d9d); border: 1px solid currentColor; }
 .cost.mid { color: ${LEVEL_COLORS.ask}; }
 .cost.high { color: #1e1e1e; background: ${LEVEL_COLORS.deny}; border-color: ${LEVEL_COLORS.deny}; font-weight: 600; }
-.swap { flex: none; max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-size: 0.82em; color: ${LANE_COLORS[1]}; }
+.swap { flex: none; margin-left: 6px; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; }
+.mtag { flex: none; margin-left: 6px; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; opacity: 0.85; }
+.tip .modelline { color: ${LANE_COLORS[1]}; }
 .icard { position: relative; padding: 6px 10px 7px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
 .flag-ask { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.ask}; background: rgba(229, 192, 123, 0.04); }
 .flag-deny { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.deny}; background: rgba(224, 108, 117, 0.06); }

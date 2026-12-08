@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.23
+
+- Insights: show the model used on every request (aligned next to the phase breakdown bar in the sidebar, in the hover tooltip, and in `treering insights` CLI output), not only on model-switch requests.
+
 ## 0.0.22
 
 - Fix sidebar Insights showing "No sessions yet." when `treering insights --json` output exceeds Node.js's 1 MB `execFile` buffer limit (raised to 32 MB).

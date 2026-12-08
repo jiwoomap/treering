@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing: What Did Your Agent Do?",
   "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar. Flags risky actions; tamper-evident log on your machine.",
-  "version": "0.0.22",
+  "version": "0.0.23",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",

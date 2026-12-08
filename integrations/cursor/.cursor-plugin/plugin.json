@@ -1,7 +1,7 @@
 {
   "name": "treering",
   "displayName": "TreeRing",
-  "version": "0.0.22",
+  "version": "0.0.23",
   "description": "Reverse-engineer what your coding agent did: record every request, subagent, and tool call in a tamper-evident log and read it back with report, graph, and friction insights.",
   "author": {
     "name": "jiwoomap"

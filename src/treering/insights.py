@@ -452,18 +452,17 @@ def render_insights(
             prompt = f'"{req["prompt"]}"' if req["prompt"] else NO_PROMPT
             took = _minutes(req["start"], req["end"])
             cost = f", {req['cost_text']}" if req["cost_text"] else ""
-            swap = (
-                "  " + _paint(f"⇄ {req['main_model']}", "model", color)
-                if req.get("switched") and req.get("main_model")
-                else ""
-            )
+            model_tag = ""
+            if req.get("main_model"):
+                prefix = "⇄ " if req.get("switched") else ""
+                model_tag = "  " + _paint(f"{prefix}{req['main_model']}", "model", color)
             chg_parts = [
                 osc8_link(f"↻ {c['label']}", str(c.get("path") or ""), color)
                 for c in (req.get("context_changes") or [])[:2]
             ]
             chg = "  " + _paint(" · ".join(chg_parts), "edit", color) if chg_parts else ""
             lines.append(
-                f"\n{req['number']}. {prompt}  ({took}, {req['calls']} calls{cost}){swap}{chg}"
+                f"\n{req['number']}. {prompt}  ({took}, {req['calls']} calls{cost}){model_tag}{chg}"
             )
             if req["phases"]["total"]:
                 bar = _render_bar(req["phases"], color)

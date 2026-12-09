@@ -2,6 +2,13 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.1.1
+
+- **Files now shows Claude Code sessions.** Claude Code often reads and edits through Bash (`cat`, `sed -n`, `sed -i`, `>`, `tee`) instead of the Read and Edit tools, so those sessions showed "no files". Files plainly named in shell commands are now counted and marked with a grey `sh` pill; the hover says they are a best guess.
+- Files changed inside a script (a heredoc Python script, `git apply`) still can't be seen from the command. A session with no files but with shell commands now says so instead of a bare "no files".
+- Shell commands the hook stored cut at 200 characters drop their last, possibly cut word, and paths containing shell variables (`$r`) are skipped, so half paths no longer show up.
+- Files outside the project folder (temp scripts, tool output) are folded into a collapsed "outside the project" group at the bottom of each session. `treering ui` marks them the same way, and `summary --json` adds `shell`, `outside` per file and `shell_calls` per session.
+
 ## 0.1.0
 
 - **Files view redrawn for readability.** Read and edit counts are soft pastel pills (blue for reads, green for edits), and the models line under each file uses one pastel colour per model with a dot, so the small text is easy to tell apart at a glance. Colours switch to deeper tones in light themes.

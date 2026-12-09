@@ -845,10 +845,12 @@ function fileRow(file, label, palette, multi) {
     chips.push(`<span class="pill" style="${tone(PASTEL.read)}">read ${file.reads}${across}</span>`);
   }
   if (file.edits) chips.push(`<span class="pill" style="${tone(PASTEL.edit)}">edit ${file.edits}</span>`);
+  if (file.shell) chips.push(`<span class="pill sh">sh</span>`);
   const open = file.full && (file.full.startsWith("/") || /^[A-Za-z]:/.test(file.full)) ? file.full : "";
   const tip = [file.full || file.path];
   if (file.reads) tip.push(`read ${file.reads}× in ${plural(file.requests, "request")}`);
   if (file.edits) tip.push(`edited ${file.edits}×`);
+  if (file.shell) tip.push(`${file.shell} of these seen in shell commands (best guess)`);
   for (const m of file.models || []) tip.push(`${m.model}: ${plural(m.calls, "call")}`);
   const name = `<span class="fname"${open ? ` data-open="${escapeHtml(open)}"` : ""}>${escapeHtml(label)}</span>`;
   let models = "";
@@ -870,17 +872,33 @@ function filesHtml(sessions, nonce) {
     const palette = {};
     models.forEach((model, i) => (palette[model] = modelColor(i)));
     const multi = models.length > 1;
-    const labels = fileLabels(files);
-    const rows = files.slice(0, FILES_SHOWN).map((f, i) => fileRow(f, labels[i], palette, multi));
-    if (files.length > FILES_SHOWN) rows.push(`<div class="more">+${files.length - FILES_SHOWN} more files</div>`);
-    if (!files.length) rows.push('<div class="more">no files read or edited</div>');
+    const inside = files.filter((f) => !f.outside);
+    const outside = files.filter((f) => f.outside);
+    const labels = fileLabels(inside);
+    const rows = inside.slice(0, FILES_SHOWN).map((f, i) => fileRow(f, labels[i], palette, multi));
+    if (inside.length > FILES_SHOWN) rows.push(`<div class="more">+${inside.length - FILES_SHOWN} more files</div>`);
+    if (outside.length) {
+      const outRows = outside.slice(0, FILES_SHOWN).map((f) => fileRow(f, f.path, palette, multi));
+      if (outside.length > FILES_SHOWN) outRows.push(`<div class="more">+${outside.length - FILES_SHOWN} more files</div>`);
+      rows.push(
+        `<details class="outside"><summary class="more">${CHEVRON}outside the project · ${plural(outside.length, "file")}</summary>${outRows.join("")}</details>`,
+      );
+    }
+    if (!files.length) {
+      const ran = session.shell_calls || 0;
+      rows.push(
+        ran
+          ? `<div class="more">no file tools used · ${plural(ran, "shell command")}; files changed inside scripts aren't visible</div>`
+          : '<div class="more">no files read or edited</div>',
+      );
+    }
     const tags = models
       .map((m) => `<span class="mtag" style="${tone(palette[m])}"><i></i>${escapeHtml(m)}</span>`)
       .join("");
     const runTip = (session.model_runs || []).map((r) => `${r.model}  ${runSpan(r)}`).join("\n");
     const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
-    const count = `<span class="count">${plural(files.length, "file")}</span>`;
+    const count = `<span class="count">${plural(inside.length, "file")}${outside.length ? ` +${outside.length}` : ""}</span>`;
     const title = `<summary class="session" title="${escapeHtml(runTip)}">${lead}${count}</summary>`;
     const modelLine = tags ? `<div class="smodels">${tags}</div>` : "";
     const open = index === 0 ? " open" : "";
@@ -915,6 +933,10 @@ details.sess:not([open]) > summary.session .when { opacity: 0.75; }
 .frow:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.09)); }
 body.vscode-light .frow { background: rgba(0, 0, 0, 0.03); border-color: rgba(0, 0, 0, 0.06); }
 body.vscode-light .frow:nth-of-type(even) { background: rgba(0, 0, 0, 0.05); }
+details.outside > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 2px; }
+details.outside > summary::-webkit-details-marker { display: none; }
+details.outside[open] > summary .chev { transform: rotate(90deg); }
+details.outside .frow { opacity: 0.75; }
 details.sess + details.sess { border-top: 1px solid rgba(128, 128, 128, 0.18); }
 .fline { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -925,6 +947,8 @@ details.sess + details.sess { border-top: 1px solid rgba(128, 128, 128, 0.18); }
   font-variant-numeric: tabular-nums; color: var(--c);
   background: color-mix(in srgb, var(--c) 16%, transparent); }
 .pill .dim { opacity: 0.75; }
+.pill.sh { color: var(--vscode-descriptionForeground, #9d9d9d); background: rgba(128, 128, 128, 0.16);
+  font-family: var(--vscode-editor-font-family, monospace); }
 .fmodels { padding: 1px 0 0 10px; }
 .mtag { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78em; white-space: nowrap; color: var(--c); }
 .mtag i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }

@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing: AI Agent Cost Monitor",
   "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar. Flags risky actions; tamper-evident log on your machine.",
-  "version": "0.0.26",
+  "version": "0.1.0",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -23,7 +23,7 @@
       "treering": [
         { "type": "webview", "id": "treering.graph", "name": "Graph" },
         { "type": "webview", "id": "treering.insights", "name": "Insights" },
-        { "id": "treering.files", "name": "Files" },
+        { "type": "webview", "id": "treering.files", "name": "Files" },
         { "id": "treering.flagged", "name": "Flagged" },
         { "id": "treering.live", "name": "Live" }
       ]
@@ -33,11 +33,7 @@
         "view": "treering.live",
         "contents": "No tool calls recorded yet.\nAttach the hook with `treering init` in a terminal, then work with your agent.\n[Open dashboard in terminal](command:treering.openDashboard)"
       },
-      { "view": "treering.flagged", "contents": "Nothing flagged." },
-      {
-        "view": "treering.files",
-        "contents": "No sessions yet. Each session lists the files the agent read and edited, most read first, counted across all its requests."
-      }
+      { "view": "treering.flagged", "contents": "Nothing flagged." }
     ],
     "commands": [
       { "command": "treering.refresh", "title": "TreeRing: Refresh", "icon": "$(refresh)" },

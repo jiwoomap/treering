@@ -2,6 +2,14 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.1.0
+
+- **Files view redrawn for readability.** Read and edit counts are soft pastel pills (blue for reads, green for edits), and the models line under each file uses one pastel colour per model with a dot, so the small text is easy to tell apart at a glance. Colours switch to deeper tones in light themes.
+- Each file sits in its own faint card with a thin border, and sessions are split by a light divider, so rows are easy to tell apart.
+- The session header lists the models used in their colours; hover it to see which model ran which requests and when.
+- Graph: the model line under a session title uses the same per-model colours.
+- Versioning moves to 0.1.x now that the sidebar's views have changed shape; 0.0.x releases stay as they were.
+
 ## 0.0.26
 
 - **New Files view** replaces Summary in the sidebar. For each session it lists the files the agent read and edited, most read first, counted across all requests, so a file read again in five different requests now stands out. Only real file reads count (Grep and Glob are left out), and reading one file in parts counts as reads of that one file. Click a file to open it.

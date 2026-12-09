@@ -439,6 +439,7 @@ def _build_files_items(
         )
         if not is_open:
             continue
+        multi = len({run["model"] for run in session.get("model_runs") or []}) > 1
         if not files:
             items.append(RowItem("empty", [("     no files read or edited", "dim")]))
         for entry in files[:FILES_SHOWN]:
@@ -450,6 +451,15 @@ def _build_files_items(
                     data={"file": entry, "session": session},
                 )
             )
+            if multi and entry.get("models"):
+                used = " · ".join(f"{m['model']} {m['calls']}" for m in entry["models"])
+                items.append(
+                    RowItem(
+                        "files_file",
+                        [("       └ ", "dim"), (used, "model")],
+                        data={"file": entry, "session": session},
+                    )
+                )
         if len(files) > FILES_SHOWN:
             more = len(files) - FILES_SHOWN
             items.append(RowItem("empty", [(f"     +{more} more files", "dim")]))
@@ -778,6 +788,8 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
             lines.append([(f"read {entry['reads']}× in {entry['requests']} requests", "text")])
         if entry.get("edits"):
             lines.append([(f"edited {entry['edits']}×", "text")])
+        for used in entry.get("models") or []:
+            lines.append([(f"{used['model']}: {used['calls']} calls", "model")])
         add_wrapped(
             "Counted across the whole session. Reads at different ranges of the same "
             "file count as reads of that file; searches (Grep, Glob) are not counted.",

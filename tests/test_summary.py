@@ -131,8 +131,16 @@ def test_files_count_reads_across_requests_and_skip_searches(tmp_path):
             "reads": 4,
             "edits": 1,
             "requests": 3,
+            "models": [],
         },
-        {"path": "/etc/hosts", "full": "/etc/hosts", "reads": 0, "edits": 1, "requests": 0},
+        {
+            "path": "/etc/hosts",
+            "full": "/etc/hosts",
+            "reads": 0,
+            "edits": 1,
+            "requests": 0,
+            "models": [],
+        },
     ]
 
 
@@ -158,4 +166,19 @@ def test_files_match_windows_paths_regardless_of_case():
         "reads": 2,
         "edits": 0,
         "requests": 2,
+        "models": [],
     }
+
+
+def test_model_runs_show_which_model_ran_when(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    for n, model in enumerate(("gemini-4-neon", "gemini-4-neon", "claude-5", "gemini-4-neon")):
+        run_hook(_event("UserPromptSubmit", prompt=f"p{n}", model=model), log_path)
+        _call(log_path, "Read", {"file_path": "a.py"}, f"r{n}")
+    (session,) = summarize(RingLog(log_path).rings())
+    runs = [(r["model"], r["first"], r["last"], r["requests"]) for r in session["model_runs"]]
+    assert runs == [("gemini-4-neon", 1, 2, 2), ("claude-5", 3, 3, 1), ("gemini-4-neon", 4, 4, 1)]
+    assert session["files"][0]["models"] == [
+        {"model": "gemini-4-neon", "calls": 3},
+        {"model": "claude-5", "calls": 1},
+    ]

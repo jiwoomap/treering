@@ -438,10 +438,13 @@ function graphHtml(sessions, nonce) {
         : session.model
           ? `<span class="model">${escapeHtml(session.model)}</span>`
           : "";
+    const runs = session.model_runs || [];
     const breakdown =
-      used.length > 1
-        ? `<div class="modelrow">${used.map((m) => `<span>${escapeHtml(m.model)} <b>${escapeHtml(m.text)}</b></span>`).join("")}</div>`
-        : "";
+      runs.length > 1
+        ? `<div class="modelrow">${runs.map((r) => `<span>${escapeHtml(r.model)} <b>${escapeHtml(runSpan(r))}</b></span>`).join("")}</div>`
+        : used.length > 1
+          ? `<div class="modelrow">${used.map((m) => `<span>${escapeHtml(m.model)} <b>${escapeHtml(m.text)}</b></span>`).join("")}</div>`
+          : "";
     const chips = `<span class="chips">${model}${costChip(session)}${sealChip(session)}</span>`;
     const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
@@ -779,12 +782,40 @@ const FILES_SHOWN = 30;
 
 function fileCounts(file) {
   const parts = [];
-  if (file.reads) {
-    const across = file.requests > 1 ? ` in ${plural(file.requests, "request")}` : "";
-    parts.push(`read ${file.reads}×${across}`);
-  }
-  if (file.edits) parts.push(`edited ${file.edits}×`);
+  if (file.reads) parts.push(file.requests > 1 ? `read ${file.reads} (${file.requests} req)` : `read ${file.reads}`);
+  if (file.edits) parts.push(`edit ${file.edits}`);
   return parts.join(" · ");
+}
+
+function splitPath(path) {
+  const cut = path.replace(/\/+$/, "").lastIndexOf("/");
+  return cut < 0 ? { dir: "", base: path } : { dir: path.slice(0, cut), base: path.slice(cut + 1) };
+}
+
+function fileLabels(files) {
+  const seen = {};
+  for (const f of files) {
+    const { base } = splitPath(f.path);
+    seen[base] = (seen[base] || 0) + 1;
+  }
+  return files.map((f) => {
+    const { dir, base } = splitPath(f.path);
+    if (seen[base] < 2 || !dir) return base;
+    return `${dir.slice(dir.lastIndexOf("/") + 1)}/${base}`;
+  });
+}
+
+function sessionModels(session) {
+  const seen = [];
+  for (const run of session.model_runs || []) if (!seen.includes(run.model)) seen.push(run.model);
+  return seen;
+}
+
+function runSpan(run) {
+  const requests = run.first === run.last ? `#${run.first}` : `#${run.first}–${run.last}`;
+  const start = clock(run.start).slice(0, 5);
+  const end = clock(run.end).slice(0, 5);
+  return `${requests} · ${start === end ? start : `${start}–${end}`}`;
 }
 
 class FilesProvider {
@@ -803,9 +834,16 @@ class FilesProvider {
     if (!node) return this.sessions.map((session, index) => ({ kind: "session", session, newest: index === 0 }));
     if (node.kind === "session") {
       const files = node.session.files || [];
-      const shown = files.slice(0, FILES_SHOWN).map((file) => ({ kind: "file", file }));
+      const labels = fileLabels(files);
+      const multi = sessionModels(node.session).length > 1;
+      const shown = files
+        .slice(0, FILES_SHOWN)
+        .map((file, i) => ({ kind: "file", file, label: labels[i], multi }));
       if (files.length > FILES_SHOWN) shown.push({ kind: "more", count: files.length - FILES_SHOWN });
       return shown;
+    }
+    if (node.kind === "file" && node.multi && (node.file.models || []).length) {
+      return [{ kind: "models", models: node.file.models }];
     }
     return [];
   }
@@ -816,13 +854,23 @@ class FilesProvider {
       const s = node.session;
       const span = `${clock(s.start).slice(0, 5)}–${clock(s.end).slice(0, 5)}`;
       const files = s.files || [];
+      const runs = s.model_runs || [];
       const state = files.length ? (node.newest ? Expanded : Collapsed) : None;
       const item = new vscode.TreeItem(`${s.agent} · ${span}`, state);
-      const used = s.models || [];
-      const model = used.length > 1 ? ` · ${used.length} models` : used.length ? ` · ${used[0].model}` : "";
-      item.description = plural(files.length, "file") + ` · ${plural(s.requests.length, "request")}` + model;
-      item.tooltip = used.length ? modelsText(used) : undefined;
+      const models = sessionModels(s);
+      const used = models.length > 1 ? ` · ${models[0]} +${models.length - 1}` : models.length ? ` · ${models[0]}` : "";
+      item.description = `${plural(files.length, "file")}${used}`;
+      const tip = [`${plural(s.requests.length, "request")}${s.cost_text ? ` · ${s.cost_text}` : ""}`];
+      for (const run of runs) tip.push(`${run.model}  ${runSpan(run)}`);
+      item.tooltip = tip.join("\n");
       item.iconPath = new vscode.ThemeIcon("history");
+      return item;
+    }
+    if (node.kind === "models") {
+      const item = new vscode.TreeItem("");
+      item.description = node.models.map((m) => `${m.model} ${m.calls}`).join(" · ");
+      item.tooltip = node.models.map((m) => `${m.model}: ${plural(m.calls, "call")} on this file`).join("\n");
+      item.iconPath = new vscode.ThemeIcon("hubot");
       return item;
     }
     if (node.kind === "more") {
@@ -831,9 +879,12 @@ class FilesProvider {
       return item;
     }
     const f = node.file;
-    const item = new vscode.TreeItem(f.path);
+    const nested = node.multi && (f.models || []).length;
+    const item = new vscode.TreeItem(node.label, nested ? Expanded : None);
     item.description = fileCounts(f);
-    item.tooltip = `${f.full || f.path}\n${fileCounts(f)}`;
+    const across = f.reads ? `read ${f.reads}× in ${plural(f.requests, "request")}` : "";
+    const edited = f.edits ? `edited ${f.edits}×` : "";
+    item.tooltip = [f.full || f.path, [across, edited].filter(Boolean).join(" · ")].join("\n");
     item.iconPath = new vscode.ThemeIcon(f.reads ? "eye" : "edit");
     if (f.full && (f.full.startsWith("/") || /^[A-Za-z]:/.test(f.full))) {
       item.resourceUri = vscode.Uri.file(f.full);

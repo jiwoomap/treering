@@ -325,8 +325,19 @@ def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 continue
             key, shown, full = found
             entry = files.setdefault(
-                key, {"path": shown, "full": full, "reads": 0, "edits": 0, "_requests": set()}
+                key,
+                {
+                    "path": shown,
+                    "full": full,
+                    "reads": 0,
+                    "edits": 0,
+                    "_requests": set(),
+                    "_models": Counter(),
+                },
             )
+            model = call.get("model") or request.get("main_model") or ""
+            if model:
+                entry["_models"][model] += 1
             if reading:
                 entry["reads"] += 1
                 entry["_requests"].add(number)
@@ -335,9 +346,39 @@ def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for entry in files.values():
         entry["requests"] = len(entry.pop("_requests"))
+        entry["models"] = [
+            {"model": model, "calls": n} for model, n in entry.pop("_models").most_common()
+        ]
         out.append(entry)
     out.sort(key=lambda f: (-f["reads"], -f["edits"], f["path"]))
     return out
+
+
+def model_runs(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Consecutive stretches of requests on the same main model, oldest first."""
+    runs: list[dict[str, Any]] = []
+    for number, request in enumerate(requests, 1):
+        model = request.get("main_model") or ""
+        if not model:
+            continue
+        usd = (request.get("cost") or {}).get("usd") or 0.0
+        if runs and runs[-1]["model"] == model:
+            run = runs[-1]
+            run.update(last=number, end=request["end"], requests=run["requests"] + 1)
+            run["usd"] = round(run["usd"] + usd, 4)
+        else:
+            runs.append(
+                {
+                    "model": model,
+                    "first": number,
+                    "last": number,
+                    "start": request["start"],
+                    "end": request["end"],
+                    "requests": 1,
+                    "usd": round(usd, 4),
+                }
+            )
+    return runs
 
 
 def find_marks(request: dict[str, Any]) -> dict[str, Any]:
@@ -455,6 +496,7 @@ def summarize(
             ]
         session["models_text"] = models_text(session.get("models") or [])
         session["files"] = find_files(session["requests"])
+        session["model_runs"] = model_runs(session["requests"])
         req_ctxs = request_contexts(by_run_rings[session["run"]], registry)
         for idx, request in enumerate(session["requests"]):
             if not request["subagents"] and request["_subagents"]:

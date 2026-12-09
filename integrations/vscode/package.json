@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing: AI Agent Cost Monitor",
   "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar. Flags risky actions; tamper-evident log on your machine.",
-  "version": "0.0.25",
+  "version": "0.0.26",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -23,7 +23,7 @@
       "treering": [
         { "type": "webview", "id": "treering.graph", "name": "Graph" },
         { "type": "webview", "id": "treering.insights", "name": "Insights" },
-        { "id": "treering.summary", "name": "Summary" },
+        { "id": "treering.files", "name": "Files" },
         { "id": "treering.flagged", "name": "Flagged" },
         { "id": "treering.live", "name": "Live" }
       ]
@@ -35,8 +35,8 @@
       },
       { "view": "treering.flagged", "contents": "Nothing flagged." },
       {
-        "view": "treering.summary",
-        "contents": "No sessions yet. Each request you send shows up here with what the agent read, changed, ran and tripped."
+        "view": "treering.files",
+        "contents": "No sessions yet. Each session lists the files the agent read and edited, most read first, counted across all its requests."
       }
     ],
     "commands": [

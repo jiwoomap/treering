@@ -111,3 +111,74 @@ def test_cli_summary_json_and_init_registers_the_new_events(tmp_path, capsys):
     assert set(json.loads(plan.cursor_hooks.read_text())["hooks"]) == set(init.CURSOR_HOOK_EVENTS)
     init.run(plan, ["claude", "cursor"], remove=True)
     assert json.loads(plan.claude_settings.read_text()) == {}
+
+
+def test_files_count_reads_across_requests_and_skip_searches(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    for n, prompt in enumerate(("look", "fix", "check")):
+        run_hook(_event("UserPromptSubmit", prompt=prompt), log_path)
+        _call(log_path, "Read", {"file_path": f"{CWD}/src/cost.py", "offset": n * 50}, f"r{n}")
+        _call(log_path, "Grep", {"pattern": "usd", "path": CWD}, f"g{n}")
+    _call(log_path, "Read", {"file_path": "src/cost.py", "offset": 1, "limit": 20}, "r9")
+    _call(log_path, "Edit", {"file_path": "src/cost.py"}, "e1")
+    _call(log_path, "Write", {"file_path": "/etc/hosts"}, "e2")
+    _call(log_path, "apply_patch", {"patchText": "*** Begin Patch\n..."}, "p1")
+    (session,) = summarize(RingLog(log_path).rings())
+    assert session["files"] == [
+        {
+            "path": "src/cost.py",
+            "full": f"{CWD}/src/cost.py",
+            "reads": 4,
+            "edits": 1,
+            "requests": 3,
+            "models": [],
+        },
+        {
+            "path": "/etc/hosts",
+            "full": "/etc/hosts",
+            "reads": 0,
+            "edits": 1,
+            "requests": 0,
+            "models": [],
+        },
+    ]
+
+
+def test_files_match_windows_paths_regardless_of_case():
+    from treering.summary import find_files
+
+    def call(tool, path):
+        return {"tool": tool, "summary": path, "cwd": "D:\\Projects\\treering"}
+
+    requests = [
+        {"_calls": [call("read", "D:\\Projects\\treering\\src\\Cost.py")]},
+        {
+            "_calls": [
+                call("read", "d:\\projects\\treering\\src\\cost.py"),
+                call("read", "D:\\Projects\\treering"),
+            ]
+        },
+    ]
+    files = find_files(requests)
+    assert files[0] == {
+        "path": "src/Cost.py",
+        "full": "D:\\Projects\\treering\\src\\Cost.py",
+        "reads": 2,
+        "edits": 0,
+        "requests": 2,
+        "models": [],
+    }
+
+
+def test_model_runs_show_which_model_ran_when(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    for n, model in enumerate(("gemini-4-neon", "gemini-4-neon", "claude-5", "gemini-4-neon")):
+        run_hook(_event("UserPromptSubmit", prompt=f"p{n}", model=model), log_path)
+        _call(log_path, "Read", {"file_path": "a.py"}, f"r{n}")
+    (session,) = summarize(RingLog(log_path).rings())
+    runs = [(r["model"], r["first"], r["last"], r["requests"]) for r in session["model_runs"]]
+    assert runs == [("gemini-4-neon", 1, 2, 2), ("claude-5", 3, 3, 1), ("gemini-4-neon", 4, 4, 1)]
+    assert session["files"][0]["models"] == [
+        {"model": "gemini-4-neon", "calls": 3},
+        {"model": "claude-5", "calls": 1},
+    ]

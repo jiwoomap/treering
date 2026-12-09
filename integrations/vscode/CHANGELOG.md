@@ -2,6 +2,14 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.0.26
+
+- **New Files view** replaces Summary in the sidebar. For each session it lists the files the agent read and edited, most read first, counted across all requests, so a file read again in five different requests now stands out. Only real file reads count (Grep and Glob are left out), and reading one file in parts counts as reads of that one file. Click a file to open it.
+- Files rows show the file name with its counts (`read 7 (5 req) · edit 2`) and keep the full path in the hover, so rows no longer run off the right edge of the sidebar.
+- When a session used more than one model, each file in the Files view gets a small line under it with the models that touched it (`└ gemini-4-neon 8 · grok-4.7 3`), and the Graph view shows which model ran which requests and when (`gemini-4-neon #1–3 · 14:02–14:20`), instead of only "2 models".
+- `treering ui`: tab 2 is now Files, with the same per-file model line. `treering summary` in the terminal is unchanged; `--json` adds `files` and `model_runs` per session.
+- Docs: Grok Build does not pass the read range to the hook, so reading one file at two ranges counts as the same call there; the waste docs now say so.
+
 ## 0.0.25
 
 - Rename marketplace listing to "TreeRing: AI Agent Cost Monitor" so it shows up in searches for agent monitoring and cost tracking.

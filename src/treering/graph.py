@@ -245,6 +245,7 @@ def graph_data(
             "cost_text": (priced.get(s[0].run_id) or {}).get("cost_text", ""),
             "model": (priced.get(s[0].run_id) or {}).get("model", ""),
             "models": (priced.get(s[0].run_id) or {}).get("models", []),
+            "model_runs": (priced.get(s[0].run_id) or {}).get("model_runs", []),
             "context": (priced.get(s[0].run_id) or {}).get("context") or {},
         }
         for s in (ordered[-last:] if last else ordered)

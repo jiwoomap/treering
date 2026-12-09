@@ -1,6 +1,6 @@
 [project]
 name = "treering"
-version = "0.0.25"
+version = "0.0.26"
 description = "Least-knowledge security layer for LLM agents: prompt-injection isolation, provenance tags, human-in-the-loop approval, tamper-evident audit log."
 readme = "README.md"
 license = { text = "Apache-2.0" }

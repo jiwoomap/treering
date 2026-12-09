@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ntpath
+import posixpath
 from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -40,6 +42,8 @@ WASTE_SHOWN = 5
 COMMAND_WIDTH = 40
 _CLAUDE_PROMPT_SLACK_MS = 10_000
 _ENVELOPE_PREFIXES = ("<wake", "<relay", "<task-notification", '@"')
+FILE_READ_TOOLS = frozenset({"read", "view", "notebookread"})
+FILE_EDIT_TOOLS = frozenset({"write", "edit", "multiedit", "notebookedit", "delete"})
 _ENVELOPE_TAGS = ("<command-name>", "<system-reminder>", "<local-command-caveat>")
 
 
@@ -197,6 +201,8 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
     request["_calls"].append(
         {
             "kind": "read" if kind in READ_TOOLS else "shell" if kind in SHELL_TOOLS else "other",
+            "tool": kind,
+            "cwd": str(p.get("cwd") or ""),
             "summary": summary,
             "same": p.get("input_hash") or summary,
             "ok": ok,
@@ -276,6 +282,62 @@ def find_waste(request: dict[str, Any]) -> list[str]:
     if request["subagents"] >= MANY_SUBAGENTS:
         waste.append(f"{request['subagents']} subagents")
     return waste[:WASTE_SHOWN]
+
+
+def _windows_path(path: str) -> bool:
+    return "\\" in path or (len(path) > 1 and path[1] == ":")
+
+
+def _file_key(path: str, cwd: str) -> tuple[str, str, str] | None:
+    """Return (key, shown, full) for a call's path, or None when it is not a single path."""
+    path = path.strip()
+    if not path or "\n" in path or path.startswith(("{", "[")):
+        return None
+    if _windows_path(path) or _windows_path(cwd):
+        full = ntpath.normpath(ntpath.join(cwd, path)) if cwd else ntpath.normpath(path)
+        base = ntpath.normpath(cwd) if cwd else ""
+        key = full.lower().replace("\\", "/")
+        prefix = base.lower().replace("\\", "/").rstrip("/") + "/" if base else ""
+        shown = full.replace("\\", "/")
+        if prefix and key.startswith(prefix):
+            shown = shown[len(prefix) :]
+        return key, shown, full
+    full = posixpath.normpath(posixpath.join(cwd, path)) if cwd else posixpath.normpath(path)
+    prefix = cwd.rstrip("/") + "/" if cwd else ""
+    shown = full[len(prefix) :] if prefix and full.startswith(prefix) else full
+    return full, shown, full
+
+
+def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per file across the whole session: reads, requests that read it, and edits.
+
+    Only file reads count (Grep, Glob and List record a folder or a pattern), and a
+    file read at different ranges is still the same file.
+    """
+    files: dict[str, dict[str, Any]] = {}
+    for number, request in enumerate(requests, 1):
+        for call in request["_calls"]:
+            reading = call["tool"] in FILE_READ_TOOLS
+            if not reading and call["tool"] not in FILE_EDIT_TOOLS:
+                continue
+            found = _file_key(call["summary"], call["cwd"])
+            if found is None:
+                continue
+            key, shown, full = found
+            entry = files.setdefault(
+                key, {"path": shown, "full": full, "reads": 0, "edits": 0, "_requests": set()}
+            )
+            if reading:
+                entry["reads"] += 1
+                entry["_requests"].add(number)
+            else:
+                entry["edits"] += 1
+    out = []
+    for entry in files.values():
+        entry["requests"] = len(entry.pop("_requests"))
+        out.append(entry)
+    out.sort(key=lambda f: (-f["reads"], -f["edits"], f["path"]))
+    return out
 
 
 def find_marks(request: dict[str, Any]) -> dict[str, Any]:
@@ -392,6 +454,7 @@ def summarize(
                 {"model": session["model"], "usd": 0.0, "exact": False, "text": ""}
             ]
         session["models_text"] = models_text(session.get("models") or [])
+        session["files"] = find_files(session["requests"])
         req_ctxs = request_contexts(by_run_rings[session["run"]], registry)
         for idx, request in enumerate(session["requests"]):
             if not request["subagents"] and request["_subagents"]:

@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## Unreleased
+
+- Replace the Summary view with **Files**: per session, the files the agent read and edited, most read first, counted across all requests (`read 7× in 5 requests · edited 2×`). Only file reads count, not Grep or Glob. Click a file to open it. `treering ui` tab 2 is now Files too; `treering summary` is unchanged.
+
 ## 0.0.25
 
 - Rename marketplace listing to "TreeRing: AI Agent Cost Monitor" so it shows up in searches for agent monitoring and cost tracking.

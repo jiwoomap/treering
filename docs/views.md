@@ -108,11 +108,11 @@ opencode session ses_insights · 13:40-13:40 · $2.20 · read 45% · edit 25% ·
 
 ## Sidebar for Grok Build and VS Code
 
-Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Summary**, **Flagged** and **Live**. `treering init` installs it into Grok Build. For VS Code, run `treering sidebar`: it installs the same extension through VS Code's `code` command, with no marketplace needed.
+Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Files**, **Flagged** and **Live**. `treering init` installs it into Grok Build. For VS Code, run `treering sidebar`: it installs the same extension through VS Code's `code` command, with no marketplace needed.
 
 - **Graph**: the tree from `treering graph`, drawn with lanes and coloured dots, newest request on top. Sessions are ordered by when they were last active; the latest is open and earlier ones (another agent, an older conversation) are folded until you click them. A request row ends with `↯ N` (how many waste signals) and its cost; the call that caused the waste carries an orange badge (`↯ same call ×3`, `↯ 180 KB output`). Long commands are cut with `…`; hover a row for the full command, the rule and why it fired, why it counts as waste, whether it succeeded, and the ring number and hash.
 - **Insights**: per-request stacked phase bar (`read` / `edit` / `run` / `fail` / `other`), friction badges (`heavy search`, `rework`, `quick follow-up`, `no verification`, `failure loop`, `switched after friction`), and a **Harness & Skill Versions** table comparing spend and friction across automatic `v1` / `v2` revisions of your `CLAUDE.md`, rules, and `SKILL.md` files — click any pill or file name to open it directly in Grok Build.
-- **Summary**: sessions, then requests, then what was read, edited, run and flagged.
+- **Files**: each session lists the files the agent read and edited, most read first, counted across all its requests (`read 7× in 5 requests · edited 2×`). Only file reads count: Grep and Glob record a folder or a pattern, not a file. A file read at different ranges counts as reads of that one file. Click a file to open it. `treering summary` in the terminal still shows each request.
 - **Flagged** and **Live**: the flagged calls only, and every call, newest first.
 - The chip next to each session shows the seal state: `sealed`, `unsealed` (hash chain only; run `treering seal` yourself), or `tampered at ring N`.
 
@@ -138,7 +138,7 @@ The extension only reads the log, through the `treering` CLI, so install the CLI
 
 <div class="tr-shot"><img src="../media/ui.png" alt="treering ui: Graph, Summary, Flagged, Live and Insights views with a live inspector"></div>
 
-`treering ui` in a second terminal mirrors the sidebar: switch between **Graph**, **Summary**, **Flagged**, **Live** and **Insights** (`1`-`5` or `Tab`), move through rows (`↑`/`↓` or `j`/`k`) to inspect full commands, rules, models, phase breakdowns, diagnosis hints and ring hashes on the right, fold sessions (`Enter`), or toggle the inspector (`i`). Use `treering watch` for the same feed as plain lines.
+`treering ui` in a second terminal mirrors the sidebar: switch between **Graph**, **Files**, **Flagged**, **Live** and **Insights** (`1`-`5` or `Tab`), move through rows (`↑`/`↓` or `j`/`k`) to inspect full commands, rules, models, phase breakdowns, diagnosis hints and ring hashes on the right, fold sessions (`Enter`), or toggle the inspector (`i`). Use `treering watch` for the same feed as plain lines.
 
 ```
 $ treering watch
@@ -162,12 +162,12 @@ Tokens are spent on what goes into the conversation. These signals point at the 
 | too many subagents | 3 or more for one request |
 | a large context | every turn re-reads 200k tokens or more (opencode only) |
 
-"The same call" means the whole input is identical; reading a file at a different range does not count. Counting starts again with each request.
+"The same call" means the whole input is identical. In Claude Code and opencode, reading a file at a different range is a different call; Grok Build does not pass the range to the hook, so reading one file at two ranges counts as the same call there. Counting starts again with each request; the **Files** view counts across the whole session.
 
 How the `↯` mark is decided:
 
 - **In the graph** it sits on the call that crossed the line: the 3rd and later run of the same call (`↯ same call ×3`), the 3rd and later failure in a row, a call whose output is 50 KB or more, a call that took a minute or more. The request row shows how many signals it collected (`↯ 2`), at most five.
-- **"The same call" means the whole input is identical.** Reading the same file at a different range does not count. Only reads and shell commands are counted as repeats; editing a file several times is not waste.
+- **"The same call" means the whole input is identical.** In Claude Code and opencode, reading the same file at a different range does not count. Grok Build leaves the range out of the hook input, so there it does count. Only reads and shell commands are counted as repeats; editing a file several times is not waste.
 - **Counting starts again with each request.**
 - **Output size and duration exist only for calls recorded by 0.0.8 or later.** Older rings cannot trip those two signals. "Too many calls" is judged only when the request itself was recorded.
 - **The thresholds are fixed rules of thumb, not measurements, and cannot be configured yet.** They will misfire: running a test three times while fixing it is normal work and still gets `↯ same call ×3`; a long build passes a minute easily; 50 KB is ordinary output in a large repository.

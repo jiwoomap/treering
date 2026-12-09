@@ -127,7 +127,7 @@ Run `treering insights`, press `5` in `treering ui`, or open **Insights** in the
 
     ---
 
-    Five live views (`Graph`, `Insights`, `Summary`, `Flagged`, `Live`) in the activity bar. Install **TreeRing** from [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering), or let `treering init` put it into Grok Build for you.
+    Five live views (`Graph`, `Insights`, `Files`, `Flagged`, `Live`) in the activity bar. Install **TreeRing** from [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) or the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering), or let `treering init` put it into Grok Build for you.
 
 -   :material-monitor-dashboard: **Live dashboard**
 

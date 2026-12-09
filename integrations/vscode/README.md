@@ -8,7 +8,7 @@ yesterday's on a similar prompt. Switch models and the gap gets worse: was the e
 doing better work, or just more work (extra reads, bigger dumps into context, more tool calls)?
 
 TreeRing answers that by recording **every tool call** from **Claude Code**, **Grok Build**, and
-**opencode** on your machine. This extension is the viewer: **Graph**, **Insights**, **Summary**,
+**opencode** on your machine. This extension is the viewer: **Graph**, **Insights**, **Files**,
 **Flagged**, and **Live** update as the agent works—what was read, edited, and run; what looked
 risky; what looked wasteful; and what it cost per request and per model.
 
@@ -42,7 +42,7 @@ context for a task.
 |------|----------------|
 | **Graph** | Session as a tree (subagents, cost, model) |
 | **Insights** | Where effort went; waste tags on the offending calls |
-| **Summary** | Per request: read, edited, run, flagged |
+| **Files** | Per session: files read and edited, most read first, counted across requests |
 | **Flagged** | Risky calls only |
 | **Live** | Every tool call as it happens |
 

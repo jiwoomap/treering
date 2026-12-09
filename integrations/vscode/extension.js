@@ -60,15 +60,6 @@ class CallsProvider {
   }
 }
 
-const LINE_ICONS = {
-  read: "eye",
-  edited: "edit",
-  ran: "terminal",
-  spawned: "organization",
-  flagged: "warning",
-  model: "hubot",
-  waste: "flame",
-};
 const BIG_OUTPUT_BYTES = 50000;
 
 function plural(count, noun) {
@@ -784,7 +775,19 @@ class GraphViewProvider {
   }
 }
 
-class SummaryProvider {
+const FILES_SHOWN = 30;
+
+function fileCounts(file) {
+  const parts = [];
+  if (file.reads) {
+    const across = file.requests > 1 ? ` in ${plural(file.requests, "request")}` : "";
+    parts.push(`read ${file.reads}×${across}`);
+  }
+  if (file.edits) parts.push(`edited ${file.edits}×`);
+  return parts.join(" · ");
+}
+
+class FilesProvider {
   constructor() {
     this.sessions = [];
     this.emitter = new vscode.EventEmitter();
@@ -799,56 +802,43 @@ class SummaryProvider {
   getChildren(node) {
     if (!node) return this.sessions.map((session, index) => ({ kind: "session", session, newest: index === 0 }));
     if (node.kind === "session") {
-      return node.session.requests.map((request) => ({ kind: "request", request, open: node.newest }));
-    }
-    if (node.kind === "request") {
-      return node.request.lines.map(([label, text, mark]) => ({ kind: "line", label, text, mark }));
+      const files = node.session.files || [];
+      const shown = files.slice(0, FILES_SHOWN).map((file) => ({ kind: "file", file }));
+      if (files.length > FILES_SHOWN) shown.push({ kind: "more", count: files.length - FILES_SHOWN });
+      return shown;
     }
     return [];
   }
 
   getTreeItem(node) {
-    const { Collapsed, Expanded } = vscode.TreeItemCollapsibleState;
+    const { Collapsed, Expanded, None } = vscode.TreeItemCollapsibleState;
     if (node.kind === "session") {
       const s = node.session;
       const span = `${clock(s.start).slice(0, 5)}–${clock(s.end).slice(0, 5)}`;
-      const item = new vscode.TreeItem(`${s.agent} · ${span}`, node.newest ? Expanded : Collapsed);
+      const files = s.files || [];
+      const state = files.length ? (node.newest ? Expanded : Collapsed) : None;
+      const item = new vscode.TreeItem(`${s.agent} · ${span}`, state);
       const used = s.models || [];
       const model = used.length > 1 ? ` · ${used.length} models` : used.length ? ` · ${used[0].model}` : "";
-      item.description = plural(s.requests.length, "request") + model + (s.cost_text ? ` · ${s.cost_text}` : "");
+      item.description = plural(files.length, "file") + ` · ${plural(s.requests.length, "request")}` + model;
       item.tooltip = used.length ? modelsText(used) : undefined;
       item.iconPath = new vscode.ThemeIcon("history");
       return item;
     }
-    if (node.kind === "request") {
-      const r = node.request;
-      const flags = r.flagged.length;
-      const item = new vscode.TreeItem(r.prompt || "(earlier request, not recorded)", node.open || flags ? Expanded : Collapsed);
-      const wasted =
-        (r.cost_text ? ` · ${r.cost_text}` : "") + (r.waste && r.waste.length ? ` · ${r.waste.length} waste` : "");
-      item.description = `${plural(r.calls, "call")}${flags ? ` · ${flags} flagged` : ""}${wasted}`;
-      item.tooltip = r.prompt || "";
-      const denied = r.flagged.some((flag) => flag.outcome.includes("deny"));
-      item.iconPath = !flags
-        ? new vscode.ThemeIcon("comment")
-        : new vscode.ThemeIcon(
-            denied ? "error" : "warning",
-            new vscode.ThemeColor(denied ? "list.errorForeground" : "list.warningForeground"),
-          );
+    if (node.kind === "more") {
+      const item = new vscode.TreeItem(`+${node.count} more files`);
+      item.iconPath = new vscode.ThemeIcon("ellipsis");
       return item;
     }
-    const item = new vscode.TreeItem(node.text);
-    item.description = node.mark ? `${node.label} · ↯ ${node.mark}` : node.label;
-    item.tooltip = node.mark ? `${node.text}\nwaste: ${node.mark}` : node.text;
-    if (node.mark) {
-      item.iconPath = new vscode.ThemeIcon("flame", new vscode.ThemeColor("list.warningForeground"));
-      return item;
+    const f = node.file;
+    const item = new vscode.TreeItem(f.path);
+    item.description = fileCounts(f);
+    item.tooltip = `${f.full || f.path}\n${fileCounts(f)}`;
+    item.iconPath = new vscode.ThemeIcon(f.reads ? "eye" : "edit");
+    if (f.full && (f.full.startsWith("/") || /^[A-Za-z]:/.test(f.full))) {
+      item.resourceUri = vscode.Uri.file(f.full);
+      item.command = { command: "vscode.open", title: "Open file", arguments: [item.resourceUri] };
     }
-    const failed = node.label === "ran" && node.text.includes("failed");
-    item.iconPath =
-      node.label === "flagged" || failed
-        ? new vscode.ThemeIcon(failed ? "error" : "warning", new vscode.ThemeColor("list.warningForeground"))
-        : new vscode.ThemeIcon(LINE_ICONS[node.label] || "circle-small");
     return item;
   }
 }
@@ -858,16 +848,16 @@ function activate(context) {
   const graphRegistration = vscode.window.registerWebviewViewProvider("treering.graph", graph);
   const insights = new InsightsViewProvider();
   const insightsRegistration = vscode.window.registerWebviewViewProvider("treering.insights", insights);
-  const summary = new SummaryProvider();
-  const summaryView = vscode.window.createTreeView("treering.summary", { treeDataProvider: summary });
+  const files = new FilesProvider();
+  const filesView = vscode.window.createTreeView("treering.files", { treeDataProvider: files });
   let summaryLoading = false;
   const refreshSummary = async (file) => {
     if (summaryLoading) return;
     summaryLoading = true;
     try {
       const sessions = await loadSummary(file);
-      summaryView.message = sessions === null ? "Install the CLI to see summaries: uv tool install treering" : undefined;
-      summary.update(sessions || []);
+      filesView.message = sessions === null ? "Install the CLI to see files: uv tool install treering" : undefined;
+      files.update(sessions || []);
       graph.update((await loadGraph(file)) || []);
       insights.update((await loadInsights(file)) || []);
     } finally {
@@ -904,7 +894,7 @@ function activate(context) {
   context.subscriptions.push(
     graphRegistration,
     insightsRegistration,
-    summaryView,
+    filesView,
     liveView,
     flaggedView,
     { dispose: () => clearInterval(timer) },
@@ -922,7 +912,7 @@ function deactivate() {}
 module.exports = {
   activate,
   deactivate,
-  SummaryProvider,
+  FilesProvider,
   CallsProvider,
   loadSummary,
   loadGraph,

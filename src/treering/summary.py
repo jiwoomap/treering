@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ntpath
 import posixpath
+import re
+import shlex
 from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -288,6 +290,76 @@ def _windows_path(path: str) -> bool:
     return "\\" in path or (len(path) > 1 and path[1] == ":")
 
 
+SHELL_READERS = frozenset({"cat", "head", "tail", "less", "more", "bat", "nl"})
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\|")
+_NOT_FILES = ("/dev/", "&")
+SHELL_SUMMARY_LIMIT = 200  # hook.SUMMARY_LIMIT: commands are stored cut to this length
+
+
+def _looks_like_file(token: str) -> bool:
+    if not token or token.startswith(("-", "(")) or token.startswith(_NOT_FILES):
+        return False
+    if any(ch in token for ch in "*?{}[]`'\"=$"):
+        return False
+    tail = token.rstrip("/").rsplit("/", 1)[-1]
+    return "." in tail or "/" in token
+
+
+def shell_files(command: str) -> list[tuple[str, bool]]:
+    """Best-effort (path, is_edit) pairs a shell command reads or writes.
+
+    Heuristic: redirections (`>`, `>>`), `tee` and `sed -i` count as edits; `cat`,
+    `head`, `tail`, `sed -n` and similar count as reads. A heredoc body is ignored.
+    The hook keeps only the first SHELL_SUMMARY_LIMIT characters of a command, so a
+    command that long may end mid-word: its last word is dropped.
+    """
+    if len(command) >= SHELL_SUMMARY_LIMIT:
+        command = re.sub(r"\S*$", "", command)
+    lines: list[str] = []
+    for line in command.splitlines():
+        lines.append(line)
+        if "<<" in line:
+            break
+    found: list[tuple[str, bool]] = []
+    for segment in _SEGMENT_SPLIT.split("\n".join(lines).replace("\n", " ; ")):
+        segment = re.sub(r"<<-?\s*['\"]?\w+['\"]?", " ", segment)
+        for match in re.finditer(r"(?<![0-9&<])>>?\s*([^\s;&|<>]+)", segment):
+            if _looks_like_file(match.group(1)):
+                found.append((match.group(1), True))
+        segment = re.sub(r"\d?>>?\s*[^\s;&|<>]+", " ", segment)
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            continue
+        while words and ("=" in words[0] and not words[0].startswith(("-", "/"))):
+            words = words[1:]
+        if not words:
+            continue
+        name, args = posixpath.basename(words[0]), words[1:]
+        if name == "sed":
+            positional, scripted, skip = [], False, False
+            for a in args:
+                if skip:
+                    skip = False
+                elif a in ("-e", "-f", "--expression", "--file"):
+                    scripted = skip = True
+                elif a.startswith("-"):
+                    scripted = scripted or a.startswith(("-e", "-f"))
+                else:
+                    positional.append(a)
+            args = positional if scripted else positional[1:]
+        files = [a for a in args if _looks_like_file(a)]
+        if name == "tee":
+            found += [(f, True) for f in files]
+        elif name == "sed" and any(w == "-i" or w.startswith("-i") for w in words[1:]):
+            found += [(f, True) for f in files]
+        elif name == "sed" and "-n" in words[1:]:
+            found += [(f, False) for f in files]
+        elif name in SHELL_READERS:
+            found += [(f, False) for f in files]
+    return found
+
+
 def _file_key(path: str, cwd: str) -> tuple[str, str, str] | None:
     """Return (key, shown, full) for a call's path, or None when it is not a single path."""
     path = path.strip()
@@ -308,41 +380,64 @@ def _file_key(path: str, cwd: str) -> tuple[str, str, str] | None:
     return full, shown, full
 
 
+def _count_file(
+    files: dict[str, dict[str, Any]],
+    number: int,
+    request: dict[str, Any],
+    call: dict[str, Any],
+    path: str,
+    reading: bool,
+    via_shell: bool,
+) -> None:
+    found = _file_key(path, call["cwd"])
+    if found is None:
+        return
+    key, shown, full = found
+    entry = files.setdefault(
+        key,
+        {
+            "path": shown,
+            "full": full,
+            "outside": bool(call["cwd"]) and (shown.startswith("/") or _windows_path(shown)),
+            "reads": 0,
+            "edits": 0,
+            "shell": 0,
+            "_requests": set(),
+            "_models": Counter(),
+        },
+    )
+    model = call.get("model") or request.get("main_model") or ""
+    if model:
+        entry["_models"][model] += 1
+    if via_shell:
+        entry["shell"] += 1
+    if reading:
+        entry["reads"] += 1
+        entry["_requests"].add(number)
+    else:
+        entry["edits"] += 1
+
+
 def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Per file across the whole session: reads, requests that read it, and edits.
 
     Only file reads count (Grep, Glob and List record a folder or a pattern), and a
-    file read at different ranges is still the same file.
+    file read at different ranges is still the same file. Shell commands add the files
+    they plainly read or write (`cat`, `sed -n`, `>`, `tee`, `sed -i`); `shell` counts those.
     """
     files: dict[str, dict[str, Any]] = {}
     for number, request in enumerate(requests, 1):
         for call in request["_calls"]:
-            reading = call["tool"] in FILE_READ_TOOLS
-            if not reading and call["tool"] not in FILE_EDIT_TOOLS:
-                continue
-            found = _file_key(call["summary"], call["cwd"])
-            if found is None:
-                continue
-            key, shown, full = found
-            entry = files.setdefault(
-                key,
-                {
-                    "path": shown,
-                    "full": full,
-                    "reads": 0,
-                    "edits": 0,
-                    "_requests": set(),
-                    "_models": Counter(),
-                },
-            )
-            model = call.get("model") or request.get("main_model") or ""
-            if model:
-                entry["_models"][model] += 1
-            if reading:
-                entry["reads"] += 1
-                entry["_requests"].add(number)
+            if call["tool"] in SHELL_TOOLS:
+                touched = [(path, not edit, True) for path, edit in shell_files(call["summary"])]
+            elif call["tool"] in FILE_READ_TOOLS:
+                touched = [(call["summary"], True, False)]
+            elif call["tool"] in FILE_EDIT_TOOLS:
+                touched = [(call["summary"], False, False)]
             else:
-                entry["edits"] += 1
+                continue
+            for path, reading, via_shell in touched:
+                _count_file(files, number, request, call, path, reading, via_shell)
     out = []
     for entry in files.values():
         entry["requests"] = len(entry.pop("_requests"))
@@ -350,7 +445,7 @@ def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {"model": model, "calls": n} for model, n in entry.pop("_models").most_common()
         ]
         out.append(entry)
-    out.sort(key=lambda f: (-f["reads"], -f["edits"], f["path"]))
+    out.sort(key=lambda f: (f["outside"], -f["reads"], -f["edits"], f["path"]))
     return out
 
 
@@ -496,6 +591,9 @@ def summarize(
             ]
         session["models_text"] = models_text(session.get("models") or [])
         session["files"] = find_files(session["requests"])
+        session["shell_calls"] = sum(
+            1 for r in session["requests"] for c in r["_calls"] if c["tool"] in SHELL_TOOLS
+        )
         session["model_runs"] = model_runs(session["requests"])
         req_ctxs = request_contexts(by_run_rings[session["run"]], registry)
         for idx, request in enumerate(session["requests"]):

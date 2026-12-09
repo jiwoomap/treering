@@ -401,6 +401,8 @@ def _file_counts(entry: dict[str, Any]) -> str:
         parts.append(f"read {entry['reads']}×{across}")
     if entry.get("edits"):
         parts.append(f"edited {entry['edits']}×")
+    if entry.get("shell"):
+        parts.append("sh")
     return " · ".join(parts)
 
 
@@ -441,8 +443,19 @@ def _build_files_items(
             continue
         multi = len({run["model"] for run in session.get("model_runs") or []}) > 1
         if not files:
-            items.append(RowItem("empty", [("     no files read or edited", "dim")]))
+            ran = session.get("shell_calls") or 0
+            note = (
+                f"     no file tools used · {ran} shell commands; files changed inside scripts"
+                " aren't visible"
+                if ran
+                else "     no files read or edited"
+            )
+            items.append(RowItem("empty", [(note, "dim")]))
+        marked = False
         for entry in files[:FILES_SHOWN]:
+            if entry.get("outside") and not marked:
+                marked = True
+                items.append(RowItem("empty", [("     outside the project", "dim")]))
             items.append(
                 RowItem(
                     "files_file",

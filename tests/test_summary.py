@@ -128,17 +128,21 @@ def test_files_count_reads_across_requests_and_skip_searches(tmp_path):
         {
             "path": "src/cost.py",
             "full": f"{CWD}/src/cost.py",
+            "outside": False,
             "reads": 4,
             "edits": 1,
             "requests": 3,
+            "shell": 0,
             "models": [],
         },
         {
             "path": "/etc/hosts",
             "full": "/etc/hosts",
+            "outside": True,
             "reads": 0,
             "edits": 1,
             "requests": 0,
+            "shell": 0,
             "models": [],
         },
     ]
@@ -163,9 +167,11 @@ def test_files_match_windows_paths_regardless_of_case():
     assert files[0] == {
         "path": "src/Cost.py",
         "full": "D:\\Projects\\treering\\src\\Cost.py",
+        "outside": False,
         "reads": 2,
         "edits": 0,
         "requests": 2,
+        "shell": 0,
         "models": [],
     }
 
@@ -181,4 +187,50 @@ def test_model_runs_show_which_model_ran_when(tmp_path):
     assert session["files"][0]["models"] == [
         {"model": "gemini-4-neon", "calls": 3},
         {"model": "claude-5", "calls": 1},
+    ]
+
+
+def test_shell_commands_count_the_files_they_plainly_touch(tmp_path):
+    from treering.summary import shell_files
+
+    assert shell_files("sed -n 1,40p src/a.py; head -5 README.md") == [
+        ("src/a.py", False),
+        ("README.md", False),
+    ]
+    assert shell_files("sed -i 's/a/b/' pyproject.toml") == [("pyproject.toml", True)]
+    assert shell_files("cat > notes.md <<'EOF'\nx > y.txt\nEOF") == [("notes.md", True)]
+    assert shell_files("uv run pytest -q 2>&1 | tail -3") == []
+    assert shell_files("python3 - <<'EOF'\nopen('a.py', 'w')\nEOF") == []
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_event("UserPromptSubmit", prompt="fix"), log_path)
+    _call(log_path, "Bash", {"command": f"cat {CWD}/src/a.py"}, "b1")
+    _call(log_path, "Bash", {"command": "sed -i 's/x/y/' src/a.py"}, "b2")
+    _call(log_path, "Bash", {"command": "pytest -q"}, "b3")
+    (session,) = summarize(RingLog(log_path).rings())
+    (entry,) = session["files"]
+    assert (entry["path"], entry["reads"], entry["edits"], entry["shell"]) == ("src/a.py", 1, 1, 2)
+    assert session["shell_calls"] == 3
+
+
+def test_shell_files_drop_cut_words_and_variables():
+    from treering.summary import SHELL_SUMMARY_LIMIT, shell_files
+
+    cut = ("cat src/a.py && " + "echo x && " * 30)[: SHELL_SUMMARY_LIMIT - 12] + " cat src/treeri"
+    cut = cut[:SHELL_SUMMARY_LIMIT]
+    assert len(cut) == SHELL_SUMMARY_LIMIT
+    assert [p for p, _ in shell_files(cut)] == ["src/a.py"]
+    assert shell_files("cat src/treering.py") == [("src/treering.py", False)]
+    assert shell_files("for r in a b; do cat out/r_$r.jsonl; done") == []
+
+
+def test_files_outside_the_project_sort_last(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_event("UserPromptSubmit", prompt="fix"), log_path)
+    _call(log_path, "Bash", {"command": "cat /tmp/scratch/a.json /tmp/scratch/a.json"}, "b1")
+    _call(log_path, "Bash", {"command": "cat src/a.py"}, "b2")
+    (session,) = summarize(RingLog(log_path).rings())
+    assert [(f["path"], f["outside"]) for f in session["files"]] == [
+        ("src/a.py", False),
+        ("/tmp/scratch/a.json", True),
     ]

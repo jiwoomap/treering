@@ -30,7 +30,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | Patterns across sessions in one ring log | Patterns across machines or people |
 | Diffs to `SKILL.md`, new `SKILL.md`, a hook script, `CLAUDE.md` and `settings.json` snippets | Editing settings files or `CLAUDE.md` automatically |
 | Claude Code layout (`.claude/skills`, `.claude/settings.json`, `CLAUDE.md`); opencode and Grok Build where they share it | Agent-specific formats that TreeRing does not record yet |
-| The sidebar (VS Code, Grok Build) and the CLI (`treering suggest`) | A separate background daemon; an OS notification for terminal-only setups |
+| The sidebar (VS Code, Grok Build), Claude Code in a terminal (a line under the answer, the status line, an opt-in system notification) and the CLI (`treering suggest`) | A separate background daemon |
 
 ## Kinds of suggestion
 
@@ -169,6 +169,18 @@ Nobody has to type `treering suggest`. The sidebar (VS Code and Grok Build) has 
     - a hook: writes the script (`--accept`) and opens the snippets; `settings.json` and `CLAUDE.md` stay for the person to edit;
     - a new skill or an update of an untouched one: `--accept`. An update of a skill edited by hand has no Apply button, only Diff.
 - **Dismiss** (`treering suggest --dismiss <id>`) stops showing it, in the sidebar and in the CLI. Dismissed ids are kept in `<log>.suggest.json` next to the log.
+
+## In a terminal, on its own
+
+Claude Code in a plain terminal has no sidebar, so `treering init` sets up two things there, and a third if you ask:
+
+<div class="tr-shot"><img src="../media/terminal-notice.png" alt="Claude Code in a terminal: after the agent's answer a yellow line says TreeRing has a fix for the release skill, the status line ends with 2 TreeRing suggestions, and a macOS notification says the same"></div>
+
+- **A line under the answer.** A Stop hook, `treering notice`, looks for suggestions every time the agent stops. When there is one you have not been told about, Claude Code shows one line under the answer: ``💡 TreeRing: Fix skill 'release': 2 costly repeats, ~$0.26 spent on them (+1 more). Run `treering suggest` to see both.`` The hook answers with `{"systemMessage": ...}`, which Claude Code shows to the person and does not give to the model, so it costs no tokens and the agent never reads it. It never blocks the stop, prints nothing when there is nothing new, and exits 0 even if something goes wrong. Each suggestion is announced once; the ids already announced are kept in `<log>.suggest.json` next to the dismissed ones.
+- **A count in the status line.** `treering statusline` adds `💡 2 TreeRing suggestions` to Claude Code's status line while suggestions are open. It reads only what the last notice left in `<log>.suggest.json`, so it stays fast. If you already had a status line, `init` keeps it: your command still runs with the same input and its output comes first (`treering statusline --wrap '<your command>'`). `treering init --remove` puts your own command back as it was.
+- **A system notification, if you ask.** `treering init --os-notify` adds `--os` to the notice, which also shows the line as a macOS notification (`osascript`) or with `notify-send` on Linux. It is off by default.
+
+`--no-notice` and `--no-statusline` leave either one out. Applying is the same as everywhere else: `treering suggest --show <id>`, then `--apply` or `--accept` when you decide to; nothing in the terminal changes a file by itself.
 
 ## New skills from repeated commands
 
@@ -368,10 +380,6 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 
 ## Later
 
-### Terminal-only setups
-
-Claude Code in a plain terminal has no editor to show a notification. An OS notification (macOS Notification Center, `notify-send`) from a small watcher would cover it, still without touching the agent's context.
-
 ### Context from files read again and again
 
 - **Pattern:** a set of 2 to 10 files read within the first 10 calls of a request, in at least 3 sessions of the same working directory, with the set overlapping by at least 70% (Jaccard) across those sessions, outside any skill.
@@ -406,8 +414,11 @@ Claude Code in a plain terminal has no editor to show a notification. An OS noti
 - `src/treering/skillfix.py`: runs of a skill, repeats in a run, costs, the "Avoid repeats" block and its diff.
 - `src/treering/checkhook.py`: which steps are checks, the habit, the Stop hook script, the settings snippet and the `CLAUDE.md` rule.
 - `src/treering/suggest.py`: steps, sequences, ranking, drafts, the marker, matching kept skills, putting every kind together, `accept`.
-- `src/treering/cli.py`: the `suggest` subcommand.
+- `src/treering/notice.py`: the Stop notice, the status line count, the system notification and the state they share.
+- `src/treering/init.py`: the Stop hook entry and the status line wrap, and putting your own status line back on `--remove`.
+- `src/treering/cli.py`: the `suggest`, `notice` and `statusline` subcommands.
+- `tests/test_notice.py`: the notice shown once and only as `systemMessage`, silent without a log or on errors, the system notification only when asked, the status line after your own, `init` wrapping and restoring a status line.
 - `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, hand-edited files, skill fixes applied with `git apply`, the check hook's evidence and the hook script run for real (silent pass, short failure, skipped when nothing changed).
 - `integrations/vscode/suggestions.js` and `extension.js`: the Suggestions view, its buttons, the diff documents and the notification on a new suggestion.
 - `tests/test_sidebar_suggestions.py`: the view run in node with a stand-in editor: cards, badge, notification text, Diff, Apply only after the person confirms, Dismiss shared with the CLI, a changed skill refused.
-- `docs/media/suggest_feed.py`, `suggest.tape` and `suggestions_png.py`: the demo log, the recording and the sidebar picture on this page.
+- `docs/media/suggest_feed.py`, `suggest.tape`, `suggestions_png.py` and `terminal_png.py`: the demo log, the recording, the sidebar picture and the terminal picture on this page (the terminal frame is drawn; its words come from `treering notice` and `treering statusline` run on the demo log).

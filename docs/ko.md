@@ -69,6 +69,10 @@ Grok Build에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph*
 
 사이드바(VS Code, Grok Build)의 **Suggestions** 뷰에서는 명령을 치지 않아도 됩니다. 세션이 끝날 때마다 알아서 다시 살펴보고, 새 제안이 있으면 알림과 배지로 알려 줍니다. 각 제안에는 **Diff**, **Apply**, **Dismiss** 버튼이 있고, Apply는 확인 창에서 사람이 승인해야만 파일에 반영돼요. 이 모든 과정은 에디터 안에서만 돌아서 에이전트 컨텍스트에 들어가지 않고 토큰도 쓰지 않습니다.
 
+터미널에서 Claude Code를 쓸 때도 알아서 알려 줍니다. `treering init`이 Stop 훅(`treering notice`)을 달아 두면, 새 제안이 생겼을 때 에이전트 답변 아래에 한 줄이 뜹니다. 이 줄은 `systemMessage`라서 사람에게만 보이고 모델에는 들어가지 않아 토큰을 쓰지 않으며, 같은 제안은 한 번만 알려요. 상태줄 끝에는 `💡 2 TreeRing suggestions`처럼 열린 제안 개수가 붙습니다. 이미 쓰던 상태줄이 있으면 그대로 두고 그 뒤에 붙이고, `treering init --remove`로 원래대로 돌아갑니다. 맥 시스템 알림은 `treering init --os-notify`로 켤 때만 뜹니다.
+
+<div class="tr-shot"><img src="../media/terminal-notice.png" alt="터미널 Claude Code: 답변 아래 TreeRing 제안 한 줄, 상태줄 끝의 제안 개수, 맥 알림"></div>
+
 에이전트가 테스트나 린트를 직접 여러 번 돌려 결과를 읽는 프로젝트에는 Stop 훅을 제안합니다. 이 훅은 작업이 끝날 때 한 번만 돌고, 통과하면 아무것도 출력하지 않으며, 실패할 때만 짧게 알려 줍니다. 직접 돌리지 말라는 `CLAUDE.md` 규칙도 함께 제안해서 같은 출력을 두 번 읽지 않게 해요. 자세한 내용은 [Suggestions](suggest.md)에 있습니다.
 
 <div class="tr-shot"><img src="../media/suggest.gif" alt="treering suggest: release 스킬의 반복과 비용, diff, git apply 적용, 남은 테스트 훅 제안"></div>

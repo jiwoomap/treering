@@ -1,0 +1,186 @@
+"""Suggestions in a terminal Claude Code: the Stop notice, the status line and `init`."""
+
+import io
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from treering import cli, init, notice
+from treering.suggest import dismiss, state_file
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "docs" / "media"))
+from suggest_feed import main as build_demo  # noqa: E402
+
+FAKE = ["/opt/bin/treering"]
+
+
+@pytest.fixture
+def log(tmp_path):
+    build_demo(tmp_path / "demo")
+    return tmp_path / "demo" / "rings.jsonl"
+
+
+def _stop(monkeypatch, capsys, args):
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"hook_event_name": "Stop"}'))
+    assert cli.main(args) == 0
+    return capsys.readouterr()
+
+
+def test_notice_speaks_once_to_the_person_only(log, monkeypatch, capsys):
+    first = _stop(monkeypatch, capsys, ["notice", "--log", str(log)])
+    out = json.loads(first.out)
+    # only systemMessage: no additionalContext, no decision, nothing on stderr
+    assert list(out) == ["systemMessage"]
+    assert out["systemMessage"].startswith("💡 TreeRing: Fix skill 'release'")
+    assert "treering suggest" in out["systemMessage"]
+    assert first.err == ""
+
+    again = _stop(monkeypatch, capsys, ["notice", "--log", str(log)])
+    assert again.out == "" and again.err == ""
+
+    saved = json.loads(state_file(log).read_text())
+    assert saved["open"] and set(saved["open"]) <= set(saved["notified"])
+
+
+def test_notice_is_silent_and_exits_0_without_a_log(tmp_path, monkeypatch, capsys):
+    got = _stop(monkeypatch, capsys, ["notice", "--log", str(tmp_path / "none.jsonl")])
+    assert got.out == "" and got.err == ""
+
+
+def test_notice_swallows_errors(log, monkeypatch, capsys):
+    def boom(*a, **k):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(notice, "notice", boom)
+    got = _stop(monkeypatch, capsys, ["notice", "--log", str(log)])
+    assert got.out == "" and got.err == ""
+
+
+def test_os_notification_only_when_asked(log, monkeypatch):
+    fired = []
+    monkeypatch.setattr(notice, "os_notify", lambda text: fired.append(text) or True)
+    notice.notice(log)
+    assert fired == []
+    state_file(log).unlink()
+    notice.notice(log, use_os=True)
+    assert len(fired) == 1 and fired[0].startswith("TreeRing: ")
+
+
+def test_os_notify_on_mac_uses_osascript(monkeypatch):
+    seen = []
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(notice.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(notice.subprocess, "Popen", lambda argv, **kw: seen.append(argv))
+    assert notice.os_notify('say "hi"')
+    assert seen[0][:2] == ["osascript", "-e"]
+    assert 'display notification "say \\"hi\\"" with title "TreeRing"' == seen[0][2]
+
+
+def test_dismiss_keeps_what_was_announced(log):
+    notice.notice(log)
+    state = state_file(log)
+    before = json.loads(state.read_text())
+    dismiss(state, before["open"][0])
+    after = json.loads(state.read_text())
+    assert after["notified"] == before["notified"]
+    assert after["dismissed"] == [before["open"][0]]
+    assert notice.open_count(log) == len(before["open"]) - 1
+
+
+def test_statusline_counts_after_the_persons_own_line(log, monkeypatch, capsys):
+    assert notice.statusline(log, None, "") == ""
+    notice.notice(log)
+    n = notice.open_count(log)
+    assert n >= 1
+    plain = notice.statusline(log, None, "", colour=False)
+    assert plain == f"💡 {n} TreeRing suggestion{'s' if n != 1 else ''}"
+
+    own = "python3 -c \"import json,sys; print('~/app ' + json.load(sys.stdin)['model'])\""
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"model": "opus"}'))
+    assert cli.main(["statusline", "--log", str(log), "--wrap", own, "--plain"]) == 0
+    assert capsys.readouterr().out == f"~/app opus  {plain}\n"
+
+
+def test_statusline_survives_a_broken_own_command(log):
+    notice.notice(log)
+    assert notice.statusline(log, "exit 3", "", colour=False).startswith("💡 ")
+
+
+def _plan(tmp_path, **kw):
+    home, cwd = tmp_path / "home", tmp_path / "proj"
+    home.mkdir(exist_ok=True)
+    cwd.mkdir(exist_ok=True)
+    return init.Plan(home=home, cwd=cwd, command=FAKE, **kw)
+
+
+def test_init_wraps_the_existing_statusline_and_remove_restores_it(tmp_path):
+    p = _plan(tmp_path)
+    path = p.claude_settings
+    path.parent.mkdir(parents=True)
+    mine = {"type": "command", "command": "~/.claude/my status.sh", "padding": 0}
+    path.write_text(json.dumps({"statusLine": mine}))
+
+    lines = init.run(p, ["claude"])
+    assert any(line.startswith("notice") for line in lines)
+    settings = json.loads(path.read_text())
+    stop = [h["command"] for g in settings["hooks"]["Stop"] for h in g["hooks"]]
+    assert [shlex.split(c) for c in stop] == [[*FAKE, "notice", "--log", str(p.log_path)]]
+    line = settings["statusLine"]
+    assert line["padding"] == 0
+    assert shlex.split(line["command"]) == [
+        *FAKE,
+        "statusline",
+        "--log",
+        str(p.log_path),
+        "--wrap",
+        "~/.claude/my status.sh",
+    ]
+
+    init.run(p, ["claude"])  # again: no second notice, no wrapping of our own line
+    settings = json.loads(path.read_text())
+    assert len(settings["hooks"]["Stop"]) == 1
+    assert shlex.split(settings["statusLine"]["command"])[-1] == "~/.claude/my status.sh"
+
+    init.run(p, ["claude"], remove=True)
+    settings = json.loads(path.read_text())
+    assert settings == {"statusLine": mine}
+
+
+def test_init_without_a_statusline_and_with_os_notify(tmp_path):
+    p = _plan(tmp_path, os_notify=True)
+    init.run(p, ["claude"])
+    settings = json.loads(p.claude_settings.read_text())
+    assert shlex.split(settings["statusLine"]["command"]) == [
+        *FAKE,
+        "statusline",
+        "--log",
+        str(p.log_path),
+    ]
+    stop = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
+    assert shlex.split(stop)[-1] == "--os"
+    init.run(p, ["claude"], remove=True)
+    assert "statusLine" not in json.loads(p.claude_settings.read_text())
+
+
+def test_init_opt_outs_touch_nothing(tmp_path):
+    p = _plan(tmp_path, notice=False, statusline=False)
+    init.run(p, ["claude"])
+    settings = json.loads(p.claude_settings.read_text())
+    assert "Stop" not in settings["hooks"] and "statusLine" not in settings
+
+
+def test_real_cli_statusline_is_fast_enough(log):
+    notice.notice(log)
+    done = subprocess.run(
+        [sys.executable, "-m", "treering.cli", "statusline", "--log", str(log), "--plain"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        input="{}",
+    )
+    assert done.returncode == 0 and "TreeRing suggestion" in done.stdout

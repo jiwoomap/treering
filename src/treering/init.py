@@ -32,7 +32,8 @@ CURSOR_HOOK_EVENTS = (
     "stop",
 )
 PLUGIN_MARK = "treering-managed"
-_OURS = re.compile(r"treering(?:\.cli|\.exe)?[\"']?\s+hook\b", re.IGNORECASE)
+_OURS = re.compile(r"treering(?:\.cli|\.exe)?[\"']?\s+(?:hook|notice)\b", re.IGNORECASE)
+_OUR_STATUSLINE = re.compile(r"treering(?:\.cli|\.exe)?[\"']?\s+statusline\b", re.IGNORECASE)
 
 
 def _join_command(argv: list[str]) -> str:
@@ -55,6 +56,9 @@ class Plan:
     disable: list[str] = field(default_factory=list)
     command: list[str] | None = None
     sidebar: bool = False
+    notice: bool = True
+    statusline: bool = True
+    os_notify: bool = False
 
     @property
     def log_path(self) -> Path:
@@ -176,11 +180,81 @@ def install_claude(path: Path, pre: list[str], post: list[str]) -> None:
     _write_json(path, settings)
 
 
+def _split_command(cmd: str) -> list[str]:
+    if os.name == "nt":
+        return [
+            p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p
+            for p in shlex.split(cmd, posix=False)
+        ]
+    return shlex.split(cmd)
+
+
+def _wrapped(command: str) -> str | None:
+    """The person's own status line command that ours runs first, if any."""
+    try:
+        argv = _split_command(command)
+    except ValueError:
+        return None
+    if "--wrap" in argv[:-1]:
+        return argv[argv.index("--wrap") + 1]
+    return None
+
+
+def _restore_statusline(settings: dict[str, Any]) -> bool:
+    line = settings.get("statusLine")
+    if not isinstance(line, dict) or not _OUR_STATUSLINE.search(str(line.get("command", ""))):
+        return False
+    own = _wrapped(str(line["command"]))
+    if own:
+        settings["statusLine"] = {**line, "command": own}
+    else:
+        del settings["statusLine"]
+    return True
+
+
+def install_claude_extras(path: Path, plan: Plan) -> list[str]:
+    """The Stop notice and the status line count. Neither reaches the model: the notice is a
+    `systemMessage` and a status line is drawn by Claude Code itself. A status line the person
+    already has keeps running; ours only adds the count after it."""
+    if not (plan.notice or plan.statusline):
+        return []
+    base = [*(plan.command or find_executable())]
+    log = ["--log", str(plan.log_path)]
+    settings = _read_settings(path)
+    lines: list[str] = []
+    if plan.notice:
+        argv = [*base, "notice", *log, *(["--os"] if plan.os_notify else [])]
+        hooks = settings.setdefault("hooks", {})
+        if not isinstance(hooks, dict):
+            raise InitError(f"{path}: `hooks` is not an object; left untouched")
+        handler = {"type": "command", "command": _join_command(argv), "timeout": 10}
+        hooks.setdefault("Stop", []).append({"hooks": [handler]})
+        lines.append("notice    new suggestions show under the agent's answer (no tokens)")
+        if plan.os_notify:
+            lines.append("          and as a system notification")
+    if plan.statusline:
+        line = settings.get("statusLine")
+        if isinstance(line, dict) and _OUR_STATUSLINE.search(str(line.get("command", ""))):
+            own = _wrapped(str(line["command"]))
+        elif isinstance(line, dict) and line.get("command"):
+            own = str(line["command"])
+        else:
+            own, line = None, {"type": "command"}
+        argv = [*base, "statusline", *log, *(["--wrap", own] if own else [])]
+        settings["statusLine"] = {**line, "type": "command", "command": _join_command(argv)}
+        kept = ", after your own status line" if own else ""
+        lines.append(f"status    open suggestion count in the status line{kept}")
+    _write_json(path, settings)
+    return lines
+
+
 def remove_claude(path: Path) -> bool:
     if not path.exists():
         return False
     settings = _read_settings(path)
-    if not _strip_ours(settings):
+    stripped = _strip_ours(settings)
+    restored = _restore_statusline(settings)
+    if not (stripped or restored):
         return False
     _write_json(path, settings)
     return True
@@ -297,6 +371,8 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
         INSTALLERS[agent](targets[agent], pre, post)
         label = "grok-build" if agent == "cursor" else agent
         lines.append(f"{label:<10} hook installed in {targets[agent]}")
+        if agent == "claude":
+            lines += install_claude_extras(targets[agent], plan)
         if agent in ("cursor", "grok-build") and plan.sidebar:
             lines.append(install_sidebar())
     lines.append(f"log       {plan.log_path}")

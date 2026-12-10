@@ -129,6 +129,10 @@ In the sidebar you do not have to run it: the **Suggestions** view looks again e
 
 <div class="tr-shot tr-shot--narrow"><img src="../media/suggestions-sidebar.png" alt="The sidebar Suggestions view with a skill fix and a check hook, each with Diff, Apply and Dismiss buttons"></div>
 
+In Claude Code in a terminal, `treering init` adds a line under the agent's answer when there is a new suggestion and a count to the status line (after your own status line, if you have one); `--os-notify` adds a system notification. Claude Code shows that line to you only, so the agent never reads it.
+
+<div class="tr-shot"><img src="../media/terminal-notice.png" alt="Claude Code in a terminal with the TreeRing line under the answer, the count in the status line and a macOS notification"></div>
+
 `--json` for scripts, `--days` and `--min-sessions` to widen or narrow it. How each kind is detected, the thresholds and the cost estimate: [Suggestions](suggest.md).
 
 ## Sidebar for Grok Build and VS Code

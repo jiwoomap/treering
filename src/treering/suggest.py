@@ -516,10 +516,13 @@ def dismissed(state: Path | None) -> set[str]:
 
 
 def dismiss(state: Path, suggestion_id: str) -> None:
-    ids = dismissed(state) | {suggestion_id}
-    tmp = state.with_name(state.name + ".tmp")
-    tmp.write_text(json.dumps({"dismissed": sorted(ids)}, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(state)
+    """Remember a turned-down id; whatever else the file holds (what the terminal notice
+    already announced) stays."""
+    from treering.notice import load_state, save_state
+
+    data = load_state(state)
+    data["dismissed"] = sorted(dismissed(state) | {suggestion_id})
+    save_state(state, data)
 
 
 def suggest(

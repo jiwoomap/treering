@@ -143,6 +143,19 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument(
         "--no-sidebar", action="store_true", help="skip the Grok Build sidebar extension"
     )
+    i.add_argument(
+        "--no-notice",
+        action="store_true",
+        help="Claude Code: no line under the answer when there are new suggestions",
+    )
+    i.add_argument(
+        "--no-statusline", action="store_true", help="Claude Code: leave the status line alone"
+    )
+    i.add_argument(
+        "--os-notify",
+        action="store_true",
+        help="Claude Code: also show new suggestions as a system notification",
+    )
 
     sub.add_parser("rules", help="list the default policy pack")
 
@@ -197,6 +210,17 @@ def main(argv: list[str] | None = None) -> int:
         help="apply a skill fix's diff as shown (only adds lines), like `git apply`",
     )
     sg.add_argument("--dismiss", metavar="ID", help="stop showing a suggestion")
+
+    nt = sub.add_parser(
+        "notice", help="Stop hook: a line for the person (not the agent) on new suggestions"
+    )
+    nt.add_argument("--log", default=None, help="ring log (default: the hook's log)")
+    nt.add_argument("--os", action="store_true", help="also show a system notification")
+
+    st = sub.add_parser("statusline", help="Claude Code status line: open suggestion count")
+    st.add_argument("--log", default=None, help="ring log (default: the hook's log)")
+    st.add_argument("--wrap", help="your own status line command; its output comes first")
+    st.add_argument("--plain", action="store_true", help="no colour")
 
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
     sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
@@ -255,6 +279,13 @@ def main(argv: list[str] | None = None) -> int:
         return _keygen(args.path)
     if args.cmd == "hook":
         return _hook(args)
+    if args.cmd in ("notice", "statusline"):
+        from treering import notice
+
+        log = Path(args.log).expanduser() if args.log else DEFAULT_LOG
+        if args.cmd == "notice":
+            return notice.run_notice(log, args.os)
+        return notice.run_statusline(log, args.wrap, args.plain)
     if args.cmd == "init":
         return _init(args)
     if args.cmd == "watch":
@@ -546,6 +577,9 @@ def _init(args: argparse.Namespace) -> int:
         observe=not args.enforce,
         sidebar=not args.no_sidebar,
         disable=args.disable,
+        notice=not args.no_notice,
+        statusline=not args.no_statusline,
+        os_notify=args.os_notify,
     )
     agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "grok-build"]}.get(
         args.agent, [args.agent]

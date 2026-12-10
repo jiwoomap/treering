@@ -103,7 +103,7 @@ def test_cli_summary_json_and_init_registers_the_new_events(tmp_path, capsys):
     plan = init.Plan(home=home, cwd=cwd, command=["/opt/bin/treering"])
     init.run(plan, ["claude", "cursor"])
     claude = json.loads(plan.claude_settings.read_text())["hooks"]
-    assert set(claude) == set(init.HOOK_EVENTS)
+    assert set(claude) == {*init.HOOK_EVENTS, "Stop"}
     assert (
         "matcher" in claude["PostToolUseFailure"][0]
         and "matcher" not in claude["UserPromptSubmit"][0]

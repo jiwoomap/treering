@@ -297,3 +297,35 @@ def test_cursor_subagent_tools_without_parent_tool_call_id_and_db_lineage(tmp_pa
     ]
     (session,) = summarize(rings, newest_first=False)
     assert session["requests"][0]["subagents"] == 1
+
+
+def test_grok_build_reads_are_measured_on_the_file(tmp_path):
+    """Grok Build hands the hook a short note, not the text it read: measure the file."""
+    log_path = tmp_path / "rings.jsonl"
+    doc = tmp_path / "CHANGELOG.md"
+    doc.write_text("".join(f"line {n}\n" for n in range(1, 1001)))
+    whole = cursor_event("Read", {"file_path": str(doc)}, "postToolUse") | {"tool_output": "ok"}
+    part = cursor_event("Read", {"path": "CHANGELOG.md", "offset": 3, "limit": 2}, "postToolUse")
+    part = part | {"tool_output": "ok", "cwd": str(tmp_path)}
+    gone = cursor_event("Read", {"file_path": str(tmp_path / "nope")}, "postToolUse")
+    gone = gone | {"tool_output": "a short note"}
+    for n, event in enumerate((whole, part, gone)):
+        run_hook(event | {"tool_use_id": f"t{n}"}, log_path)
+    a, b, c = RingLog(log_path).rings()
+    assert a.payload["output_bytes"] == doc.stat().st_size and a.payload["output_measured"]
+    assert b.payload["output_bytes"] == len("line 3\nline 4\n")
+    assert c.payload["output_bytes"] == len("a short note") and "output_measured" not in c.payload
+
+
+def test_older_grok_build_reads_are_sized_from_the_file_in_skill_fixes(tmp_path):
+    from treering.ringlog import Ring
+    from treering.skillfix import _bytes
+
+    doc = tmp_path / "big.md"
+    doc.write_text("x" * 40_000)
+    payload = {"module": "grok-build", "summary": str(doc), "action": "tool:Read"}
+    call = Ring(seq=0, prev_hash="", hash="", payload=payload)
+    note = Ring(seq=1, prev_hash="", hash="", payload={"output_bytes": 112})
+    assert _bytes(call, note) == 40_000
+    claude = Ring(seq=0, prev_hash="", hash="", payload={**payload, "module": "claude-code"})
+    assert _bytes(claude, note) == 112

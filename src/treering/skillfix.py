@@ -24,6 +24,7 @@ from typing import Any
 
 from treering.context import SKILL_GLOBS, _ring_context_items, _ring_prompt_refs, _ring_ref_item
 from treering.cost import BYTES_PER_TOKEN, _claude_model_price
+from treering.hook import READ_TOOLS, read_size
 from treering.policy import SHELL_TOOLS
 from treering.ringlog import Ring
 from treering.suggest import _day as day
@@ -43,6 +44,22 @@ def _skill_uses(ring: Ring, known: dict[tuple[str, str], dict[str, Any]]) -> lis
     if ref and ref.get("kind") == "skill":
         uses.append(ref)
     return uses
+
+
+def _bytes(call: Ring, result: Ring | None) -> int:
+    """What a call returned. A Grok Build read logged before the hook measured reads (a short
+    note, not the text) is measured on the file as it is now: close enough to rank repeats."""
+    size = int((result.payload.get("output_bytes") if result else 0) or 0)
+    tool = call.action.removeprefix("tool:").lower()
+    measured = result is not None and result.payload.get("output_measured")
+    if (
+        call.payload.get("module") in ("grok-build", "cursor")
+        and tool in READ_TOOLS
+        and not measured
+    ):
+        found = read_size({"file_path": call.payload.get("summary")}, call.payload.get("cwd"))
+        size = max(size, found)
+    return size
 
 
 def skill_runs(rings: list[Ring]) -> list[dict[str, Any]]:
@@ -86,7 +103,7 @@ def skill_runs(rings: list[Ring]) -> list[dict[str, Any]]:
             "summary": str(ring.payload.get("summary") or ""),
             "failed": ring.payload.get("decision") == "deny"
             or (result is not None and result.payload.get("ok") is False),
-            "bytes": int((result.payload.get("output_bytes") if result else 0) or 0),
+            "bytes": _bytes(ring, result),
             "error": str(result.payload.get("error") or "") if result else "",
             "model": str(ring.payload.get("model") or ""),
         }

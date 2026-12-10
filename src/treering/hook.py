@@ -335,6 +335,53 @@ def _usage(event: dict[str, Any]) -> dict[str, int]:
     return usage if "input" in usage or "output" in usage else {}
 
 
+READ_TOOLS = frozenset({"read", "view", "read_file", "notebookread"})
+READ_PATH_KEYS = ("file_path", "filePath", "target_file", "path")
+READ_SLICE_LIMIT = 8 << 20
+
+
+def _line_number(value: Any) -> int:
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def read_size(tool_input: Any, cwd: str | None = None) -> int:
+    """How many bytes a file read hands the model, measured on the file itself.
+
+    Grok Build gives the hook a short note instead of the text it read, so the size of the
+    hook's `tool_output` says almost nothing about the tokens a read cost. The file is still
+    there when the hook runs: its size, or the size of the lines read (offset and limit), is
+    what the model got. 0 when there is no such file."""
+    if not isinstance(tool_input, dict):
+        return 0
+    raw = next((tool_input[k] for k in READ_PATH_KEYS if tool_input.get(k)), None)
+    if not raw:
+        return 0
+    path = Path(str(raw)).expanduser()
+    if not path.is_absolute() and cwd:
+        path = Path(cwd) / path
+    try:
+        size = path.stat().st_size if path.is_file() else 0
+    except OSError:
+        return 0
+    start = _line_number(tool_input.get("offset") or tool_input.get("start_line_one_indexed"))
+    limit = _line_number(tool_input.get("limit"))
+    end = _line_number(tool_input.get("end_line_one_indexed"))
+    if not (start or limit or end) or size > READ_SLICE_LIMIT:
+        return size
+    first = max(start - 1, 0)  # line numbers count from 1
+    if end:
+        limit = max(end - first, 0)
+    try:
+        with path.open("rb") as f:
+            lines = f.read().splitlines(keepends=True)
+    except OSError:
+        return size
+    return sum(len(x) for x in lines[first : first + limit if limit else None])
+
+
 def _byte_size(value: Any) -> int:
     if value is None:
         return 0
@@ -519,6 +566,10 @@ def run_hook(
             "output_hash": _sha(response),
             "output_bytes": _byte_size(response),
         }
+        if cursor and tool.lower() in READ_TOOLS:
+            measured = read_size(tool_input, event.get("cwd"))
+            if measured > payload["output_bytes"]:
+                payload |= {"output_bytes": measured, "output_measured": True}
         ok = _succeeded(response)
         if ok is not None:
             payload["ok"] = ok

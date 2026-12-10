@@ -406,7 +406,7 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 - **Commands are stored cut to 200 characters.** Long commands lose their tail; phase 1 drops the cut part rather than guess.
 - **Normalization is a heuristic.** Two runs that differ in a path or a flag count as different steps. That makes TreeRing miss some habits rather than invent them.
 - **Order, not purpose.** TreeRing sees that steps ran together, not why. The draft's description is for a person to write.
-- **Costs are estimates.** Tokens come from returned bytes (÷ 4) and dollars from the model's input price; output read again on later turns is not counted. They rank repeats; they are not a bill.
+- **Costs are estimates.** Tokens come from returned bytes (÷ 4; for a Grok Build read, the size of the file or of the lines read, since Grok Build does not hand the hook the text) and dollars from the model's input price; output read again on later turns is not counted. They rank repeats; they are not a bill.
 - **A retry's cause is unknown.** TreeRing quotes the error and leaves the "how to avoid it" for a person to write.
 
 ## Code

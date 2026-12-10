@@ -7,7 +7,10 @@ the detection rules, the thresholds and the later phases.
 
 from __future__ import annotations
 
+import base64
+import difflib
 import hashlib
+import json
 import posixpath
 import re
 from collections import defaultdict, deque
@@ -15,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from treering.context import _file_sha, build_version_registry
 from treering.policy import SHELL_TOOLS
 from treering.ringlog import Ring
 from treering.summary import _result_key, agent_of
@@ -27,6 +31,8 @@ DEFAULT_LIMIT = 5
 PROMPT_WIDTH = 80
 PROMPTS_SHOWN = 3
 SESSIONS_SHOWN = 5
+UPDATE_OVERLAP = 0.5  # share of steps an old skill and a new sequence must have in common
+MARKER_PREFIX = "<!-- treering suggest "
 
 # Commands that only look around or set up the shell: they say nothing about a workflow.
 NOISE = frozenset(
@@ -266,7 +272,15 @@ def find_sequences(
         runs = set(cand["sessions"])
         steps = set(cand["steps"])
         # The same habit seen through a shorter or shifted window: the kept one covers it.
-        if any(set(k["sessions"]) >= runs and steps & set(k["steps"]) for k in kept):
+        # A longer sequence seen in fewer sessions is a habit that grew, and stays.
+        if any(
+            set(k["sessions"]) >= runs
+            and (
+                steps <= set(k["steps"])
+                or (len(k["sessions"]) == len(runs) and steps & set(k["steps"]))
+            )
+            for k in kept
+        ):
             continue
         kept.append(cand)
     return kept, len(sessions)
@@ -314,13 +328,75 @@ def render_skill(suggestion: dict[str, Any]) -> str:
     if ev["prompts"]:
         lines += ["", "Asked for when the request was like:", ""]
         lines += [f"- {p}" for p in ev["prompts"]]
-    lines += [
-        "",
-        f"<!-- treering suggest {suggestion['id']}: {ev['session_count']} sessions, "
-        f"{ev['occurrences']} runs, {ev['succeeded']} without a failed step -->",
-        "",
-    ]
-    return "\n".join(lines)
+    lines.append("")
+    body = "\n".join(lines) + "\n"
+    meta = {"id": suggestion["id"], "steps": steps, "sha": _body_sha(body)}
+    packed = base64.urlsafe_b64encode(json.dumps(meta).encode()).decode()
+    marker = (
+        f"{MARKER_PREFIX}{suggestion['id']}: {ev['session_count']} sessions, "
+        f"{ev['occurrences']} runs, {ev['succeeded']} without a failed step; meta {packed} -->"
+    )
+    return body + marker + "\n"
+
+
+def _body_sha(body: str) -> str:
+    return hashlib.sha256(body.encode()).hexdigest()[:12]
+
+
+def read_marker(text: str) -> dict[str, Any] | None:
+    """What `render_skill` left at the end of a file it wrote, and whether a person edited it."""
+    lines = text.splitlines(keepends=True)
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i].strip()
+        if not line.startswith(MARKER_PREFIX):
+            continue
+        m = re.search(r"; meta (\S+) -->$", line)
+        if not m:
+            return None
+        try:
+            meta = json.loads(base64.urlsafe_b64decode(m.group(1)))
+        except ValueError:
+            return None
+        if not isinstance(meta, dict) or not isinstance(meta.get("steps"), list):
+            return None
+        body = "".join(lines[:i] + lines[i + 1 :])
+        meta["edited"] = _body_sha(body) != meta.get("sha")
+        return meta
+    return None
+
+
+def kept_skills(dirs: list[Path]) -> list[dict[str, Any]]:
+    """SKILL.md files under these skills folders that `treering suggest` wrote."""
+    found: list[dict[str, Any]] = []
+    seen: set[Path] = set()
+    for folder in dirs:
+        for path in sorted(folder.expanduser().glob("*/SKILL.md")):
+            resolved = path.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            meta = read_marker(text)
+            if meta:
+                found.append({"path": str(path), "name": path.parent.name, "text": text, **meta})
+    return found
+
+
+def _overlap(a: list[str], b: list[str]) -> float:
+    sa, sb = set(a), set(b)
+    return len(sa & sb) / len(sa | sb) if sa | sb else 0.0
+
+
+def _version(registry: dict[tuple[str, str, str], str], name: str, path: str) -> tuple[str, str]:
+    """(current, next) version labels as `insights` shows them; empty when unseen."""
+    current = registry.get(("skill", name, _file_sha(Path(path))), "")
+    if not current:
+        return "", ""
+    known = sum(1 for kind, n, _ in registry if kind == "skill" and n == name)
+    return current, f"v{known + 1}"
 
 
 def suggest(
@@ -328,13 +404,25 @@ def suggest(
     days: int = DEFAULT_DAYS,
     min_sessions: int = MIN_SESSIONS,
     limit: int = DEFAULT_LIMIT,
+    skill_dirs: list[Path] | None = None,
 ) -> dict[str, Any]:
+    """Suggestions from the log. Skills `suggest` wrote before are matched, not suggested again:
+    unchanged ones are left out, changed ones come back as updates of the same file."""
+    registry = build_version_registry(rings)
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff]
     sequences, session_total = find_sequences(rings, min_sessions)
+    if skill_dirs is None:
+        cwds = {s["cwd"] for seq in sequences for s in seq["sessions"].values() if s["cwd"]}
+        skill_dirs = [Path(c) / ".claude" / "skills" for c in sorted(cwds)]
+        skill_dirs.append(Path("~/.claude/skills"))
+    kept = kept_skills(skill_dirs)
     out: list[dict[str, Any]] = []
     names: list[str] = []
-    for seq in sequences[: limit or None]:
+    current = 0
+    for seq in sequences:
+        if limit and len(out) >= limit:
+            break
         runs = sorted(seq["sessions"].values(), key=lambda s: s["start"])
         cwds = sorted({s["cwd"] for s in runs})
         prompts: list[str] = []
@@ -342,14 +430,37 @@ def suggest(
             text = " ".join(s["prompt"].split())[:PROMPT_WIDTH]
             if text and text not in prompts:
                 prompts.append(text)
-        name = skill_name(seq["steps"])
-        if name in names:
-            name = f"{name}-{sum(n.startswith(name) for n in names) + 1}"
+        same = next((k for k in kept if k["steps"] == seq["steps"]), None)
+        if same is not None:
+            # Still the habit as written. Left in `kept`: a grown variant may update it.
+            current += 1
+            continue
+        old = max(
+            (k for k in kept if _overlap(k["steps"], seq["steps"]) >= UPDATE_OVERLAP),
+            key=lambda k: _overlap(k["steps"], seq["steps"]),
+            default=None,
+        )
+        if old is not None:
+            kept.remove(old)
+            name, target = old["name"], old["path"]
+            scope = (
+                "user"
+                if Path(target).parent.parent == Path("~/.claude/skills").expanduser()
+                else "project"
+            )
+        else:
+            name = skill_name(seq["steps"])
+            if name in names:
+                name = f"{name}-{sum(n.startswith(name) for n in names) + 1}"
+            scope, target = _target(name, cwds)
+            if Path(target).expanduser().exists():
+                name = f"{name}-2"
+                scope, target = _target(name, cwds)
         names.append(name)
-        scope, target = _target(name, cwds)
         suggestion = {
             "id": _suggestion_id(seq["steps"]),
             "kind": "skill",
+            "status": "update" if old else "new",
             "name": name,
             "steps": seq["steps"],
             "scope": scope,
@@ -366,10 +477,28 @@ def suggest(
             },
         }
         suggestion["draft"] = render_skill(suggestion)
+        if old is not None:
+            version, next_version = _version(registry, name, target)
+            suggestion["existing"] = {
+                "path": target,
+                "steps": old["steps"],
+                "edited": old["edited"],
+                "version": version,
+                "next_version": next_version,
+            }
+            suggestion["diff"] = "".join(
+                difflib.unified_diff(
+                    old["text"].splitlines(keepends=True),
+                    suggestion["draft"].splitlines(keepends=True),
+                    fromfile=f"{target} (now)",
+                    tofile=f"{target} (suggested)",
+                )
+            )
         out.append(suggestion)
     return {
         "days": days,
         "min_sessions": min_sessions,
+        "already_kept": current,
         "sessions": session_total,
         "suggestions": out,
     }
@@ -382,6 +511,9 @@ def render_suggestions(data: dict[str, Any]) -> str:
         f"treering suggest: {len(found)} suggestion{'s' if len(found) != 1 else ''} "
         f"from {data['sessions']} sessions ({span})"
     )
+    if data.get("already_kept"):
+        n = data["already_kept"]
+        head += f"; {n} skill{'s' if n != 1 else ''} you kept still match{'' if n != 1 else 'es'}"
     if not found:
         return (
             f"{head}\n\nNo command sequence repeats in {data['min_sessions']} or more sessions yet."
@@ -389,12 +521,25 @@ def render_suggestions(data: dict[str, Any]) -> str:
     lines = [head]
     for s in found:
         ev = s["evidence"]
+        label = f"skill '{s['name']}'"
+        if s.get("status") == "update":
+            ex = s["existing"]
+            versions = f" {ex['version']} -> {ex['next_version']}" if ex["version"] else ""
+            label = f"update {label}{versions}"
         lines += [
             "",
-            f"[{s['id']}] skill '{s['name']}'  {ev['session_count']} sessions, "
+            f"[{s['id']}] {label}  {ev['session_count']} sessions, "
             f"{ev['occurrences']} runs, {ev['succeeded']} ok",
         ]
-        lines += [f"  {i}. {step}" for i, step in enumerate(s["steps"], 1)]
+        if s.get("status") == "update":
+            old_steps = s["existing"]["steps"]
+            for line in difflib.ndiff(old_steps, s["steps"]):
+                if line[0] in "+- ":
+                    lines.append(f"  {line[0]} {line[2:]}")
+            if s["existing"]["edited"]:
+                lines.append("  note:    edited by hand since TreeRing wrote it; shown as a diff")
+        else:
+            lines += [f"  {i}. {step}" for i, step in enumerate(s["steps"], 1)]
         shown = ev["sessions"][-SESSIONS_SHOWN:]
         more = len(ev["sessions"]) - len(shown)
         seen = ", ".join(f"{str(x['run'] or '?')[:8]} ({_day(x['start'])})" for x in shown)
@@ -414,8 +559,19 @@ def find_suggestion(data: dict[str, Any], suggestion_id: str) -> dict[str, Any] 
     return matches[0] if len(matches) == 1 else None
 
 
+class HandEdited(Exception):
+    """The skill to update was changed by a person; TreeRing does not overwrite it."""
+
+
 def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
-    """Write the draft. Refuses to overwrite a file that is already there."""
+    """Write the draft. A new skill never overwrites a file. An update rewrites the file
+    TreeRing wrote, unless a person has edited it since: then it raises HandEdited."""
+    if suggestion.get("status") == "update":
+        path = Path(suggestion["existing"]["path"]).expanduser()
+        if suggestion["existing"]["edited"]:
+            raise HandEdited(f"{path} was edited by hand; apply the diff yourself")
+        path.write_text(suggestion["draft"], encoding="utf-8")
+        return path
     if to:
         path = Path(to).expanduser() / suggestion["name"] / "SKILL.md"
     else:

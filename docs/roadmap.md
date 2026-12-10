@@ -35,6 +35,7 @@ description: TreeRing roadmap - LLM adapters, HTTP/MCP proxy mode, audit budget 
 See [Suggestions (design)](suggest.md).
 
 - [x] Phase 1: `treering suggest` drafts a `SKILL.md` from shell command sequences repeated across sessions
+- [x] Kept skills are recognized: unchanged ones are not suggested again, changed habits update the same file (`v1 -> v2`), hand-edited files get a diff instead
 - [ ] Phase 2: context from files read again and again; Suggestions tab in the sidebar
 - [ ] Phase 3: `CLAUDE.md` rules from rework and repeated failures
 - [ ] Phase 4: `PostToolUse` hooks and permission allow/deny snippets

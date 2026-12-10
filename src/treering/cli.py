@@ -335,30 +335,45 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _suggest(args: argparse.Namespace) -> int:
-    from treering.suggest import accept, find_suggestion, render_suggestions, suggest
+    from treering.suggest import (
+        HandEdited,
+        accept,
+        find_suggestion,
+        render_suggestions,
+        suggest,
+    )
 
     if args.to and not args.accept:
         print("treering suggest: --to goes with --accept", file=sys.stderr)
         return 2
     picking = args.show or args.accept
     limit = 0 if picking else args.limit
-    data = suggest(RingLog(args.path).rings(), args.days, args.min_sessions, limit)
+    dirs = [Path(args.to)] if args.to else None
+    data = suggest(RingLog(args.path).rings(), args.days, args.min_sessions, limit, dirs)
     if not picking:
         print(json.dumps(data, indent=2) if args.json else render_suggestions(data))
         return 0
     found = find_suggestion(data, picking)
     if found is None:
-        print(f"treering suggest: no single suggestion matches '{picking}'", file=sys.stderr)
+        hint = " (a skill you kept may already cover it)" if data.get("already_kept") else ""
+        print(f"treering suggest: no single suggestion matches '{picking}'{hint}", file=sys.stderr)
         return 1
     if args.show:
-        print(json.dumps(found, indent=2) if args.json else found["draft"], end="")
+        if args.json:
+            print(json.dumps(found, indent=2))
+        else:
+            print(found.get("diff") or found["draft"], end="")
         return 0
     try:
         path = accept(found, args.to)
+    except HandEdited as e:
+        print(found["diff"], end="")
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
     except FileExistsError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
-    print(f"wrote {path}")
+    print(f"{'updated' if found.get('status') == 'update' else 'wrote'} {path}")
     return 0
 
 

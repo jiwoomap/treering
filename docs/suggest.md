@@ -78,7 +78,7 @@ Within each session the steps form a list in time order. Every contiguous window
 
 ### Ranking and merging
 
-Candidates are ranked by `sessions × steps`, then by occurrences. Going down the ranked list, a candidate is dropped if a kept one was seen in all of its sessions and shares a step with it. This removes the shorter and shifted windows of the same habit, so a six-step release routine yields one suggestion, not twelve.
+Candidates are ranked by `sessions × steps`, then by occurrences. Going down the ranked list, a candidate is dropped if a kept one was seen in all of its sessions and either contains all of its steps, or was seen in exactly as many sessions and shares a step with it. This removes the shorter and shifted windows of the same habit, so a six-step release routine yields one suggestion, not twelve. A longer sequence seen in fewer sessions than a shorter one it contains is a habit that grew, and it stays.
 
 ### Naming and where the file goes
 
@@ -112,8 +112,8 @@ treering suggest: 1 suggestion from 14 sessions (last 30 days)
 |---|---|
 | `treering suggest [log]` | List suggestions with their evidence |
 | `treering suggest --json` | The same as JSON (below) |
-| `treering suggest --show <id>` | Print the draft file |
-| `treering suggest --accept <id> [--to <dir>]` | Write the draft; refuse if the file exists |
+| `treering suggest --show <id>` | Print the draft file, or for an update the diff against the file as it is |
+| `treering suggest --accept <id> [--to <dir>]` | Write the draft; refuse if the file exists. For an update, rewrite the file unless a person edited it (see [Kept skills](#kept-skills-versions-and-updates)) |
 
 An id prefix is enough as long as it matches one suggestion.
 
@@ -123,11 +123,13 @@ An id prefix is enough as long as it matches one suggestion.
 {
   "days": 30,
   "min_sessions": 3,
+  "already_kept": 0,
   "sessions": 14,
   "suggestions": [
     {
       "id": "skill-3f2a9c1e",
       "kind": "skill",
+      "status": "new",
       "name": "pytest-ruff-git-commit",
       "steps": ["uv run pytest -q", "ruff check", "git commit -am <msg>"],
       "scope": "project",
@@ -148,7 +150,7 @@ An id prefix is enough as long as it matches one suggestion.
 }
 ```
 
-Later kinds use the same envelope: `id`, `kind`, `name`, `scope`, `target`, `evidence` and `draft`, plus fields of their own. The sidebar reads this JSON.
+An update (`"status": "update"`) also has `existing` (`path`, `steps`, `edited`, `version`, `next_version`) and `diff`. Later kinds use the same envelope: `id`, `kind`, `name`, `scope`, `target`, `evidence` and `draft`, plus fields of their own. The sidebar reads this JSON.
 
 ### The draft
 
@@ -174,10 +176,55 @@ Asked for when the request was like:
 
 - release the patch version
 
-<!-- treering suggest skill-3f2a9c1e: 4 sessions, 6 runs, 5 without a failed step -->
+<!-- treering suggest skill-3f2a9c1e: 4 sessions, 6 runs, 5 without a failed step; meta eyJpZCI6... -->
 ```
 
 The `description` is what makes an agent pick a skill, and only a person knows when this one applies, so the draft asks for it to be rewritten. The prompts of the requests where the sequence ran are there to help.
+
+## Kept skills: versions and updates
+
+A skill that `suggest` wrote is an ordinary `SKILL.md` in a folder TreeRing already versions (`.claude/skills/*/SKILL.md`, `~/.claude/skills/*/SKILL.md`). From the next session on, `insights` shows it as `v1`, and every change to its content, by a person or by an update, is the next version (`v2`, `v3`, ...), the same content-hash versions every other skill gets. `suggest` does not keep a version counter of its own.
+
+What `suggest` adds is a way to recognize its own skills and keep them in step with the habit.
+
+### The marker
+
+The last line of every draft is an HTML comment:
+
+```text
+<!-- treering suggest skill-3f2a9c1e: 4 sessions, 6 runs, 5 without a failed step; meta eyJpZCI6... -->
+```
+
+`meta` is base64 JSON: the suggestion id, the steps the skill was written from, and a SHA-256 (12 hex characters) of the file without the marker line. Agents ignore the comment; `suggest` reads it.
+
+### Matching on every run
+
+Before listing anything, `suggest` reads the skills folders of the working directories in the evidence and `~/.claude/skills`, and keeps the files that carry a marker. Then, for each sequence it found:
+
+| The sequence compared with a kept skill | What `suggest` does |
+|---|---|
+| Same steps as a kept skill | Leaves it out and counts it: `1 skill you kept still matches` |
+| Shares at least half of its steps (Jaccard ≥ 0.5) with a kept skill | An **update** of that file, under the same name, so its version line goes on |
+| Neither | A new skill. If a file with its name exists that `suggest` did not write, the new one gets a number (`make-test-lint-2`) |
+
+Each kept skill is updated by at most one suggestion: the one with the most steps in common. A habit that grew (`pytest`, `ruff`, then also `mypy`) is kept as its own sequence even though the shorter one was seen in more sessions, so that it can update the skill.
+
+### Updates
+
+```text
+[skill-9c41d2aa] update skill 'pytest-ruff' v1 -> v2  3 sessions, 3 runs, 3 ok
+    uv run pytest -q
+    ruff check
+  + uv run mypy src
+  seen in: ...
+```
+
+`v1 -> v2` comes from the same version registry `insights` uses; it is left out when no session has seen the current file yet. `--show <id>` prints a unified diff from the file as it is now to the new draft. `--accept <id>`:
+
+- **File unchanged since TreeRing wrote it** (its hash matches the marker): rewrites it with the new draft and a new marker. The next session records the new content, and the skill becomes `v2`.
+- **File edited by a person**: does not touch it. Prints the diff, says the file was edited by hand, exits 1. The person applies what they want from the diff. Their edit already made a new version; applying the diff makes the next.
+
+A person can always edit or delete a kept skill. Deleting the marker line makes `suggest` treat the file as the person's own: it is never updated, and the habit can be suggested again under another name.
 
 ## Later phases
 
@@ -212,6 +259,6 @@ The `description` is what makes an agent pick a skill, and only a person knows w
 
 ## Code
 
-- `src/treering/suggest.py`: steps, sequences, ranking, drafts, `accept`.
+- `src/treering/suggest.py`: steps, sequences, ranking, drafts, the marker, matching kept skills, `accept`.
 - `src/treering/cli.py`: the `suggest` subcommand.
-- `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI and the no-overwrite rule.
+- `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, and hand-edited files.

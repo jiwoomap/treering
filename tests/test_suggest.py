@@ -1,11 +1,18 @@
 import json
 
+import pytest
+
 from treering import cli
+from treering.context import _file_sha, build_version_registry
 from treering.hook import run_hook
 from treering.ringlog import RingLog
 from treering.suggest import (
+    HandEdited,
+    accept,
     find_sequences,
     normalize,
+    read_marker,
+    render_suggestions,
     skill_name,
     split_chain,
     steps_of,
@@ -149,6 +156,97 @@ def test_cli_lists_shows_and_accepts_without_overwriting(tmp_path, capsys):
     assert written.read_text(encoding="utf-8").startswith("---\nname: pytest-ruff-git-commit")
     capsys.readouterr()
 
+    # Kept now: listed as kept, not suggested again.
+    assert cli.main(["suggest", str(log_path), "--days", "0", "--to", str(skills)]) == 2
+    capsys.readouterr()
     assert cli.main(args) == 1
-    assert "already exists" in capsys.readouterr().err
+    assert "already cover it" in capsys.readouterr().err
     assert cli.main(["suggest", str(log_path), "--accept", "skill-nope"]) == 1
+
+
+def _app(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    app = tmp_path / "app"
+    app.mkdir()
+    return str(app)
+
+
+def _session(log_path, session, cwd, commands):
+    run_hook(_event("UserPromptSubmit", session, cwd, prompt="release"), log_path)
+    for i, command in enumerate(commands):
+        _bash(log_path, session, command, f"{session}-{i}", cwd=cwd)
+
+
+def test_kept_skill_is_not_suggested_again_and_a_changed_habit_is_an_update(
+    tmp_path, monkeypatch, capsys
+):
+    cwd = _app(tmp_path, monkeypatch)
+    log_path = tmp_path / "rings.jsonl"
+    first = ["uv run pytest -q", "ruff check"]
+    for s in ("s1", "s2", "s3"):
+        _session(log_path, s, cwd, first)
+    (new,) = suggest(RingLog(log_path).rings(), days=0)["suggestions"]
+    assert new["status"] == "new"
+    path = accept(new)
+    assert str(path) == f"{cwd}/.claude/skills/pytest-ruff/SKILL.md"
+
+    # Later sessions see the skill (v1) and still run the same steps: nothing to suggest.
+    _session(log_path, "s4", cwd, first)
+    data = suggest(RingLog(log_path).rings(), days=0)
+    assert data["suggestions"] == [] and data["already_kept"] == 1
+
+    # The habit grows a step: an update of the same file, v1 -> v2.
+    grown = [*first, "uv run mypy src"]
+    for s in ("s5", "s6", "s7"):
+        _session(log_path, s, cwd, grown)
+    rings = RingLog(log_path).rings()
+    (upd,) = suggest(rings, days=0, limit=1)["suggestions"]
+    assert upd["status"] == "update" and upd["name"] == "pytest-ruff"
+    assert upd["existing"]["version"] == "v1" and upd["existing"]["next_version"] == "v2"
+    assert upd["existing"]["edited"] is False
+    assert "+3. `uv run mypy src`" in upd["diff"]
+    assert "+ uv run mypy src" in render_suggestions(suggest(rings, days=0, limit=1))
+
+    assert accept(upd) == path
+    assert read_marker(path.read_text(encoding="utf-8"))["steps"] == grown
+    _session(log_path, "s8", cwd, grown)
+    rings = RingLog(log_path).rings()
+    registry = build_version_registry(rings)
+    assert registry[("skill", "pytest-ruff", _file_sha(path))] == "v2"
+
+
+def test_hand_edited_skill_gets_a_diff_not_an_overwrite(tmp_path, monkeypatch, capsys):
+    cwd = _app(tmp_path, monkeypatch)
+    log_path = tmp_path / "rings.jsonl"
+    for s in ("s1", "s2", "s3"):
+        _session(log_path, s, cwd, ["make test", "make lint"])
+    path = accept(suggest(RingLog(log_path).rings(), days=0)["suggestions"][0])
+    edited = path.read_text(encoding="utf-8").replace("edit this line", "use before a release")
+    path.write_text(edited, encoding="utf-8")
+
+    for s in ("s4", "s5", "s6"):
+        _session(log_path, s, cwd, ["make test", "make lint", "make docs"])
+    (upd,) = suggest(RingLog(log_path).rings(), days=0, limit=1)["suggestions"]
+    assert upd["status"] == "update" and upd["existing"]["edited"] is True
+    with pytest.raises(HandEdited):
+        accept(upd)
+    assert path.read_text(encoding="utf-8") == edited
+
+    args = ["suggest", str(log_path), "--days", "0", "--accept", upd["id"]]
+    assert cli.main(args) == 1
+    out, err = capsys.readouterr()
+    assert "+3. `make docs`" in out and "edited by hand" in err
+    assert path.read_text(encoding="utf-8") == edited
+
+
+def test_new_skill_does_not_take_the_name_of_a_skill_a_person_wrote(tmp_path, monkeypatch):
+    cwd = _app(tmp_path, monkeypatch)
+    mine = tmp_path / "app" / ".claude" / "skills" / "make-test-lint" / "SKILL.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("---\nname: make-test-lint\n---\nmine\n", encoding="utf-8")
+    log_path = tmp_path / "rings.jsonl"
+    for s in ("s1", "s2", "s3"):
+        _session(log_path, s, cwd, ["make test", "make lint"])
+    (new,) = suggest(RingLog(log_path).rings(), days=0)["suggestions"]
+    assert new["status"] == "new" and new["name"] == "make-test-lint-2"
+    assert mine.read_text(encoding="utf-8").endswith("mine\n")

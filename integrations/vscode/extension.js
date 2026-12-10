@@ -1137,25 +1137,40 @@ function activate(context) {
   let suggestLoading = false;
   // Look for suggestions when the extension starts and each time an agent stops. All of it
   // runs here in the editor; the agent never sees it, so it costs no tokens.
+  // A refresh asked for while one runs (an Apply right after a stop) runs once more after it,
+  // and the notification is not awaited under the lock: a toast nobody clicked must not hold
+  // back the refresh that clears an applied card.
+  let suggestAgain = false;
   const refreshSuggestions = async (file, notify) => {
-    if (suggestLoading) return;
+    if (suggestLoading) {
+      suggestAgain = true;
+      return;
+    }
     suggestLoading = true;
+    let note = null;
     try {
       const data = await loadSuggestions(file);
-      if (!data) return;
-      const notified = new Set(context.globalState.get("treering.suggest.notified", []));
-      const ids = S.newIds(data, notified);
-      suggestions.update(data, ids);
-      if (!ids.length) return;
-      context.globalState.update("treering.suggest.notified", [...notified, ...ids].slice(-500));
-      if (!notify) return;
-      const buttons = ids.length === 1 ? ["Show", "Dismiss"] : ["Show"];
-      const pick = await vscode.window.showInformationMessage(S.notificationText(data, ids), ...buttons);
-      if (pick === "Show") vscode.commands.executeCommand("treering.suggestions.focus");
-      if (pick === "Dismiss") suggestions.handle({ type: "dismiss", id: ids[0] });
+      if (data) {
+        const notified = new Set(context.globalState.get("treering.suggest.notified", []));
+        const ids = S.newIds(data, notified);
+        suggestions.update(data, ids);
+        if (ids.length) {
+          context.globalState.update("treering.suggest.notified", [...notified, ...ids].slice(-500));
+          if (notify) note = { text: S.notificationText(data, ids), ids };
+        }
+      }
     } finally {
       suggestLoading = false;
     }
+    if (suggestAgain) {
+      suggestAgain = false;
+      refreshSuggestions(logPath(), false);
+    }
+    if (!note) return;
+    const buttons = note.ids.length === 1 ? ["Show", "Dismiss"] : ["Show"];
+    const pick = await vscode.window.showInformationMessage(note.text, ...buttons);
+    if (pick === "Show") vscode.commands.executeCommand("treering.suggestions.focus");
+    if (pick === "Dismiss") suggestions.handle({ type: "dismiss", id: note.ids[0] });
   };
   suggestions.onApplied = () => refreshSuggestions(logPath(), false);
   let stops = null;

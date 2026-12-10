@@ -372,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _suggest(args: argparse.Namespace) -> int:
+    from treering.notice import settled
     from treering.suggest import (
         HandEdited,
         Stale,
@@ -412,6 +413,7 @@ def _suggest(args: argparse.Namespace) -> int:
         except (Stale, ValueError, OSError) as e:
             print(f"refused: {e}", file=sys.stderr)
             return 1
+        settled(Path(args.path), found["id"])
         print(f"updated {path}")
         return 0
     if args.show:
@@ -433,6 +435,7 @@ def _suggest(args: argparse.Namespace) -> int:
     except FileExistsError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
+    settled(Path(args.path), found["id"])
     if found["kind"] == "hook":
         print(f"wrote {path}")
         print(_hook_text(found, script=False), end="")

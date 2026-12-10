@@ -184,3 +184,12 @@ def test_real_cli_statusline_is_fast_enough(log):
         input="{}",
     )
     assert done.returncode == 0 and "TreeRing suggestion" in done.stdout
+
+
+def test_applying_takes_it_off_the_status_line_at_once(log, capsys):
+    notice.notice(log)
+    before = notice.open_count(log)
+    fix = next(i for i in json.loads(state_file(log).read_text())["open"] if i.startswith("fix-"))
+    assert cli.main(["suggest", str(log), "--apply", fix]) == 0
+    capsys.readouterr()
+    assert notice.open_count(log) == before - 1

@@ -115,6 +115,17 @@ def run_notice(log: Path, use_os: bool = False) -> int:
     return 0
 
 
+def settled(log: Path, suggestion_id: str) -> None:
+    """A suggestion applied or accepted: off the status line now, not at the next stop."""
+    from treering.suggest import state_file
+
+    state = state_file(log)
+    saved = load_state(state)
+    if suggestion_id in saved.get("open", []):
+        saved["open"] = [i for i in saved["open"] if i != suggestion_id]
+        save_state(state, saved)
+
+
 def open_count(log: Path) -> int:
     from treering.suggest import state_file
 

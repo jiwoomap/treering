@@ -171,7 +171,7 @@ def _tokens_text(tokens: float) -> str:
 
 def _cost_text(finding: dict[str, Any]) -> str:
     parts = [
-        f"{finding['sessions']} sessions",
+        f"{finding['sessions']} session{'s' if finding['sessions'] != 1 else ''}",
         f"{finding['extra']} extra calls",
         _tokens_text(finding["tokens"]),
     ]

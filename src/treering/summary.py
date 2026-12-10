@@ -628,6 +628,29 @@ def _clock(ts: str) -> str:
         return ts[11:16]
 
 
+def _local_date(ts: str) -> Any:
+    try:
+        return datetime.fromisoformat(ts).astimezone().date()
+    except ValueError:
+        return None
+
+
+def session_span(start: str, end: str, sep: str = "-") -> str:
+    """`HH:MM-HH:MM`, with the date in front of any day that is not today.
+
+    A span that crosses midnight shows both dates (`12/9 23:40-12/10 00:20`).
+    """
+    first, last = _local_date(start), _local_date(end)
+    today = datetime.now().astimezone().date()
+
+    def day(d: Any) -> str:
+        return f"{d.month}/{d.day} " if d is not None else ""
+
+    if first == last:
+        return f"{'' if first in (today, None) else day(first)}{_clock(start)}{sep}{_clock(end)}"
+    return f"{day(first)}{_clock(start)}{sep}{day(last)}{_clock(end)}"
+
+
 def _minutes(start: str, end: str) -> str:
     try:
         seconds = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
@@ -693,7 +716,7 @@ def render_summary(sessions: list[dict[str, Any]]) -> str:
         return "no sessions recorded in this window"
     out: list[str] = []
     for session in sessions:
-        span = f"{_clock(session['start'])}-{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"])
         requests = _count(len(session["requests"]), "request")
         spent = f" · {session['cost_text']}" if session["cost_text"] else ""
         models = session.get("models") or []

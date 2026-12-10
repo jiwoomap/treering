@@ -1,6 +1,6 @@
 {
   "name": "treering",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Reverse-engineer what your coding agent did: every tool call becomes a ring in a tamper-evident log, and `treering report` reads it back.",
   "author": { "name": "jiwoomap", "url": "https://github.com/jiwoomap" },
   "homepage": "https://github.com/jiwoomap/treering",

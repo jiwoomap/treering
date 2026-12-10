@@ -9,7 +9,6 @@ import sys
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +18,14 @@ from treering.hook import clean_tool_summary
 from treering.insights import PHASES, _bar_cells, insights_data
 from treering.policy import DEFAULT_RULES
 from treering.ringlog import Ring, RingLog
-from treering.summary import BIG_OUTPUT_BYTES, NO_PROMPT, _clock, agent_of, models_text, summarize
+from treering.summary import (
+    BIG_OUTPUT_BYTES,
+    NO_PROMPT,
+    agent_of,
+    models_text,
+    session_span,
+    summarize,
+)
 from treering.watch import _local_clock, _rings, is_flagged
 
 Segment = tuple[int, str, str]
@@ -146,16 +152,6 @@ def _flag_style(ring: Ring) -> str:
     return "deny" if "deny" in _outcome(ring) else "ask"
 
 
-def _day_prefix(ts: str) -> str:
-    try:
-        date = datetime.fromisoformat(ts).astimezone()
-    except ValueError:
-        return ""
-    if date.date() == datetime.now().astimezone().date():
-        return ""
-    return f"{date.month}/{date.day} "
-
-
 def _cost_style(item: dict[str, Any]) -> str:
     usd = (item.get("cost") or {}).get("usd") or 0
     if usd >= 5:
@@ -246,9 +242,9 @@ def _build_graph_items(
     for idx, session in enumerate(sessions):
         run_key = str(session.get("run") or idx)
         is_open = _session_open(session, idx, state, auto_open)
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         arrow = "▾ " if is_open else "▸ "
-        when = f"{session['agent']} · {_day_prefix(session['end'])}{span}"
+        when = f"{session['agent']} · {span}"
         used = session.get("models") or []
         right: list[Token] = []
         if len(used) > 1:
@@ -419,7 +415,7 @@ def _build_files_items(
     for idx, session in enumerate(sessions):
         run_key = str(session.get("run") or idx)
         is_open = _session_open(session, idx, state, auto_open)
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         arrow = "▾ " if is_open else "▸ "
         files = session.get("files") or []
         reqs = len(session.get("requests") or [])
@@ -576,9 +572,9 @@ def _build_insights_items(
     for idx, session in enumerate(sessions):
         run_key = str(session.get("run") or idx)
         is_open = _session_open(session, idx, state, auto_open)
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         arrow = "▾ " if is_open else "▸ "
-        when = f"{session['agent']} · {_day_prefix(session['end'])}{span}"
+        when = f"{session['agent']} · {span}"
         f_counts = session.get("friction_counts") or {}
         right: list[Token] = []
         if f_counts:
@@ -702,7 +698,7 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
     data = item.data
     if item.kind in ("session", "modelrow", "files_session"):
         session = data["session"]
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         lines.append([(f"SESSION · {session['agent']}", "lane0")])
         add_wrapped(f"id: {session.get('run') or '-'}  ({span})", "dim")
         seal_text, seal_style = _seal_token(session)
@@ -811,7 +807,7 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
 
     elif item.kind == "insights_session":
         session = data["session"]
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         lines.append([(f"INSIGHTS · {session['agent']}", "lane0")])
         add_wrapped(f"id: {session.get('run') or '-'}  ({span})", "dim")
         if session.get("cost_text"):

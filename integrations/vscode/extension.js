@@ -415,7 +415,6 @@ details.sess:not([open]) > summary.session .when { opacity: 0.82; }
 
 function graphHtml(sessions, nonce) {
   const blocks = sessions.map((session, index) => {
-    const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
     let branch = false;
     const rows = session.nodes.map((node, index) => {
       const through = branch && node.kind !== "open";
@@ -448,7 +447,7 @@ function graphHtml(sessions, nonce) {
           ? `<div class="modelrow">${used.map((m) => `<span>${escapeHtml(m.model)} <b>${escapeHtml(m.text)}</b></span>`).join("")}</div>`
           : "";
     const chips = `<span class="chips">${model}${costChip(session)}${sealChip(session)}</span>`;
-    const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
+    const when = `${escapeHtml(session.agent)} · ${timeSpan(session.start, session.end)}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
     const open = index === 0 ? " open" : "";
@@ -572,6 +571,20 @@ function dayPrefix(ts) {
   return `${date.getMonth() + 1}/${date.getDate()} `;
 }
 
+// "14:02–14:20" today, "12/9 14:02–14:20" on another day, and both dates when the
+// span crosses midnight ("12/9 23:40–12/10 00:20").
+function timeSpan(start, end) {
+  const a = new Date(start);
+  const b = new Date(end);
+  const from = clock(start).slice(0, 5);
+  const to = clock(end).slice(0, 5);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || a.toDateString() === b.toDateString()) {
+    return `${dayPrefix(start)}${from === to ? from : `${from}–${to}`}`;
+  }
+  const day = (d) => `${d.getMonth() + 1}/${d.getDate()} `;
+  return `${day(a)}${from}–${day(b)}${to}`;
+}
+
 function freshNonce() {
   return crypto.randomBytes(16).toString("hex");
 }
@@ -638,13 +651,12 @@ function insightsHtml(payload, nonce) {
   const sessions = Array.isArray(payload) ? payload : (payload && payload.sessions) || [];
   const versions = Array.isArray(payload) ? [] : (payload && payload.versions) || [];
   const blocks = sessions.map((session, index) => {
-    const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
     const fEntries = Object.entries(session.friction_counts || {});
     const fChip = fEntries.length
       ? `<span class="fricchip">⚡ ${escapeHtml(fEntries.slice(0, 2).map(([k, n]) => `${k} ${n}`).join(" · "))}</span>`
       : "";
     const chips = `<span class="chips">${fChip}${costChip(session)}</span>`;
-    const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
+    const when = `${escapeHtml(session.agent)} · ${timeSpan(session.start, session.end)}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
     const harness = harnessStrip(session.context);
@@ -813,9 +825,7 @@ function sessionModels(session) {
 
 function runSpan(run) {
   const requests = run.first === run.last ? `#${run.first}` : `#${run.first}–${run.last}`;
-  const start = clock(run.start).slice(0, 5);
-  const end = clock(run.end).slice(0, 5);
-  return `${requests} · ${start === end ? start : `${start}–${end}`}`;
+  return `${requests} · ${timeSpan(run.start, run.end)}`;
 }
 
 const PASTEL = {
@@ -866,7 +876,6 @@ function fileRow(file, label, palette, multi) {
 
 function filesHtml(sessions, nonce) {
   const blocks = sessions.map((session, index) => {
-    const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
     const files = session.files || [];
     const models = sessionModels(session);
     const palette = {};
@@ -896,7 +905,7 @@ function filesHtml(sessions, nonce) {
       .map((m) => `<span class="mtag" style="${tone(palette[m])}"><i></i>${escapeHtml(m)}</span>`)
       .join("");
     const runTip = (session.model_runs || []).map((r) => `${r.model}  ${runSpan(r)}`).join("\n");
-    const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
+    const when = `${escapeHtml(session.agent)} · ${timeSpan(session.start, session.end)}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const count = `<span class="count">${plural(inside.length, "file")}${outside.length ? ` +${outside.length}` : ""}</span>`;
     const title = `<summary class="session" title="${escapeHtml(runTip)}">${lead}${count}</summary>`;

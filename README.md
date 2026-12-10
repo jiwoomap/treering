@@ -66,6 +66,8 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
     Accepting it writes `.claude/hooks/treering-checks.sh`, a Stop hook that runs `ruff` and `pytest` once when the agent finishes. If they pass, the agent hears nothing (0 tokens). If one fails, it gets only the failing command and its last 20 lines, so it can fix it. You also get a `settings.json` snippet to turn the hook on and a `CLAUDE.md` rule ("don't run these yourself"), to paste yourself.
 - **New skills.** A sequence of shell commands you keep repeating in the same order becomes a `SKILL.md` draft.
 
+![A suggestion arrives in the sidebar with a notification; Diff shows the skill now and as suggested; Apply asks first; the skill gains its Avoid repeats lines](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/suggestions-sidebar.gif)
+
 **Where they show up, at no token cost.** None of this goes into the agent's context.
 
 | Where | How |

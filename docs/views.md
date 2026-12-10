@@ -127,7 +127,7 @@ $ treering suggest
 
 In the sidebar you do not have to run it: the **Suggestions** view looks again every time an agent stops, shows a notification and a badge for anything new, and gives each suggestion **Diff**, **Apply** (asks first) and **Dismiss** buttons. None of it reaches the agent or costs tokens.
 
-<div class="tr-shot tr-shot--narrow"><img src="../media/suggestions-sidebar.png" alt="The sidebar Suggestions view with a skill fix and a check hook, each with Diff, Apply and Dismiss buttons"></div>
+<div class="tr-shot"><img src="../media/suggestions-sidebar.gif" alt="A suggestion arrives in the sidebar with a notification; Diff shows the skill now and as suggested; Apply asks first; the skill gains its Avoid repeats lines"></div>
 
 In Claude Code in a terminal, `treering init` adds a line under the agent's answer when there is a new suggestion and a count to the status line (after your own status line, if you have one); `--os-notify` adds a system notification. Claude Code shows that line to you only, so the agent never reads it.
 

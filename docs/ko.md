@@ -75,6 +75,8 @@ Grok Build에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph*
 
 에이전트가 테스트나 린트를 직접 여러 번 돌려 결과를 읽는 프로젝트에는 Stop 훅을 제안합니다. 이 훅은 작업이 끝날 때 한 번만 돌고, 통과하면 아무것도 출력하지 않으며, 실패할 때만 짧게 알려 줍니다. 직접 돌리지 말라는 `CLAUDE.md` 규칙도 함께 제안해서 같은 출력을 두 번 읽지 않게 해요. 자세한 내용은 [Suggestions](suggest.md)에 있습니다.
 
+<div class="tr-shot"><img src="../media/suggestions-sidebar.gif" alt="사이드바에 제안이 알림과 함께 뜨고, Diff로 스킬의 지금과 제안본을 비교하고, Apply 확인 후 스킬에 Avoid repeats 줄이 추가되는 장면"></div>
+
 <div class="tr-shot"><img src="../media/suggest.gif" alt="treering suggest: release 스킬의 반복과 비용, diff, git apply 적용, 남은 테스트 훅 제안"></div>
 
 ## 최소 지식 격리 아키텍처

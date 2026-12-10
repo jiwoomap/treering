@@ -159,7 +159,7 @@ What it saves is the output the agent read: the evidence line says how many chec
 
 Nobody has to type `treering suggest`. The sidebar (VS Code and Grok Build) has a **Suggestions** view:
 
-<div class="tr-shot tr-shot--narrow"><img src="../media/suggestions-sidebar.png" alt="The sidebar Suggestions view: a fix for the release skill with the cost of each repeat and Diff, Apply and Dismiss buttons, and a check hook suggestion"></div>
+<div class="tr-shot"><img src="../media/suggestions-sidebar.gif" alt="A suggestion arrives in the sidebar with a notification; Diff shows the skill now and as suggested; Apply asks first; the skill gains its Avoid repeats lines"></div>
 
 - **When it looks.** When the editor starts and every time an agent stops (a new `event:Stop` ring in the log), the extension runs `treering suggest --json` in the background. That is all local: nothing is sent to the agent, nothing goes into its context, and it costs no tokens.
 - **How it tells you.** A suggestion it has not shown before gets a notification (`TreeRing suggests: Fix skill 'release': 2 costly repeats, ~$0.26 spent on them`, with **Show** and **Dismiss**), a `new` mark on its card, and a count badge on the view. The badge clears a few seconds after the view has been open. Each suggestion is announced once.
@@ -421,4 +421,4 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 - `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, hand-edited files, skill fixes applied with `git apply`, the check hook's evidence and the hook script run for real (silent pass, short failure, skipped when nothing changed).
 - `integrations/vscode/suggestions.js` and `extension.js`: the Suggestions view, its buttons, the diff documents and the notification on a new suggestion.
 - `tests/test_sidebar_suggestions.py`: the view run in node with a stand-in editor: cards, badge, notification text, Diff, Apply only after the person confirms, Dismiss shared with the CLI, a changed skill refused.
-- `docs/media/suggest_feed.py`, `suggest.tape`, `suggestions_png.py` and `terminal_png.py`: the demo log, the recording, the sidebar picture and the terminal picture on this page (the terminal frame is drawn; its words come from `treering notice` and `treering statusline` run on the demo log).
+- `docs/media/suggest_feed.py`, `suggest.tape`, `suggestions_gif.py` and `terminal_png.py`: the demo log, the recording, the sidebar animation and the terminal picture on this page. In the animation the sidebar is the real Suggestions view and the last frame is the file `--apply` really wrote; the editor around it is drawn. In the terminal picture the frame is drawn and the words come from `treering notice` and `treering statusline` run on the demo log.

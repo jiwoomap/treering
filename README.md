@@ -41,6 +41,7 @@ In Grok Build, `treering init` has already installed it.
 - **What it said against what it did**: which commands ran, in what order, and whether they succeeded.
 - **Where the money leaks**: repeated reads, failure loops and large outputs, with cost per request and model.
 - **Friction and skill versions**: phase bars, friction tags, and before/after for edits to `CLAUDE.md` and skills.
+- **New: suggestions that save tokens**: fixes for your skills and a check hook for your tests, each with what it costs you today. They come to you; nothing changes until you accept one. [See below](#suggestions).
 - **Risky calls flagged**: `.env` reads, `curl | bash`, force-pushes. Log-only by default, `--enforce` to block.
 
 It is an audit tool, not a sandbox: it makes problems visible, not impossible ([where it stops](https://jiwoomap.github.io/treering/record/)).
@@ -50,8 +51,42 @@ It is an audit tool, not a sandbox: it makes problems visible, not impossible ([
 <img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/insights-sidebar.gif" alt="TreeRing sidebar Insights view filling in with per-request phase breakdown bars (read, edit, run, fail), friction diagnosis badges (heavy search, rework, failure loop, switched after friction, no verification), and hover cards with actionable hints" width="340">
 </p>
 
+## Suggestions
+
+TreeRing reads the log and suggests changes that would have saved tokens. It only suggests: nothing is written until you accept, and a file you wrote is never overwritten.
+
+- **Fix a skill.** Every run of a skill (`/release`, say) is checked for calls it keeps repeating: the same file read three times, the same test rerun after it failed. You get the cost of each (calls, tokens, dollars) and a few lines for the skill's "Avoid repeats" section, as a diff.
+- **Run checks once, at the end.** When the agent keeps running your tests and linters itself and reading every result, TreeRing suggests letting your machine do it instead. For example, in this repo:
+
+    ```
+    Run checks once at Stop: the agent ran them 24 times itself
+    24 runs in 3 sessions · ~16.0k tokens of output; silent on pass, short on failure
+    ```
+
+    Accepting it writes `.claude/hooks/treering-checks.sh`, a Stop hook that runs `ruff` and `pytest` once when the agent finishes. If they pass, the agent hears nothing (0 tokens). If one fails, it gets only the failing command and its last 20 lines, so it can fix it. You also get a `settings.json` snippet to turn the hook on and a `CLAUDE.md` rule ("don't run these yourself"), to paste yourself.
+- **New skills.** A sequence of shell commands you keep repeating in the same order becomes a `SKILL.md` draft.
+
+![A suggestion arrives in the sidebar with a notification; Diff shows the skill now and as suggested; Apply asks first; the skill gains its Avoid repeats lines](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/suggestions-sidebar.gif)
+
+**Where they show up, at no token cost.** None of this goes into the agent's context.
+
+| Where | How |
+|---|---|
+| VS Code and Grok Build sidebar | A notification and a badge when a session ends; each suggestion has **Diff**, **Apply** (asks first) and **Dismiss** |
+| Claude Code in a terminal | One line under the agent's answer, shown to you and not to the agent; a count at the end of your status line |
+| macOS notification | Only if you turn it on: `treering init --os-notify` |
+| Any shell | `treering suggest`, then `--show <id>`, `--apply <id>` or `--dismiss <id>` |
+
+Don't want them? The bell in the Suggestions title bar, or `treering suggest --off`, turns them all off; `--on` brings them back.
+
+<img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/terminal-notice.png" alt="Claude Code in a terminal: a TreeRing line under the answer, the suggestion count in the status line, and a macOS notification" width="600">
+
+![treering suggest: a fix for the release skill with the cost of each repeat, the diff, git apply, and the check hook that remains](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/suggest.gif)
+
+How each kind is found, the thresholds and the cost estimate: [Suggestions](https://jiwoomap.github.io/treering/suggest/).
+
 ## Documentation
 
-**[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
+**[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [Suggestions](https://jiwoomap.github.io/treering/suggest/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
 
-Early prototype (v0.1.2). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).
+Early prototype (v0.2.0). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).

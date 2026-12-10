@@ -4,7 +4,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const vscode = require("vscode");
-const { readCalls } = require("./rings");
+const { readCalls, countStops } = require("./rings");
+const S = require("./suggestions");
 
 const POLL_MS = 1000;
 
@@ -89,6 +90,24 @@ function loadSummary(file) {
 
 function loadGraph(file) {
   return runTreering(["graph", file, "--json", "--last", "8"]);
+}
+
+function loadSuggestions(file) {
+  return runTreering(["suggest", file, "--json"]);
+}
+
+// Run the CLI for an action a person asked for; resolves { ok, out, err }.
+function runTreeringAction(args) {
+  const attempt = (candidates, last) =>
+    new Promise((resolve) => {
+      if (!candidates.length) return resolve(last || { ok: false, out: "", err: "treering not found" });
+      const [command, prefix] = candidates[0];
+      execFile(command, [...prefix, ...args], { timeout: 30000 }, (error, stdout, stderr) => {
+        if (error && error.code === "ENOENT") return resolve(attempt(candidates.slice(1), last));
+        resolve({ ok: !error, out: String(stdout || ""), err: String(stderr || "") });
+      });
+    });
+  return attempt(treeringCommands());
 }
 
 function loadInsights(file) {
@@ -998,6 +1017,109 @@ class FilesViewProvider {
   }
 }
 
+class SuggestionsViewProvider {
+  constructor(context) {
+    this.context = context;
+    this.data = { suggestions: [] };
+    this.view = null;
+    this.fresh = new Set(context.globalState.get("treering.suggest.unseen", []));
+    this.docs = new Map();
+    this.onApplied = () => {};
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true };
+    view.webview.onDidReceiveMessage((msg) => this.handle(msg));
+    view.onDidChangeVisibility(() => {
+      if (view.visible) this.markSeen();
+    });
+    this.render();
+    if (view.visible) setTimeout(() => this.markSeen(), 4000);
+  }
+
+  render() {
+    if (!this.view) return;
+    this.view.webview.html = S.suggestionsHtml(this.data, freshNonce(), this.fresh);
+    const n = this.data.off ? 0 : this.fresh.size;
+    this.view.badge = n ? { value: n, tooltip: `${n} new suggestion${n === 1 ? "" : "s"}` } : undefined;
+  }
+
+  // Seen once the view has been open for a moment: the "new" marks and the badge go.
+  markSeen() {
+    if (!this.fresh.size) return;
+    setTimeout(() => {
+      if (!this.view || !this.view.visible) return;
+      this.fresh.clear();
+      this.context.globalState.update("treering.suggest.unseen", []);
+      this.render();
+    }, 4000);
+  }
+
+  update(data, ids) {
+    this.data = data || { suggestions: [] };
+    const live = new Set(this.data.suggestions.map((s) => s.id));
+    for (const id of ids || []) this.fresh.add(id);
+    for (const id of [...this.fresh]) if (!live.has(id)) this.fresh.delete(id);
+    this.context.globalState.update("treering.suggest.unseen", [...this.fresh]);
+    this.render();
+  }
+
+  find(id) {
+    return this.data.suggestions.find((s) => s.id === id);
+  }
+
+  provideTextDocumentContent(uri) {
+    return this.docs.get(uri.path) || "";
+  }
+
+  async showDiff(s) {
+    const name = path.basename(s.target || `${s.name}.md`);
+    const right = vscode.Uri.from({ scheme: S.SCHEME, path: `/${s.id}/${name}` });
+    this.docs.set(right.path, S.proposedText(s));
+    let left;
+    if (s.target && fs.existsSync(s.target)) {
+      left = vscode.Uri.file(s.target);
+    } else {
+      left = vscode.Uri.from({ scheme: S.SCHEME, path: `/${s.id}/empty/${name}` });
+      this.docs.set(left.path, "");
+    }
+    await vscode.commands.executeCommand("vscode.diff", left, right, `${name}: TreeRing suggestion ${s.id}`);
+    if (s.kind === "hook") await this.showSnippets(s);
+  }
+
+  async showSnippets(s) {
+    const doc = await vscode.workspace.openTextDocument({ content: S.snippetsText(s), language: "markdown" });
+    await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+  }
+
+  async handle(msg) {
+    if (!msg) return;
+    if (msg.type === "openFile") return openLocalFile(msg.path);
+    const s = this.find(msg.id);
+    if (!s) return;
+    if (msg.type === "diff") return this.showDiff(s);
+    if (msg.type === "dismiss") {
+      const done = await runTreeringAction(["suggest", logPath(), "--dismiss", s.id]);
+      if (!done.ok) vscode.window.showErrorMessage(`TreeRing: ${done.err.trim() || "could not dismiss"}`);
+      return this.onApplied();
+    }
+    if (msg.type !== "apply" || !S.applyState(s).ok) return;
+    // Applying is a person's action: always ask first.
+    const choice = await vscode.window.showWarningMessage(S.confirmText(s), { modal: true }, "Apply");
+    if (choice !== "Apply") return;
+    const done = await runTreeringAction(S.applyArgs(s, logPath()));
+    if (!done.ok) {
+      vscode.window.showErrorMessage(`TreeRing: ${done.err.trim().split("\n")[0] || "not applied"}`);
+    } else {
+      vscode.window.showInformationMessage(`TreeRing: ${done.out.trim().split("\n")[0]}`);
+      if (s.kind === "hook") await this.showSnippets(s);
+      else if (s.target) await openLocalFile(s.target.replace(/^~/, os.homedir()));
+    }
+    this.onApplied();
+  }
+}
+
 function activate(context) {
   const graph = new GraphViewProvider();
   const graphRegistration = vscode.window.registerWebviewViewProvider("treering.graph", graph);
@@ -1018,6 +1140,59 @@ function activate(context) {
       summaryLoading = false;
     }
   };
+  const suggestions = new SuggestionsViewProvider(context);
+  const suggestionsRegistration = vscode.window.registerWebviewViewProvider("treering.suggestions", suggestions);
+  const suggestionDocs = vscode.workspace.registerTextDocumentContentProvider(S.SCHEME, suggestions);
+  let suggestLoading = false;
+  // Look for suggestions when the extension starts and each time an agent stops. All of it
+  // runs here in the editor; the agent never sees it, so it costs no tokens.
+  // A refresh asked for while one runs (an Apply right after a stop) runs once more after it,
+  // and the notification is not awaited under the lock: a toast nobody clicked must not hold
+  // back the refresh that clears an applied card.
+  let suggestAgain = false;
+  const refreshSuggestions = async (file, notify) => {
+    if (suggestLoading) {
+      suggestAgain = true;
+      return;
+    }
+    suggestLoading = true;
+    let note = null;
+    try {
+      const data = await loadSuggestions(file);
+      if (data) vscode.commands.executeCommand("setContext", "treering.suggestionsOff", !!data.off);
+      if (data && data.off) {
+        suggestions.update(data, []);
+      } else if (data) {
+        const notified = new Set(context.globalState.get("treering.suggest.notified", []));
+        const ids = S.newIds(data, notified);
+        suggestions.update(data, ids);
+        if (ids.length) {
+          context.globalState.update("treering.suggest.notified", [...notified, ...ids].slice(-500));
+          if (notify) note = { text: S.notificationText(data, ids), ids };
+        }
+      }
+    } finally {
+      suggestLoading = false;
+    }
+    if (suggestAgain) {
+      suggestAgain = false;
+      refreshSuggestions(logPath(), false);
+    }
+    if (!note) return;
+    const buttons = note.ids.length === 1 ? ["Show", "Dismiss"] : ["Show"];
+    const pick = await vscode.window.showInformationMessage(note.text, ...buttons);
+    if (pick === "Show") vscode.commands.executeCommand("treering.suggestions.focus");
+    if (pick === "Dismiss") suggestions.handle({ type: "dismiss", id: note.ids[0] });
+  };
+  suggestions.onApplied = () => refreshSuggestions(logPath(), false);
+  const switchSuggestions = async (on) => {
+    const done = await runTreeringAction(["suggest", logPath(), on ? "--on" : "--off"]);
+    if (!done.ok) {
+      vscode.window.showErrorMessage(`TreeRing: ${done.err.trim() || "could not switch suggestions"}`);
+    }
+    refreshSuggestions(logPath(), on);
+  };
+  let stops = null;
   const live = new CallsProvider(false);
   const flagged = new CallsProvider(true);
   const liveView = vscode.window.createTreeView("treering.live", { treeDataProvider: live });
@@ -1041,6 +1216,9 @@ function activate(context) {
     const count = calls.filter((call) => call.rule).length;
     flaggedView.badge = count ? { value: count, tooltip: `${count} flagged calls` } : undefined;
     refreshSummary(file);
+    const nowStops = countStops(file);
+    if (stops === null || nowStops > stops) refreshSuggestions(file, true);
+    stops = nowStops;
   };
 
   refresh(true);
@@ -1049,10 +1227,19 @@ function activate(context) {
     graphRegistration,
     insightsRegistration,
     filesRegistration,
+    suggestionsRegistration,
+    suggestionDocs,
     liveView,
     flaggedView,
     { dispose: () => clearInterval(timer) },
-    vscode.commands.registerCommand("treering.refresh", () => refresh(true)),
+    vscode.commands.registerCommand("treering.refresh", () => {
+      refresh(true);
+      refreshSuggestions(logPath(), false);
+    }),
+    // The on/off switch in the Suggestions title bar; kept next to the log, so the terminal
+    // notice and the status line follow it too.
+    vscode.commands.registerCommand("treering.suggestionsOff", () => switchSuggestions(false)),
+    vscode.commands.registerCommand("treering.suggestionsOn", () => switchSuggestions(true)),
     vscode.commands.registerCommand("treering.openDashboard", () => {
       const terminal = vscode.window.createTerminal("TreeRing");
       terminal.show();
@@ -1074,6 +1261,8 @@ module.exports = {
   loadSummary,
   loadGraph,
   loadInsights,
+  loadSuggestions,
+  SuggestionsViewProvider,
   graphHtml,
   insightsHtml,
 };

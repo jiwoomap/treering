@@ -30,6 +30,20 @@ description: TreeRing roadmap - LLM adapters, HTTP/MCP proxy mode, audit budget 
 - [ ] Web viewer
 - [ ] Templates: email assistant, code reviewer, research bot
 
+## Suggestions
+
+See [Suggestions](suggest.md).
+
+- [x] Skill fixes: costly repeats in runs of a skill (file read again, step run again, step rerun after a failure), each with its cost, as a diff to the skill (0.2.0)
+- [x] Check hooks: a Stop hook that runs tests and linters once and speaks only on failure, plus a `CLAUDE.md` rule, where the agent kept running them itself (0.2.0)
+- [x] New skills from shell command sequences repeated across sessions; kept skills are recognized and updated as their next version (0.2.0)
+- [x] Suggestions view in the sidebar: shown on its own when a session ends, notification and badge, Diff / Apply (asks first) / Dismiss (0.2.0)
+- [x] Claude Code in a terminal: a line under the answer (not seen by the agent), the count in the status line, an opt-in system notification (0.2.0)
+- [ ] Context from files read again and again
+- [ ] `CLAUDE.md` rules from rework and repeated failures outside skills
+- [ ] Permission allow/deny snippets
+- [ ] Cheaper model for light requests, with the estimated saving
+
 ## Later — pushing the tree-ring analogy
 
 - [ ] **Heartwood / sapwood** — seal old logs into an immutable archive; keep recent ones hot

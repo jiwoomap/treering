@@ -23,7 +23,7 @@ from treering.timeline import render_jsonl, render_runs, render_timeline
 KEYGEN_HINT = "keep it somewhere the agent cannot read; you need it for 'treering verify --key'"
 
 
-LOG_READERS = ("log", "verify", "anchor", "report", "summary", "graph", "insights")
+LOG_READERS = ("log", "verify", "anchor", "report", "summary", "graph", "insights", "suggest")
 
 
 def _keygen(log_path: str) -> int:
@@ -166,6 +166,19 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument(
         "--no-sidebar", action="store_true", help="skip the Grok Build sidebar extension"
     )
+    i.add_argument(
+        "--no-notice",
+        action="store_true",
+        help="Claude Code: no line under the answer when there are new suggestions",
+    )
+    i.add_argument(
+        "--no-statusline", action="store_true", help="Claude Code: leave the status line alone"
+    )
+    i.add_argument(
+        "--os-notify",
+        action="store_true",
+        help="Claude Code: also show new suggestions as a system notification",
+    )
 
     sub.add_parser("rules", help="list the default policy pack")
 
@@ -204,6 +217,38 @@ def main(argv: list[str] | None = None) -> int:
         help="include harness and skill version rollup in JSON output",
     )
     ins.add_argument("--oldest-first", action="store_true", help="oldest at the top")
+
+    sg = sub.add_parser("suggest", help="skills drafted from command sequences that repeat")
+    sg.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    sg.add_argument("--days", type=int, default=30, help="look back this far (0: the whole log)")
+    sg.add_argument("--min-sessions", type=int, default=3, help="sessions a sequence must be in")
+    sg.add_argument("--limit", type=int, default=5, help="suggestions to show (0: all)")
+    sg.add_argument("--json", action="store_true", help="machine-readable output")
+    sg.add_argument("--show", metavar="ID", help="print the draft file of one suggestion")
+    sg.add_argument("--accept", metavar="ID", help="write the draft of one suggestion")
+    sg.add_argument("--to", help="with --accept: skills folder to write into")
+    sg.add_argument(
+        "--apply",
+        metavar="ID",
+        help="apply a skill fix's diff as shown (only adds lines), like `git apply`",
+    )
+    sg.add_argument("--dismiss", metavar="ID", help="stop showing a suggestion")
+    onoff = sg.add_mutually_exclusive_group()
+    onoff.add_argument(
+        "--off", action="store_true", help="stop telling me: no notification, badge or notice"
+    )
+    onoff.add_argument("--on", action="store_true", help="tell me about suggestions again")
+
+    nt = sub.add_parser(
+        "notice", help="Stop hook: a line for the person (not the agent) on new suggestions"
+    )
+    nt.add_argument("--log", default=None, help="ring log (default: the hook's log)")
+    nt.add_argument("--os", action="store_true", help="also show a system notification")
+
+    st = sub.add_parser("statusline", help="Claude Code status line: open suggestion count")
+    st.add_argument("--log", default=None, help="ring log (default: the hook's log)")
+    st.add_argument("--wrap", help="your own status line command; its output comes first")
+    st.add_argument("--plain", action="store_true", help="no colour")
 
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
     sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
@@ -262,6 +307,13 @@ def main(argv: list[str] | None = None) -> int:
         return _keygen(args.path)
     if args.cmd == "hook":
         return _hook(args)
+    if args.cmd in ("notice", "statusline"):
+        from treering import notice
+
+        log = Path(args.log).expanduser() if args.log else DEFAULT_LOG
+        if args.cmd == "notice":
+            return notice.run_notice(log, args.os)
+        return notice.run_statusline(log, args.wrap, args.plain)
     if args.cmd == "init":
         return _init(args)
     if args.cmd == "watch":
@@ -328,6 +380,8 @@ def main(argv: list[str] | None = None) -> int:
                 colour = sys.stdout.isatty()
                 print(render_insights(*scope, colour, not args.oldest_first))
             return 0
+        if args.cmd == "suggest":
+            return _suggest(args)
         if args.cmd == "report":
             from treering.report import render_report
 
@@ -343,6 +397,123 @@ def main(argv: list[str] | None = None) -> int:
         _keygen(args.log)
     demo(log_path=args.log)
     return 0
+
+
+def _suggest(args: argparse.Namespace) -> int:
+    from treering.notice import is_off, set_off, settled
+    from treering.suggest import (
+        HandEdited,
+        Stale,
+        accept,
+        apply_command,
+        apply_fix,
+        dismiss,
+        find_suggestion,
+        render_suggestions,
+        state_file,
+        suggest,
+    )
+
+    if args.to and not args.accept:
+        print("treering suggest: --to goes with --accept", file=sys.stderr)
+        return 2
+    if args.off or args.on:
+        set_off(state_file(args.path), args.off)
+        print(
+            "suggestions off: no notification, badge or notice; `treering suggest` still works"
+            if args.off
+            else "suggestions on"
+        )
+        return 0
+    picking = args.show or args.accept or args.apply or args.dismiss
+    limit = 0 if picking else args.limit
+    dirs = [Path(args.to)] if args.to else None
+    state = state_file(args.path)
+    rings = RingLog(args.path).rings()
+    data = suggest(rings, args.days, args.min_sessions, limit, dirs, state)
+    data["off"] = is_off(state)
+    if not picking:
+        print(json.dumps(data, indent=2) if args.json else render_suggestions(data))
+        if data["off"] and not args.json:
+            print("\nSuggestions are off: nothing tells you about them. `--on` turns them on.")
+        return 0
+    found = find_suggestion(data, picking)
+    if found is None:
+        hint = " (a skill you kept may already cover it)" if data.get("already_kept") else ""
+        print(f"treering suggest: no single suggestion matches '{picking}'{hint}", file=sys.stderr)
+        return 1
+    if args.dismiss:
+        dismiss(state, found["id"])
+        print(f"dismissed {found['id']}; it will not be shown again")
+        return 0
+    if args.apply:
+        try:
+            path = apply_fix(found)
+        except (Stale, ValueError, OSError) as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 1
+        settled(Path(args.path), found["id"])
+        print(f"updated {path}")
+        return 0
+    if args.show:
+        if args.json:
+            print(json.dumps(found, indent=2))
+        elif found["kind"] == "hook":
+            print(_paint_diff(_hook_text(found)), end="")
+        else:
+            print(_paint_diff(found.get("diff") or found["draft"]), end="")
+        return 0
+    try:
+        path = accept(found, args.to)
+    except HandEdited as e:
+        print(_paint_diff(found.get("diff", "")), end="")
+        print(f"refused: {e}", file=sys.stderr)
+        if found.get("root"):
+            print(f"apply it: {apply_command(found)}", file=sys.stderr)
+        return 1
+    except FileExistsError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    settled(Path(args.path), found["id"])
+    if found["kind"] == "hook":
+        print(f"wrote {path}")
+        print(_hook_text(found, script=False), end="")
+        return 0
+    updated = found["kind"] == "fix" or found.get("status") == "update"
+    print(f"{'updated' if updated else 'wrote'} {path}")
+    return 0
+
+
+def _paint_diff(text: str) -> str:
+    """Colour diff lines on a terminal; piped output (to `git apply`) stays plain."""
+    if not sys.stdout.isatty():
+        return text
+    out = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith(("+++", "---")):
+            out.append(f"\033[1m{line.rstrip(chr(10))}\033[0m\n")
+        elif line.startswith("+"):
+            out.append(f"\033[32m{line.rstrip(chr(10))}\033[0m\n")
+        elif line.startswith("-"):
+            out.append(f"\033[31m{line.rstrip(chr(10))}\033[0m\n")
+        elif line.startswith("@@"):
+            out.append(f"\033[36m{line.rstrip(chr(10))}\033[0m\n")
+        else:
+            out.append(line)
+    return "".join(out)
+
+
+def _hook_text(found: dict, script: bool = True) -> str:
+    parts = []
+    if script:
+        parts.append(f"# {found['target']}\n{found['draft']}")
+    parts.append(
+        "# add to .claude/settings.json (merge with any hooks already there):\n" + found["settings"]
+    )
+    parts.append(
+        "# and this rule to CLAUDE.md, so the checks do not run twice:\n" + found["rule_diff"]
+    )
+    return "\n".join(parts)
 
 
 def _is_person() -> bool:
@@ -452,6 +623,9 @@ def _init(args: argparse.Namespace) -> int:
         observe=not args.enforce,
         sidebar=not args.no_sidebar,
         disable=args.disable,
+        notice=not args.no_notice,
+        statusline=not args.no_statusline,
+        os_notify=args.os_notify,
     )
     agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "grok-build"]}.get(
         args.agent, [args.agent]

@@ -1,8 +1,8 @@
 {
   "name": "treering",
   "displayName": "TreeRing: AI Agent Cost Monitor",
-  "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar. Flags risky actions; tamper-evident log on your machine.",
-  "version": "0.1.2",
+  "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar, with suggested fixes for the skills that waste the most. Flags risky actions; tamper-evident log on your machine.",
+  "version": "0.2.0",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -22,6 +22,7 @@
     "views": {
       "treering": [
         { "type": "webview", "id": "treering.graph", "name": "Graph" },
+        { "type": "webview", "id": "treering.suggestions", "name": "Suggestions" },
         { "type": "webview", "id": "treering.insights", "name": "Insights" },
         { "type": "webview", "id": "treering.files", "name": "Files" },
         { "id": "treering.flagged", "name": "Flagged" },
@@ -38,6 +39,16 @@
     "commands": [
       { "command": "treering.refresh", "title": "TreeRing: Refresh", "icon": "$(refresh)" },
       {
+        "command": "treering.suggestionsOff",
+        "title": "TreeRing: Turn Suggestions Off",
+        "icon": "$(bell)"
+      },
+      {
+        "command": "treering.suggestionsOn",
+        "title": "TreeRing: Turn Suggestions On",
+        "icon": "$(bell-slash)"
+      },
+      {
         "command": "treering.openDashboard",
         "title": "TreeRing: Open Dashboard in Terminal",
         "icon": "$(terminal)"
@@ -49,6 +60,17 @@
         { "command": "treering.openDashboard", "when": "view == treering.graph", "group": "navigation" },
         { "command": "treering.refresh", "when": "view == treering.insights", "group": "navigation" },
         { "command": "treering.openDashboard", "when": "view == treering.insights", "group": "navigation" },
+        {
+          "command": "treering.suggestionsOff",
+          "when": "view == treering.suggestions && !treering.suggestionsOff",
+          "group": "navigation@0"
+        },
+        {
+          "command": "treering.suggestionsOn",
+          "when": "view == treering.suggestions && treering.suggestionsOff",
+          "group": "navigation@0"
+        },
+        { "command": "treering.refresh", "when": "view == treering.suggestions", "group": "navigation@1" },
         { "command": "treering.refresh", "when": "view == treering.live", "group": "navigation" },
         { "command": "treering.openDashboard", "when": "view == treering.live", "group": "navigation" }
       ]

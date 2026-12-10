@@ -52,6 +52,7 @@ treering report        # 주간 요약: 워크스페이스 외부 읽기, 플래
 treering summary       # 요청별 요약: 읽은 파일, 수정, 실행 명령, 서브에이전트, 모델, 비용
 treering graph         # 세션별 Git 스타일 트리 (서브에이전트 갈래, 모델 전환 ⇄, 낭비 ↯, 봉인 상태)
 treering insights      # 요청별 호출 구성 바차트, 마찰 원인 진단, 하네스·스킬 버전(v1/v2)별 비용 비교
+treering suggest       # 스킬 정정 제안: 스킬 실행에서 비용이 든 반복과 그 비용, 고칠 diff / 테스트 Stop 훅 / 새 스킬
 treering ui            # 풀스크린 터미널 대시보드 (Graph / Files / Flagged / Live / Insights + 실시간 Inspector)
 ```
 
@@ -61,6 +62,22 @@ Grok Build에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph*
 <div class="tr-shot tr-shot--narrow"><img src="../media/insights-sidebar.gif" alt="Grok Build 사이드바 Insights 뷰: 요청별 호출 구성 바차트, 마찰 진단 배지 및 호버 힌트 카드"></div>
 <div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights 탭: 요청별 호출 구성 바차트, 마찰 진단 태그 및 Inspector 힌트"></div>
 </div>
+
+## 새 기능: 스킬 정정 제안 (`treering suggest`)
+
+이미 쓰고 있는 스킬이 실행될 때마다 반복하는 비싼 호출을 찾아 줍니다. 같은 파일을 다시 읽거나, 같은 명령을 다시 돌리거나, 실패한 명령을 그대로 다시 돌리는 경우예요. 각 반복에는 비용 근거(추가 호출 수, 토큰, 달러 추정)가 붙고, 고칠 내용은 스킬의 "Avoid repeats" 절에 넣을 몇 줄을 diff로 보여 줍니다. `git apply`로 적용하며, 사람이 쓴 스킬 파일은 덮어쓰지 않습니다.
+
+사이드바(VS Code, Grok Build)의 **Suggestions** 뷰에서는 명령을 치지 않아도 됩니다. 세션이 끝날 때마다 알아서 다시 살펴보고, 새 제안이 있으면 알림과 배지로 알려 줍니다. 각 제안에는 **Diff**, **Apply**, **Dismiss** 버튼이 있고, Apply는 확인 창에서 사람이 승인해야만 파일에 반영돼요. 이 모든 과정은 에디터 안에서만 돌아서 에이전트 컨텍스트에 들어가지 않고 토큰도 쓰지 않습니다.
+
+터미널에서 Claude Code를 쓸 때도 알아서 알려 줍니다. `treering init`이 Stop 훅(`treering notice`)을 달아 두면, 새 제안이 생겼을 때 에이전트 답변 아래에 한 줄이 뜹니다. 이 줄은 `systemMessage`라서 사람에게만 보이고 모델에는 들어가지 않아 토큰을 쓰지 않으며, 같은 제안은 한 번만 알려요. 상태줄 끝에는 `💡 2 TreeRing suggestions`처럼 열린 제안 개수가 붙습니다. 이미 쓰던 상태줄이 있으면 그대로 두고 그 뒤에 붙이고, `treering init --remove`로 원래대로 돌아갑니다. 맥 시스템 알림은 `treering init --os-notify`로 켤 때만 뜹니다.
+
+<div class="tr-shot"><img src="../media/terminal-notice.png" alt="터미널 Claude Code: 답변 아래 TreeRing 제안 한 줄, 상태줄 끝의 제안 개수, 맥 알림"></div>
+
+에이전트가 테스트나 린트를 직접 여러 번 돌려 결과를 읽는 프로젝트에는 Stop 훅을 제안합니다. 이 훅은 작업이 끝날 때 한 번만 돌고, 통과하면 아무것도 출력하지 않으며, 실패할 때만 짧게 알려 줍니다. 직접 돌리지 말라는 `CLAUDE.md` 규칙도 함께 제안해서 같은 출력을 두 번 읽지 않게 해요. 자세한 내용은 [Suggestions](suggest.md)에 있습니다.
+
+<div class="tr-shot"><img src="../media/suggestions-sidebar.gif" alt="사이드바에 제안이 알림과 함께 뜨고, Diff로 스킬의 지금과 제안본을 비교하고, Apply 확인 후 스킬에 Avoid repeats 줄이 추가되는 장면"></div>
+
+<div class="tr-shot"><img src="../media/suggest.gif" alt="treering suggest: release 스킬의 반복과 비용, diff, git apply 적용, 남은 테스트 훅 제안"></div>
 
 ## 최소 지식 격리 아키텍처
 

@@ -1032,7 +1032,7 @@ class SuggestionsViewProvider {
   render() {
     if (!this.view) return;
     this.view.webview.html = S.suggestionsHtml(this.data, freshNonce(), this.fresh);
-    const n = this.fresh.size;
+    const n = this.data.off ? 0 : this.fresh.size;
     this.view.badge = n ? { value: n, tooltip: `${n} new suggestion${n === 1 ? "" : "s"}` } : undefined;
   }
 
@@ -1150,7 +1150,10 @@ function activate(context) {
     let note = null;
     try {
       const data = await loadSuggestions(file);
-      if (data) {
+      if (data) vscode.commands.executeCommand("setContext", "treering.suggestionsOff", !!data.off);
+      if (data && data.off) {
+        suggestions.update(data, []);
+      } else if (data) {
         const notified = new Set(context.globalState.get("treering.suggest.notified", []));
         const ids = S.newIds(data, notified);
         suggestions.update(data, ids);
@@ -1173,6 +1176,13 @@ function activate(context) {
     if (pick === "Dismiss") suggestions.handle({ type: "dismiss", id: note.ids[0] });
   };
   suggestions.onApplied = () => refreshSuggestions(logPath(), false);
+  const switchSuggestions = async (on) => {
+    const done = await runTreeringAction(["suggest", logPath(), on ? "--on" : "--off"]);
+    if (!done.ok) {
+      vscode.window.showErrorMessage(`TreeRing: ${done.err.trim() || "could not switch suggestions"}`);
+    }
+    refreshSuggestions(logPath(), on);
+  };
   let stops = null;
   const live = new CallsProvider(false);
   const flagged = new CallsProvider(true);
@@ -1217,6 +1227,10 @@ function activate(context) {
       refresh(true);
       refreshSuggestions(logPath(), false);
     }),
+    // The on/off switch in the Suggestions title bar; kept next to the log, so the terminal
+    // notice and the status line follow it too.
+    vscode.commands.registerCommand("treering.suggestionsOff", () => switchSuggestions(false)),
+    vscode.commands.registerCommand("treering.suggestionsOn", () => switchSuggestions(true)),
     vscode.commands.registerCommand("treering.openDashboard", () => {
       const terminal = vscode.window.createTerminal("TreeRing");
       terminal.show();

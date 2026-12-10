@@ -46,6 +46,19 @@ def save_state(state: Path, data: dict[str, Any]) -> None:
     tmp.replace(state)
 
 
+def is_off(state: Path) -> bool:
+    return bool(load_state(state).get("off"))
+
+
+def set_off(state: Path, off: bool) -> None:
+    """The person's switch for suggestions, shared by the sidebar, the notice and the status
+    line. Off: no notification, no badge, no line under the answer, nothing in the status line.
+    `treering suggest` still answers when asked."""
+    saved = load_state(state)
+    saved["off"] = off
+    save_state(state, saved)
+
+
 def message(fresh: list[dict[str, Any]], total: int) -> str:
     """The one line shown under the agent's last answer."""
     first = fresh[0]["title"]
@@ -82,7 +95,7 @@ def notice(log: Path, use_os: bool = False) -> str | None:
     from treering.suggest import state_file, suggest
 
     state = state_file(log)
-    if not log.is_file():
+    if not log.is_file() or is_off(state):
         return None
     data = suggest(RingLog(log).rings(), limit=0, state=state)
     shown = data["suggestions"]
@@ -130,6 +143,8 @@ def open_count(log: Path) -> int:
     from treering.suggest import state_file
 
     saved = load_state(state_file(log))
+    if saved.get("off"):
+        return 0
     gone = {str(x) for x in saved.get("dismissed", [])}
     return len([i for i in saved.get("open", []) if i not in gone])
 

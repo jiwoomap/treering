@@ -210,6 +210,11 @@ def main(argv: list[str] | None = None) -> int:
         help="apply a skill fix's diff as shown (only adds lines), like `git apply`",
     )
     sg.add_argument("--dismiss", metavar="ID", help="stop showing a suggestion")
+    onoff = sg.add_mutually_exclusive_group()
+    onoff.add_argument(
+        "--off", action="store_true", help="stop telling me: no notification, badge or notice"
+    )
+    onoff.add_argument("--on", action="store_true", help="tell me about suggestions again")
 
     nt = sub.add_parser(
         "notice", help="Stop hook: a line for the person (not the agent) on new suggestions"
@@ -372,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _suggest(args: argparse.Namespace) -> int:
-    from treering.notice import settled
+    from treering.notice import is_off, set_off, settled
     from treering.suggest import (
         HandEdited,
         Stale,
@@ -389,14 +394,25 @@ def _suggest(args: argparse.Namespace) -> int:
     if args.to and not args.accept:
         print("treering suggest: --to goes with --accept", file=sys.stderr)
         return 2
+    if args.off or args.on:
+        set_off(state_file(args.path), args.off)
+        print(
+            "suggestions off: no notification, badge or notice; `treering suggest` still works"
+            if args.off
+            else "suggestions on"
+        )
+        return 0
     picking = args.show or args.accept or args.apply or args.dismiss
     limit = 0 if picking else args.limit
     dirs = [Path(args.to)] if args.to else None
     state = state_file(args.path)
     rings = RingLog(args.path).rings()
     data = suggest(rings, args.days, args.min_sessions, limit, dirs, state)
+    data["off"] = is_off(state)
     if not picking:
         print(json.dumps(data, indent=2) if args.json else render_suggestions(data))
+        if data["off"] and not args.json:
+            print("\nSuggestions are off: nothing tells you about them. `--on` turns them on.")
         return 0
     found = find_suggestion(data, picking)
     if found is None:

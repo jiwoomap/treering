@@ -193,3 +193,31 @@ def test_applying_takes_it_off_the_status_line_at_once(log, capsys):
     assert cli.main(["suggest", str(log), "--apply", fix]) == 0
     capsys.readouterr()
     assert notice.open_count(log) == before - 1
+
+
+def test_off_switch_silences_the_notice_and_status_line(log, monkeypatch, capsys):
+    assert cli.main(["suggest", str(log), "--off"]) == 0
+    assert "off" in capsys.readouterr().out
+    got = _stop(monkeypatch, capsys, ["notice", "--log", str(log)])
+    assert got.out == ""
+    assert notice.statusline(log, None, "", colour=False) == ""
+    assert cli.main(["suggest", str(log), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["off"] is True and data["suggestions"]  # still there when asked
+
+    assert cli.main(["suggest", str(log), "--on"]) == 0
+    capsys.readouterr()
+    got = _stop(monkeypatch, capsys, ["notice", "--log", str(log)])
+    assert json.loads(got.out)["systemMessage"].startswith("💡 TreeRing")
+
+
+def test_sidebar_says_when_suggestions_are_off(tmp_path):
+    script = tmp_path / "off.js"
+    module = ROOT / "integrations" / "vscode" / "suggestions.js"
+    script.write_text(
+        f"const S = require({json.dumps(str(module))});"
+        "process.stdout.write(S.suggestionsHtml({off: true, suggestions: [{id: 'x', kind: 'fix',"
+        " name: 'n', findings: [], title: 't'}]}, ''));"
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True)
+    assert "Suggestions are off" in done.stdout and 'data-act="apply"' not in done.stdout

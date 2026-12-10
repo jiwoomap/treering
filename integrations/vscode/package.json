@@ -39,6 +39,16 @@
     "commands": [
       { "command": "treering.refresh", "title": "TreeRing: Refresh", "icon": "$(refresh)" },
       {
+        "command": "treering.suggestionsOff",
+        "title": "TreeRing: Turn Suggestions Off",
+        "icon": "$(bell)"
+      },
+      {
+        "command": "treering.suggestionsOn",
+        "title": "TreeRing: Turn Suggestions On",
+        "icon": "$(bell-slash)"
+      },
+      {
         "command": "treering.openDashboard",
         "title": "TreeRing: Open Dashboard in Terminal",
         "icon": "$(terminal)"
@@ -50,7 +60,17 @@
         { "command": "treering.openDashboard", "when": "view == treering.graph", "group": "navigation" },
         { "command": "treering.refresh", "when": "view == treering.insights", "group": "navigation" },
         { "command": "treering.openDashboard", "when": "view == treering.insights", "group": "navigation" },
-        { "command": "treering.refresh", "when": "view == treering.suggestions", "group": "navigation" },
+        {
+          "command": "treering.suggestionsOff",
+          "when": "view == treering.suggestions && !treering.suggestionsOff",
+          "group": "navigation@0"
+        },
+        {
+          "command": "treering.suggestionsOn",
+          "when": "view == treering.suggestions && treering.suggestionsOff",
+          "group": "navigation@0"
+        },
+        { "command": "treering.refresh", "when": "view == treering.suggestions", "group": "navigation@1" },
         { "command": "treering.refresh", "when": "view == treering.live", "group": "navigation" },
         { "command": "treering.openDashboard", "when": "view == treering.live", "group": "navigation" }
       ]

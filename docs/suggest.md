@@ -169,6 +169,7 @@ Nobody has to type `treering suggest`. The sidebar (VS Code and Grok Build) has 
     - a hook: writes the script (`--accept`) and opens the snippets; `settings.json` and `CLAUDE.md` stay for the person to edit;
     - a new skill or an update of an untouched one: `--accept`. An update of a skill edited by hand has no Apply button, only Diff.
 - **Dismiss** (`treering suggest --dismiss <id>`) stops showing it, in the sidebar and in the CLI. Dismissed ids are kept in `<log>.suggest.json` next to the log.
+- **On or off.** The bell in the view's title bar turns suggestions off (and, crossed out, on again). Off means no notification, no badge, no cards, no line under the answer in a terminal and no count in the status line. `treering suggest --off` and `--on` do the same; the switch is kept in `<log>.suggest.json`, so the sidebar, the terminal notice and the status line all follow it. `treering suggest` still lists them when you ask.
 
 ## In a terminal, on its own
 

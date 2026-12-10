@@ -77,6 +77,8 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
 | macOS notification | Only if you turn it on: `treering init --os-notify` |
 | Any shell | `treering suggest`, then `--show <id>`, `--apply <id>` or `--dismiss <id>` |
 
+Don't want them? The bell in the Suggestions title bar, or `treering suggest --off`, turns them all off; `--on` brings them back.
+
 <img src="https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/terminal-notice.png" alt="Claude Code in a terminal: a TreeRing line under the answer, the suggestion count in the status line, and a macOS notification" width="600">
 
 ![treering suggest: a fix for the release skill with the cost of each repeat, the diff, git apply, and the check hook that remains](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/suggest.gif)

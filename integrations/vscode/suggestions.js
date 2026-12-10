@@ -95,7 +95,9 @@ function suggestionsHtml(data, nonce, freshIds = new Set()) {
   const notes = [];
   if (data && data.dismissed) notes.push(`${data.dismissed} dismissed`);
   if (data && data.hooks_kept) notes.push(`check hook in place in ${data.hooks_kept} project(s)`);
-  const body = list.length
+  const body = data && data.off
+    ? `<div class="empty">Suggestions are off: no notifications, no badge, nothing in the terminal. Turn them on with the bell in this view's title bar.</div>`
+    : list.length
     ? list.map((s) => card(s, freshIds.has(s.id))).join("")
     : `<div class="empty">No suggestions yet. TreeRing looks again each time a session ends.</div>`;
   const foot = notes.length ? `<div class="foot muted">${escapeHtml(notes.join(" · "))}</div>` : "";

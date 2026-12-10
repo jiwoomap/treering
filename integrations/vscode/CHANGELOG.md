@@ -2,13 +2,16 @@
 
 The extension is versioned together with the `treering` package.
 
-## 0.1.3
+## 0.2.0
 
+- **New Suggestions view in the sidebar, and it comes to you.** When the editor starts and every time an agent stops, the sidebar looks for suggestions in the background and shows anything new: a notification (with Show and Dismiss), a `new` mark on the card and a badge on the view. Nobody has to run a command. It all runs in the editor, so nothing reaches the agent's context and it costs no tokens.
+- Each suggestion has **Diff** (the editor's diff view: the file as it is against the suggestion; for a hook also the settings and `CLAUDE.md` snippets), **Apply** and **Dismiss**. Apply always asks first in a dialog that says what will be written; nothing changes unless you confirm. A fix only adds its lines to the skill's "Avoid repeats" section and refuses if the skill changed since the suggestion was made.
+- CLI: `treering suggest --apply <id>` applies a fix as shown (what the sidebar's Apply does), and `--dismiss <id>` hides a suggestion in the CLI and the sidebar alike (kept next to the log in `rings.jsonl.suggest.json`).
+- This is a minor release (0.2.0), not a patch: `treering suggest` and the Suggestions view below are new features. 0.1.3 was never published; its notes are folded in here.
 - **New: `treering suggest` fixes the skills you already have.** It looks at every run of a skill (a request that named `/skill`, called the Skill tool or read its `SKILL.md`) and points out the calls those runs kept repeating: the same file read again, the same command run again, and a command rerun after it failed (with its first real error line). Each repeat comes with its cost: extra calls, tokens (from returned bytes) and an estimate in dollars at the model's input price. The fix is a few lines for the skill's "Avoid repeats" section, shown as a diff that `git apply` takes as is. A skill you wrote or edited is never overwritten; `--accept` only rewrites a skill TreeRing wrote and nobody touched since. A repeat is pointed out once: after its line is in the skill, it is not suggested again.
 - **Check hook suggestion.** When the agent keeps running the same tests or linters itself in a project (twice or more in a session, in 3 sessions), `suggest` drafts a Stop hook that runs them once when the agent stops, prints nothing when they pass, and prints only the failing command and its last 20 lines when one fails. It skips the run when nothing changed since its last one. `--accept` writes `.claude/hooks/treering-checks.sh`; the `settings.json` snippet and a `CLAUDE.md` rule ("do not run them yourself") are shown, never written. Formatters and `--fix` runs are not treated as checks.
 - **New skills from repeated commands.** A shell command sequence run in the same order in 3 or more sessions becomes a `SKILL.md` draft, with the sessions, runs and prompts it came from. Skills `suggest` wrote are recognized later: unchanged ones are not suggested again, and a habit that changed comes back as an update of the same file (`v1 -> v2` in `insights`). Sequences made only of tests and linters are left to the check hook.
 - `treering suggest --show <id>` prints the diff (coloured on a terminal, plain when piped) or the draft; `--json` for scripts. Design, thresholds and cost estimate: [Suggestions](https://jiwoomap.github.io/treering/suggest/).
-- The sidebar is unchanged in this release; a Suggestions tab is next.
 
 ## 0.1.2
 

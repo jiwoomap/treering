@@ -500,12 +500,35 @@ def skill_suggestions(
     return out, current, session_total
 
 
+def state_file(log_path: str | Path) -> Path:
+    """Where `--dismiss` remembers suggestions a person turned down: next to the log."""
+    return Path(str(log_path) + ".suggest.json")
+
+
+def dismissed(state: Path | None) -> set[str]:
+    if state is None or not state.is_file():
+        return set()
+    try:
+        data = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {str(x) for x in data.get("dismissed", [])} if isinstance(data, dict) else set()
+
+
+def dismiss(state: Path, suggestion_id: str) -> None:
+    ids = dismissed(state) | {suggestion_id}
+    tmp = state.with_name(state.name + ".tmp")
+    tmp.write_text(json.dumps({"dismissed": sorted(ids)}, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(state)
+
+
 def suggest(
     rings: list[Ring],
     days: int = DEFAULT_DAYS,
     min_sessions: int = MIN_SESSIONS,
     limit: int = DEFAULT_LIMIT,
     skill_dirs: list[Path] | None = None,
+    state: Path | None = None,
 ) -> dict[str, Any]:
     """Every suggestion from the log: fixes to skills in use first, then check hooks, then
     new skills. `limit` applies to each kind."""
@@ -521,14 +544,54 @@ def suggest(
         rings, registry, min_sessions, limit, skill_dirs
     )
     cap = limit or None
+    turned_down = dismissed(state)
+    found = fixes[:cap] + hooks[:cap] + skills
+    shown = [s for s in found if s["id"] not in turned_down]
+    for s in shown:
+        s["title"] = title(s)
     return {
         "days": days,
         "min_sessions": min_sessions,
         "already_kept": current,
         "hooks_kept": hooks_kept,
+        "dismissed": len(found) - len(shown),
         "sessions": session_total,
-        "suggestions": fixes[:cap] + hooks[:cap] + skills,
+        "suggestions": shown,
     }
+
+
+def title(s: dict[str, Any]) -> str:
+    """One line for a notification or a sidebar card."""
+    if s["kind"] == "fix":
+        n = len(s["findings"])
+        usd = f", ~${s['usd']:.2f} spent on them" if s["usd"] >= 0.01 else ""
+        return f"Fix skill '{s['name']}': {n} costly repeat{'s' if n != 1 else ''}{usd}"
+    if s["kind"] == "hook":
+        ev = s["evidence"]
+        return f"Run checks once at Stop: the agent ran them {ev['runs']} times itself"
+    if s.get("status") == "update":
+        return f"Update skill '{s['name']}': the steps changed"
+    seen = s["evidence"]["session_count"]
+    return f"New skill '{s['name']}': {len(s['steps'])} steps seen in {seen} sessions"
+
+
+class Stale(Exception):
+    """The file changed since the suggestion was made; make it again before applying."""
+
+
+def apply_fix(suggestion: dict[str, Any]) -> Path:
+    """Apply a fix's diff as shown, like `git apply`, to the skill as it was when the
+    suggestion was made: it only adds lines, so a person's text stays as it is."""
+    if suggestion["kind"] != "fix" or not suggestion.get("diff"):
+        raise ValueError("only a skill fix with a file can be applied this way")
+    path = Path(suggestion["target"])
+    now = path.read_text(encoding="utf-8")
+    if hashlib.sha256(now.encode()).hexdigest()[:16] != suggestion["base_sha"]:
+        raise Stale(f"{path} changed since this suggestion was made")
+    meta = read_marker(now)
+    draft = suggestion["draft"]
+    path.write_text(remark(draft) if meta and not meta["edited"] else draft, encoding="utf-8")
+    return path
 
 
 def _here(path: str) -> str:

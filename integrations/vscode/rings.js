@@ -81,4 +81,15 @@ function readCalls(file, limit = 300) {
   return calls.slice(-limit).reverse();
 }
 
-module.exports = { readCalls, cleanSummary };
+// How many times an agent stopped (end of a turn). The sidebar looks for new suggestions then.
+function countStops(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return 0;
+  }
+  return text.split('"action":"event:Stop"').length - 1;
+}
+
+module.exports = { readCalls, cleanSummary, countStops };

@@ -41,7 +41,7 @@ In Grok Build, `treering init` has already installed it.
 - **What it said against what it did**: which commands ran, in what order, and whether they succeeded.
 - **Where the money leaks**: repeated reads, failure loops and large outputs, with cost per request and model.
 - **Friction and skill versions**: phase bars, friction tags, and before/after for edits to `CLAUDE.md` and skills.
-- **New: fixes for the skills you have**: `treering suggest` finds the calls your skills keep repeating (the same file read again, the same test rerun after it failed), says what they cost, and hands you the fix as a diff to `git apply`. It also suggests a Stop hook when the agent keeps running tests itself. Nothing changes until you apply it.
+- **New: fixes for the skills you have**: `treering suggest` finds the calls your skills keep repeating (the same file read again, the same test rerun after it failed), says what they cost, and hands you the fix as a diff to `git apply`. It also suggests a Stop hook when the agent keeps running tests itself. In the sidebar they show up on their own when a session ends, with Diff, Apply and Dismiss buttons; nothing changes until you press Apply, and none of it costs tokens.
 - **Risky calls flagged**: `.env` reads, `curl | bash`, force-pushes. Log-only by default, `--enforce` to block.
 
 It is an audit tool, not a sandbox: it makes problems visible, not impossible ([where it stops](https://jiwoomap.github.io/treering/record/)).
@@ -57,4 +57,4 @@ It is an audit tool, not a sandbox: it makes problems visible, not impossible ([
 
 **[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [Suggestions](https://jiwoomap.github.io/treering/suggest/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
 
-Early prototype (v0.1.3). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).
+Early prototype (v0.2.0). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).

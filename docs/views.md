@@ -125,6 +125,10 @@ $ treering suggest
   apply it: treering suggest --show fix-7c28c665 | git apply
 ```
 
+In the sidebar you do not have to run it: the **Suggestions** view looks again every time an agent stops, shows a notification and a badge for anything new, and gives each suggestion **Diff**, **Apply** (asks first) and **Dismiss** buttons. None of it reaches the agent or costs tokens.
+
+<div class="tr-shot tr-shot--narrow"><img src="../media/suggestions-sidebar.png" alt="The sidebar Suggestions view with a skill fix and a check hook, each with Diff, Apply and Dismiss buttons"></div>
+
 `--json` for scripts, `--days` and `--min-sessions` to widen or narrow it. How each kind is detected, the thresholds and the cost estimate: [Suggestions](suggest.md).
 
 ## Sidebar for Grok Build and VS Code

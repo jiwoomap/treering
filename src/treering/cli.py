@@ -191,6 +191,12 @@ def main(argv: list[str] | None = None) -> int:
     sg.add_argument("--show", metavar="ID", help="print the draft file of one suggestion")
     sg.add_argument("--accept", metavar="ID", help="write the draft of one suggestion")
     sg.add_argument("--to", help="with --accept: skills folder to write into")
+    sg.add_argument(
+        "--apply",
+        metavar="ID",
+        help="apply a skill fix's diff as shown (only adds lines), like `git apply`",
+    )
+    sg.add_argument("--dismiss", metavar="ID", help="stop showing a suggestion")
 
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
     sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
@@ -337,20 +343,26 @@ def main(argv: list[str] | None = None) -> int:
 def _suggest(args: argparse.Namespace) -> int:
     from treering.suggest import (
         HandEdited,
+        Stale,
         accept,
         apply_command,
+        apply_fix,
+        dismiss,
         find_suggestion,
         render_suggestions,
+        state_file,
         suggest,
     )
 
     if args.to and not args.accept:
         print("treering suggest: --to goes with --accept", file=sys.stderr)
         return 2
-    picking = args.show or args.accept
+    picking = args.show or args.accept or args.apply or args.dismiss
     limit = 0 if picking else args.limit
     dirs = [Path(args.to)] if args.to else None
-    data = suggest(RingLog(args.path).rings(), args.days, args.min_sessions, limit, dirs)
+    state = state_file(args.path)
+    rings = RingLog(args.path).rings()
+    data = suggest(rings, args.days, args.min_sessions, limit, dirs, state)
     if not picking:
         print(json.dumps(data, indent=2) if args.json else render_suggestions(data))
         return 0
@@ -359,6 +371,18 @@ def _suggest(args: argparse.Namespace) -> int:
         hint = " (a skill you kept may already cover it)" if data.get("already_kept") else ""
         print(f"treering suggest: no single suggestion matches '{picking}'{hint}", file=sys.stderr)
         return 1
+    if args.dismiss:
+        dismiss(state, found["id"])
+        print(f"dismissed {found['id']}; it will not be shown again")
+        return 0
+    if args.apply:
+        try:
+            path = apply_fix(found)
+        except (Stale, ValueError, OSError) as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 1
+        print(f"updated {path}")
+        return 0
     if args.show:
         if args.json:
             print(json.dumps(found, indent=2))

@@ -5,7 +5,7 @@ description: Design of `treering suggest`. TreeRing reads the ring log (reads, s
 
 # Suggestions (design)
 
-**Status:** shipped in `treering suggest`: skill fixes, check hooks and new skills from repeated commands. Context, rules, permissions and model suggestions are planned.
+**Status:** shipped in 0.2.0: skill fixes, check hooks and new skills from repeated commands, in `treering suggest` and in the sidebar's **Suggestions** view, which shows new ones on its own when a session ends. Context, rules, permissions and model suggestions are planned.
 
 ## Why
 
@@ -30,7 +30,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | Patterns across sessions in one ring log | Patterns across machines or people |
 | Diffs to `SKILL.md`, new `SKILL.md`, a hook script, `CLAUDE.md` and `settings.json` snippets | Editing settings files or `CLAUDE.md` automatically |
 | Claude Code layout (`.claude/skills`, `.claude/settings.json`, `CLAUDE.md`); opencode and Grok Build where they share it | Agent-specific formats that TreeRing does not record yet |
-| CLI (`treering suggest`); the sidebar next | A background daemon that suggests on its own |
+| The sidebar (VS Code, Grok Build) and the CLI (`treering suggest`) | A separate background daemon; an OS notification for terminal-only setups |
 
 ## Kinds of suggestion
 
@@ -155,6 +155,21 @@ A sequence made only of checks is not suggested as a new skill: the hook does th
 
 What it saves is the output the agent read: the evidence line says how many check runs and how many tokens of output that was. Projects with short test output save little; the threshold keeps the suggestion to projects where the agent keeps reading it. Once the script exists, `suggest` counts the project as having the hook and stops suggesting it.
 
+## In the sidebar, on its own
+
+Nobody has to type `treering suggest`. The sidebar (VS Code and Grok Build) has a **Suggestions** view:
+
+<div class="tr-shot tr-shot--narrow"><img src="../media/suggestions-sidebar.png" alt="The sidebar Suggestions view: a fix for the release skill with the cost of each repeat and Diff, Apply and Dismiss buttons, and a check hook suggestion"></div>
+
+- **When it looks.** When the editor starts and every time an agent stops (a new `event:Stop` ring in the log), the extension runs `treering suggest --json` in the background. That is all local: nothing is sent to the agent, nothing goes into its context, and it costs no tokens.
+- **How it tells you.** A suggestion it has not shown before gets a notification (`TreeRing suggests: Fix skill 'release': 2 costly repeats, ~$0.26 spent on them`, with **Show** and **Dismiss**), a `new` mark on its card, and a count badge on the view. The badge clears a few seconds after the view has been open. Each suggestion is announced once.
+- **Diff** opens the editor's diff view: the file as it is on the left, the suggestion on the right (an empty file on the left for a new skill or the hook script). For a hook it also opens the `settings.json` snippet and the `CLAUDE.md` rule to paste.
+- **Apply** asks first, in a modal dialog that says exactly what will be written, and does nothing unless the person confirms:
+    - a fix: `treering suggest --apply <id>` adds the lines to the skill's "Avoid repeats" section, as `git apply` would; nothing else in the file changes. If the skill changed since the suggestion was made, it refuses and the next look makes a new one from the file as it is;
+    - a hook: writes the script (`--accept`) and opens the snippets; `settings.json` and `CLAUDE.md` stay for the person to edit;
+    - a new skill or an update of an untouched one: `--accept`. An update of a skill edited by hand has no Apply button, only Diff.
+- **Dismiss** (`treering suggest --dismiss <id>`) stops showing it, in the sidebar and in the CLI. Dismissed ids are kept in `<log>.suggest.json` next to the log.
+
 ## New skills from repeated commands
 
 The smaller job: a sequence of shell commands that the agent runs in the same order in several sessions becomes a draft `SKILL.md`.
@@ -229,6 +244,8 @@ treering suggest: 1 suggestion from 14 sessions (last 30 days)
 | `treering suggest [log]` | List suggestions with their evidence |
 | `treering suggest --json` | The same as JSON (below) |
 | `treering suggest --show <id>` | A new skill: the draft. An update or a fix: the diff against the file as it is. A hook: the script, the settings snippet and the `CLAUDE.md` diff |
+| `treering suggest --apply <id>` | A fix: add its lines to the skill as shown (what the sidebar's Apply does), only if the skill is as it was when the suggestion was made |
+| `treering suggest --dismiss <id>` | Stop showing it here and in the sidebar |
 | `treering suggest --accept <id> [--to <dir>]` | A new skill or hook script: write it, never over an existing file. An update or a fix: rewrite the file only if TreeRing wrote it and nobody edited it since; otherwise print the diff and exit 1 |
 
 An id prefix is enough as long as it matches one suggestion.
@@ -351,9 +368,9 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 
 ## Later
 
-### Sidebar
+### Terminal-only setups
 
-A **Suggestions** tab that lists `treering suggest --json`, shows each diff, and runs `--accept` (or copies the `git apply` line) on a button press.
+Claude Code in a plain terminal has no editor to show a notification. An OS notification (macOS Notification Center, `notify-send`) from a small watcher would cover it, still without touching the agent's context.
 
 ### Context from files read again and again
 
@@ -391,4 +408,6 @@ A **Suggestions** tab that lists `treering suggest --json`, shows each diff, and
 - `src/treering/suggest.py`: steps, sequences, ranking, drafts, the marker, matching kept skills, putting every kind together, `accept`.
 - `src/treering/cli.py`: the `suggest` subcommand.
 - `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, hand-edited files, skill fixes applied with `git apply`, the check hook's evidence and the hook script run for real (silent pass, short failure, skipped when nothing changed).
-- `docs/media/suggest_feed.py` and `docs/media/suggest.tape`: the demo log and the recording on this page.
+- `integrations/vscode/suggestions.js` and `extension.js`: the Suggestions view, its buttons, the diff documents and the notification on a new suggestion.
+- `tests/test_sidebar_suggestions.py`: the view run in node with a stand-in editor: cards, badge, notification text, Diff, Apply only after the person confirms, Dismiss shared with the CLI, a changed skill refused.
+- `docs/media/suggest_feed.py`, `suggest.tape` and `suggestions_png.py`: the demo log, the recording and the sidebar picture on this page.

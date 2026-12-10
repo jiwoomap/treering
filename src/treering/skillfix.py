@@ -371,6 +371,7 @@ def fix_suggestions(
             new = with_fixes(text, [f["line"] for f in findings])
             suggestion |= {
                 "draft": new,
+                "base_sha": hashlib.sha256(text.encode()).hexdigest()[:16],
                 "root": str(root),
                 "diff": unified(text, new, path, root),
             }

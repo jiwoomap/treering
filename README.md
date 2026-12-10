@@ -20,7 +20,7 @@ treering init              # log only, nothing is blocked; `treering init --remo
 treering report            # after a few sessions
 ```
 
-Works on macOS, Linux and Windows.
+Works on macOS, Linux and Windows. On Windows, attach with `treering init` (the hook line it writes runs in PowerShell and Git Bash alike); the marketplace plugins run a shell script (`treering-hook.sh`), which needs Git Bash on the PATH.
 
 Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usual, then run `treering report`, `treering graph` or `treering ui`. Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
 

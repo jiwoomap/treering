@@ -2,6 +2,7 @@ import io
 import json
 import os
 import shlex
+import sys
 
 import pytest
 
@@ -10,15 +11,6 @@ from treering.cli import main
 from treering.ringlog import RingLog, key_file_for
 
 FAKE = ["/opt/bin/treering"]
-
-
-def _split(cmd: str) -> list[str]:
-    if os.name == "nt":
-        return [
-            part[1:-1] if len(part) >= 2 and part[0] == part[-1] == '"' else part
-            for part in shlex.split(cmd, posix=False)
-        ]
-    return shlex.split(cmd)
 
 
 def plan(tmp_path, **kw):
@@ -33,6 +25,11 @@ def plan(tmp_path, **kw):
 def _clean_env(monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+
+
+def _as_written(path):
+    """On Windows init writes paths with forward slashes, which every shell there reads."""
+    return str(path).replace("\\", "/") if sys.platform == "win32" else str(path)
 
 
 def _commands(settings, event):
@@ -52,12 +49,19 @@ def test_claude_install_keeps_existing_settings_and_hooks(tmp_path):
     assert settings["model"] == "opus"
     pre = _commands(settings, "PreToolUse")
     assert pre[0] == "my-linter"
-    assert _split(pre[1]) == [*FAKE, "hook", "--log", str(p.log_path), "--policy", "default"]
-    assert _split(_commands(settings, "PostToolUse")[0]) == [
+    assert shlex.split(pre[1]) == [
         *FAKE,
         "hook",
         "--log",
-        str(p.log_path),
+        _as_written(p.log_path),
+        "--policy",
+        "default",
+    ]
+    assert shlex.split(_commands(settings, "PostToolUse")[0]) == [
+        *FAKE,
+        "hook",
+        "--log",
+        _as_written(p.log_path),
     ]
     assert json.loads(path.with_name("settings.json.treering-bak").read_text())["model"] == "opus"
 
@@ -70,7 +74,7 @@ def test_install_is_idempotent_and_picks_up_new_options(tmp_path):
     settings = json.loads(p.claude_settings.read_text())
     pre = _commands(settings, "PreToolUse")
     assert len(pre) == 1 and len(_commands(settings, "PostToolUse")) == 1
-    assert _split(pre[0])[-3:] == ["--disable", "dotenv", "--observe"]
+    assert shlex.split(pre[0])[-3:] == ["--disable", "dotenv", "--observe"]
 
 
 def test_remove_takes_out_only_our_hooks(tmp_path):
@@ -169,7 +173,7 @@ def test_installed_command_blocks_end_to_end(tmp_path, monkeypatch, capsys):
     init.run(p, ["claude"])
     sealing.seal(p.log_path, lambda _prompt: "correct horse battery")
     settings = json.loads(p.claude_settings.read_text())
-    argv = _split(_commands(settings, "PreToolUse")[0])[1:]
+    argv = shlex.split(_commands(settings, "PreToolUse")[0])[1:]
     event = {
         "session_id": "s",
         "hook_event_name": "PreToolUse",
@@ -197,3 +201,55 @@ def test_cli_init_reports_errors_and_rules_lists_pack(tmp_path, monkeypatch, cap
     assert main(["rules"]) == 0
     out = capsys.readouterr().out
     assert "ssh-key" in out and "force-push" in out
+
+
+WIN_ARGV = [
+    "C:\\Users\\u\\.local\\bin\\treering.exe",
+    "hook",
+    "--log",
+    "C:\\Users\\u\\.treering\\rings.jsonl",
+    "--policy",
+    "default",
+]
+
+
+def test_windows_claude_hook_is_a_plain_line_every_shell_reads_alike():
+    handler = init.claude_handler(WIN_ARGV, windows=True)
+    assert handler["command"] == (
+        "C:/Users/u/.local/bin/treering.exe hook --log C:/Users/u/.treering/rings.jsonl"
+        " --policy default"
+    )
+    assert "args" not in handler
+    assert init._is_ours(handler)
+
+
+def test_windows_claude_hook_with_a_space_uses_exec_form():
+    argv = ["C:\\Users\\Kim Lee\\.local\\bin\\treering.exe", *WIN_ARGV[1:]]
+    handler = init.claude_handler(argv, windows=True)
+    assert handler["command"] == argv[0]
+    assert handler["args"] == argv[1:]
+    assert init._is_ours(handler)
+
+
+def test_windows_cursor_hook_quotes_for_powershell_only_when_needed():
+    assert init.cursor_command(WIN_ARGV, windows=True).startswith(
+        "C:/Users/u/.local/bin/treering.exe hook "
+    )
+    argv = ["C:\\Users\\Kim's PC\\treering.exe", "hook"]
+    line = init.cursor_command(argv, windows=True)
+    assert line == "& 'C:/Users/Kim''s PC/treering.exe' 'hook'"
+    assert init._is_ours({"command": line})
+
+
+def test_posix_hooks_are_unchanged():
+    argv = ["/opt/bin/treering", "hook", "--log", "/home/u/.treering/rings.jsonl"]
+    assert init.claude_handler(argv, windows=False)["command"] == shlex.join(argv)
+    assert init.cursor_command(argv, windows=False) == shlex.join(argv)
+
+
+def test_uvx_cache_on_windows_is_refused(monkeypatch):
+    cached = "C:\\Users\\u\\AppData\\Local\\uv\\cache\\archive-v0\\abc\\Scripts\\treering.exe"
+    monkeypatch.setattr(init.shutil, "which", lambda _name: cached)
+    monkeypatch.setattr(init.os.path, "abspath", lambda p: p)
+    with pytest.raises(init.InitError, match="throwaway cache"):
+        init.find_executable()

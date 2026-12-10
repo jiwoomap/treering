@@ -67,13 +67,22 @@ function plural(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+const IS_WINDOWS = process.platform === "win32";
+
 function treeringCommands() {
+  // `uv tool install` puts treering.exe in ~/.local/bin on every platform, and that
+  // folder is not always on the editor's PATH. execFile runs real executables only,
+  // so on Windows name the .exe rather than a .cmd shim.
+  const exe = IS_WINDOWS ? "treering.exe" : "treering";
   return [
-    ["treering", []],
-    [path.join(os.homedir(), ".local", "bin", "treering"), []],
-    ["uvx", ["treering"]],
+    [exe, []],
+    [path.join(os.homedir(), ".local", "bin", exe), []],
+    [IS_WINDOWS ? "uvx.exe" : "uvx", ["treering"]],
   ];
 }
+
+// treering prints UTF-8 JSON; on Windows a pipe would otherwise use the ANSI code page.
+const CHILD_ENV = { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
 
 function loadSummary(file) {
   return runTreering(["summary", file, "--json", "--last", "5"]);
@@ -125,7 +134,7 @@ function runTreering(args) {
       execFile(
         command,
         [...prefix, ...args],
-        { timeout: 15000, maxBuffer: EXEC_MAX_BUFFER },
+        { timeout: 15000, maxBuffer: EXEC_MAX_BUFFER, env: CHILD_ENV },
         (error, stdout) => {
           if (error) return resolve(attempt(candidates.slice(1)));
           try {
@@ -1234,6 +1243,8 @@ function activate(context) {
     vscode.commands.registerCommand("treering.openDashboard", () => {
       const terminal = vscode.window.createTerminal("TreeRing");
       terminal.show();
+      // On Windows the dashboard uses windows-curses; without it `treering ui` falls back
+      // to the plain live feed.
       terminal.sendText("treering ui");
     }),
   );

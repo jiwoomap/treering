@@ -36,6 +36,22 @@ context for a task.
 
 ![Insights view](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/insights-sidebar.gif)
 
+## Suggestions: fixes for what keeps costing you
+
+When a session ends, the **Suggestions** view looks at what the agent kept repeating and offers a
+fix, with the tokens and dollars the repeats cost: a few lines for a skill that made the agent
+reread a file or rerun a failing command, a Stop hook that runs your checks once instead of the
+agent running them again and again, or a new skill for a command sequence you keep typing.
+
+![A suggestion arrives in the sidebar with a notification; Diff shows the skill now and as suggested; Apply asks first; the skill gains its Avoid repeats lines](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/suggestions-sidebar.gif)
+
+- A notification and a badge tell you when one arrives. None of it enters the agent's context, so it costs no tokens.
+- **Diff** opens the file as it is against the suggestion. **Apply** asks first, and a file you wrote yourself is never overwritten. **Dismiss** hides it.
+- The bell in the view's title bar turns suggestions off and on. `treering suggest --off` / `--on` does the same from a shell.
+- In a terminal, Claude Code gets one line under the answer and a count in the status line.
+
+[How suggestions are found](https://jiwoomap.github.io/treering/suggest/)
+
 ## Views
 
 | View | What you get |
@@ -45,6 +61,7 @@ context for a task.
 | **Files** | Per session: files read and edited, most read first, counted across requests |
 | **Flagged** | Risky calls only |
 | **Live** | Every tool call as it happens |
+| **Suggestions** | Fixes for repeats, with what they cost; Diff, Apply, Dismiss |
 
 ## How it works
 

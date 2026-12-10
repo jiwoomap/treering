@@ -378,7 +378,7 @@ def test_checks_run_again_and_again_suggest_a_stop_hook_and_a_rule(tmp_path, mon
     out = capsys.readouterr().out
     assert "wrote " in out and '"Stop"' in out and "CLAUDE.md" in out
     script = tmp_path / "app" / ".claude" / "hooks" / "treering-checks.sh"
-    assert script.stat().st_mode & 0o111
+    assert os.name == "nt" or script.stat().st_mode & 0o111  # no exec bit on Windows
     assert not (tmp_path / "app" / "CLAUDE.md").exists()  # the rule is only shown
     data = suggest(RingLog(log_path).rings(), days=0)
     assert [s for s in data["suggestions"] if s["kind"] == "hook"] == []

@@ -627,7 +627,7 @@ def _fix_lines(s: dict[str, Any]) -> list[str]:
         what = {"reread": "read again", "rerun": "run again", "retry": "failed, run again"}
         lines.append(
             f"  {what[f['kind']]:<18} {f['target']}  {f['calls'] / f['runs']:.1f}x per run, "
-            f"{f['sessions']} sessions, +{f['extra']} calls"
+            f"{f['sessions']} session{'s' if f['sessions'] != 1 else ''}, +{f['extra']} calls"
             + (f", ~{f['tokens'] / 1000:.1f}k tokens" if f["tokens"] >= 1000 else "")
         )
         for e in f["errors"][:1]:

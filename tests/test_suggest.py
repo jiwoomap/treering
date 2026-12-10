@@ -261,13 +261,14 @@ def _read(log_path, session, cwd, path, use_id, size=4000):
     run_hook(_event("PostToolUse", session, cwd, **call, tool_response="x" * size), log_path)
 
 
-def _skill_session(log_path, session, cwd, skill="release"):
+def _skill_session(log_path, session, cwd, skill="release", tag=""):
     run_hook(_event("UserPromptSubmit", session, cwd, prompt=f"/{skill} the patch"), log_path)
-    _read(log_path, session, cwd, "src/a.py", f"{session}-r1")
-    _read(log_path, session, cwd, "src/a.py", f"{session}-r2")
+    session_tag = session + tag
+    _read(log_path, session, cwd, "src/a.py", f"{session_tag}-r1")
+    _read(log_path, session, cwd, "src/a.py", f"{session_tag}-r2")
     call = {"tool_name": "Bash", "tool_input": {"command": "uv run pytest -q"}}
     for i, fail in enumerate((True, False)):
-        c = call | {"tool_use_id": f"{session}-t{i}"}
+        c = call | {"tool_use_id": f"{session_tag}-t{i}"}
         run_hook(_event("PreToolUse", session, cwd, **c), log_path)
         if fail:
             err = "E   assert 1 == 2\nmore"
@@ -308,6 +309,21 @@ def test_costly_repeats_in_a_persons_skill_become_a_diff_it_can_apply(tmp_path, 
 
     # Once the lines are in, the same repeats are not pointed out again.
     assert suggest(RingLog(log_path).rings(), days=0)["suggestions"] == []
+
+
+def test_two_requests_in_one_chat_count_as_two_runs(tmp_path, monkeypatch):
+    """A person who runs a skill twice in the same chat sees the fix too."""
+    cwd = _app(tmp_path, monkeypatch)
+    skill = tmp_path / "app" / ".claude" / "skills" / "release" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: release\ndescription: cut\n---\n\n1. Bump.\n", encoding="utf-8")
+    log_path = tmp_path / "rings.jsonl"
+    _skill_session(log_path, "one-chat", cwd)
+    assert suggest(RingLog(log_path).rings(), days=0)["suggestions"] == []
+    _skill_session(log_path, "one-chat", cwd, tag="b")
+    (fix,) = suggest(RingLog(log_path).rings(), days=0)["suggestions"]
+    assert fix["kind"] == "fix" and fix["runs"] == 2
+    assert fix["root"] == str(tmp_path / "app")
 
 
 def test_fix_to_a_skill_treering_wrote_is_applied_and_stays_unedited(tmp_path, monkeypatch):

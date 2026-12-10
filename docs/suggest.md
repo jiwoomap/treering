@@ -66,7 +66,7 @@ Each repeat counts its **extra calls** (calls past the first) and the **bytes th
 
 | Threshold | Default | Why |
 |---|---|---|
-| Sessions in which a run of the skill had the repeat | 2 (or `--min-sessions` if lower) | Once can be one bad run; twice in different sessions is the skill |
+| Runs of the skill that had the repeat | 2 (or `--min-sessions` if lower) | Once can be one bad run; twice is the skill. Two requests in the same chat count, so a person trying it out sees it without opening a new chat |
 | Calls for a repeat in one run | 2 or more | One call is not a repeat |
 | Look-back window | 30 days (`--days`) | Older runs may predate the current skill |
 

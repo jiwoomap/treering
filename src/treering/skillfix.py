@@ -8,7 +8,8 @@ for three repeats:
 - `rerun`: the same shell step run more than once with no failure in between;
 - `retry`: a shell step that failed and was run again.
 
-A repeat seen in runs of the skill in at least FIX_MIN_SESSIONS sessions becomes a line in
+A repeat seen in at least FIX_MIN_SESSIONS runs of the skill (separate requests, in one
+session or several) becomes a line in
 the skill's "Avoid repeats" section. Each line carries its cost: extra calls, the bytes
 they returned and the tokens and dollars that comes to. See docs/suggest.md.
 """
@@ -245,7 +246,7 @@ def find_fixes(rings: list[Ring], min_sessions: int = FIX_MIN_SESSIONS) -> list[
     for skill in by_skill.values():
         findings = []
         for agg in skill["found"].values():
-            if len(agg["sessions"]) < min_sessions:
+            if agg["runs"] < min_sessions:  # separate requests, in one session or several
                 continue
             findings.append(
                 {
@@ -333,8 +334,16 @@ def with_fixes(text: str, new_lines: list[str]) -> str:
     return "\n".join(lines + block + tail) + "\n"
 
 
+def _project_of(path: Path) -> Path | None:
+    """The folder a skill belongs to: `<project>/.cursor/skills/<name>/SKILL.md` -> `<project>`."""
+    if path.parent.parent.name != "skills":
+        return None
+    base = path.parents[2]
+    return base.parent if base.name.startswith(".") else base
+
+
 def patch_root(path: Path, cwd: str) -> Path:
-    for root in (Path(cwd) if cwd else None, Path.home()):
+    for root in (_project_of(path), Path(cwd) if cwd else None, Path.home()):
         if root is None:
             continue
         try:

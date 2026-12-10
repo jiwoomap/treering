@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.2.1
+
+- The Marketplace and Open VSX pages now describe the Suggestions view, with its animation. No code changes.
+
 ## 0.2.0
 
 - **New Suggestions view in the sidebar, and it comes to you.** When the editor starts and every time an agent stops, the sidebar looks for suggestions in the background and shows anything new: a notification (with Show and Dismiss), a `new` mark on the card and a badge on the view. Nobody has to run a command. It all runs in the editor, so nothing reaches the agent's context and it costs no tokens.

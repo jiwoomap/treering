@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing: AI Agent Cost Monitor",
   "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar, with suggested fixes for the skills that waste the most. Flags risky actions; tamper-evident log on your machine.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",

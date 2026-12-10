@@ -295,8 +295,8 @@ def _day(ts: str) -> str:
 
 def _target(name: str, cwds: list[str]) -> tuple[str, str]:
     if len(cwds) == 1 and cwds[0]:
-        return "project", str(Path(cwds[0]) / ".claude" / "skills" / name / "SKILL.md")
-    return "user", str(Path("~/.claude/skills") / name / "SKILL.md")
+        return "project", (Path(cwds[0]) / ".claude" / "skills" / name / "SKILL.md").as_posix()
+    return "user", f"~/.claude/skills/{name}/SKILL.md"
 
 
 def render_skill(suggestion: dict[str, Any]) -> str:

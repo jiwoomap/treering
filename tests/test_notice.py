@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -111,6 +112,11 @@ def test_statusline_survives_a_broken_own_command(log):
     assert notice.statusline(log, "exit 3", "", colour=False).startswith("💡 ")
 
 
+def _log_arg(p):
+    """`init` writes forward slashes on Windows."""
+    return str(p.log_path).replace("\\", "/") if os.name == "nt" else str(p.log_path)
+
+
 def _plan(tmp_path, **kw):
     home, cwd = tmp_path / "home", tmp_path / "proj"
     home.mkdir(exist_ok=True)
@@ -129,26 +135,35 @@ def test_init_wraps_the_existing_statusline_and_remove_restores_it(tmp_path):
     assert any(line.startswith("notice") for line in lines)
     settings = json.loads(path.read_text())
     stop = [h["command"] for g in settings["hooks"]["Stop"] for h in g["hooks"]]
-    assert [shlex.split(c) for c in stop] == [[*FAKE, "notice", "--log", str(p.log_path)]]
+    assert [shlex.split(c) for c in stop] == [[*FAKE, "notice", "--log", _log_arg(p)]]
     line = settings["statusLine"]
     assert line["padding"] == 0
-    assert shlex.split(line["command"]) == [
-        *FAKE,
-        "statusline",
-        "--log",
-        str(p.log_path),
-        "--wrap",
-        "~/.claude/my status.sh",
-    ]
+    assert "statusline" in line["command"] and "my status.sh" in line["command"]
+    assert json.loads(path.with_name(path.name + ".treering-statusline").read_text()) == mine
+    if os.name != "nt":  # Windows quotes it for PowerShell
+        _posix_wrap(line["command"], p)
 
     init.run(p, ["claude"])  # again: no second notice, no wrapping of our own line
     settings = json.loads(path.read_text())
     assert len(settings["hooks"]["Stop"]) == 1
-    assert shlex.split(settings["statusLine"]["command"])[-1] == "~/.claude/my status.sh"
+    assert settings["statusLine"]["command"].count("statusline") == 1
+    assert "my status.sh" in settings["statusLine"]["command"]
 
     init.run(p, ["claude"], remove=True)
     settings = json.loads(path.read_text())
     assert settings == {"statusLine": mine}
+    assert not path.with_name(path.name + ".treering-statusline").exists()
+
+
+def _posix_wrap(command, p):
+    assert shlex.split(command) == [
+        *FAKE,
+        "statusline",
+        "--log",
+        _log_arg(p),
+        "--wrap",
+        "~/.claude/my status.sh",
+    ]
 
 
 def test_init_without_a_statusline_and_with_os_notify(tmp_path):
@@ -159,7 +174,7 @@ def test_init_without_a_statusline_and_with_os_notify(tmp_path):
         *FAKE,
         "statusline",
         "--log",
-        str(p.log_path),
+        _log_arg(p),
     ]
     stop = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
     assert shlex.split(stop)[-1] == "--os"

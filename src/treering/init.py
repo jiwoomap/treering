@@ -247,10 +247,26 @@ def _wrapped(command: str) -> str | None:
     return None
 
 
-def _restore_statusline(settings: dict[str, Any]) -> bool:
+def _kept_statusline(settings_path: Path) -> Path:
+    """The person's own status line, kept as it was so `--remove` can put it back on any
+    platform (a Windows command line does not split back reliably)."""
+    return settings_path.with_name(settings_path.name + ".treering-statusline")
+
+
+def _restore_statusline(settings: dict[str, Any], settings_path: Path) -> bool:
     line = settings.get("statusLine")
     if not isinstance(line, dict) or not _OUR_STATUSLINE.search(str(line.get("command", ""))):
         return False
+    kept = _kept_statusline(settings_path)
+    if kept.is_file():
+        try:
+            mine = json.loads(kept.read_text(encoding="utf-8"))
+        except ValueError:
+            mine = None
+        kept.unlink()
+        if isinstance(mine, dict) and mine.get("command"):
+            settings["statusLine"] = mine
+            return True
     own = _wrapped(str(line["command"]))
     if own:
         settings["statusLine"] = {**line, "command": own}
@@ -281,10 +297,16 @@ def install_claude_extras(path: Path, plan: Plan) -> list[str]:
             lines.append("          and as a system notification")
     if plan.statusline:
         line = settings.get("statusLine")
+        kept = _kept_statusline(path)
         if isinstance(line, dict) and _OUR_STATUSLINE.search(str(line.get("command", ""))):
-            own = _wrapped(str(line["command"]))
+            try:
+                mine = json.loads(kept.read_text(encoding="utf-8")) if kept.is_file() else {}
+            except ValueError:
+                mine = {}
+            own = str(mine.get("command") or "") or _wrapped(str(line["command"]))
         elif isinstance(line, dict) and line.get("command"):
             own = str(line["command"])
+            kept.write_text(json.dumps(line, indent=2) + "\n", encoding="utf-8")
         else:
             own, line = None, {"type": "command"}
         argv = [*base, "statusline", *log, *(["--wrap", own] if own else [])]
@@ -301,7 +323,7 @@ def remove_claude(path: Path) -> bool:
         return False
     settings = _read_settings(path)
     stripped = _strip_ours(settings)
-    restored = _restore_statusline(settings)
+    restored = _restore_statusline(settings, path)
     if not (stripped or restored):
         return False
     _write_json(path, settings)

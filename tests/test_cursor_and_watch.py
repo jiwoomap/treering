@@ -303,7 +303,7 @@ def test_grok_build_reads_are_measured_on_the_file(tmp_path):
     """Grok Build hands the hook a short note, not the text it read: measure the file."""
     log_path = tmp_path / "rings.jsonl"
     doc = tmp_path / "CHANGELOG.md"
-    doc.write_text("".join(f"line {n}\n" for n in range(1, 1001)))
+    doc.write_bytes("".join(f"line {n}\n" for n in range(1, 1001)).encode())
     whole = cursor_event("Read", {"file_path": str(doc)}, "postToolUse") | {"tool_output": "ok"}
     part = cursor_event("Read", {"path": "CHANGELOG.md", "offset": 3, "limit": 2}, "postToolUse")
     part = part | {"tool_output": "ok", "cwd": str(tmp_path)}

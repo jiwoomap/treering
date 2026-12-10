@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -98,7 +99,7 @@ def test_sequence_in_three_sessions_becomes_one_skill(tmp_path):
     assert only["steps"] == ["uv run pytest -q", "ruff check", "git commit -am <msg>"]
     assert only["name"] == "pytest-ruff-git-commit"
     assert only["scope"] == "project"
-    assert only["target"] == f"{CWD}/.claude/skills/pytest-ruff-git-commit/SKILL.md"
+    assert Path(only["target"]) == Path(CWD) / ".claude/skills/pytest-ruff-git-commit/SKILL.md"
     ev = only["evidence"]
     assert ev["session_count"] == 3 and ev["occurrences"] == 3 and ev["succeeded"] == 3
     assert [s["run"] for s in ev["sessions"]] == ["s1", "s2", "s3"]
@@ -191,7 +192,7 @@ def test_kept_skill_is_not_suggested_again_and_a_changed_habit_is_an_update(
     (new,) = suggest(RingLog(log_path).rings(), days=0)["suggestions"]
     assert new["status"] == "new"
     path = accept(new)
-    assert str(path) == f"{cwd}/.claude/skills/build-deploy/SKILL.md"
+    assert path == Path(cwd) / ".claude/skills/build-deploy/SKILL.md"
 
     # Later sessions see the skill (v1) and still run the same steps: nothing to suggest.
     _session(log_path, "s4", cwd, first)
@@ -367,7 +368,7 @@ def test_checks_run_again_and_again_suggest_a_stop_hook_and_a_rule(tmp_path, mon
     ev = hook["evidence"]
     assert ev["steps"] == ["uv run ruff check .", "uv run pytest -q"]
     assert ev["sessions"] == 3 and ev["runs"] == 15
-    assert hook["target"] == f"{cwd}/.claude/hooks/treering-checks.sh"
+    assert Path(hook["target"]) == Path(cwd) / ".claude/hooks/treering-checks.sh"
     assert "run 'uv run pytest -q'" in hook["draft"]
     assert '"Stop"' in hook["settings"] and "treering-checks.sh" in hook["settings"]
     assert "Do not run them yourself" in hook["rule_diff"]
@@ -416,6 +417,7 @@ def _run_hook_script(script, repo):
     )
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the hook script is bash")
 def test_stop_hook_is_silent_on_pass_short_on_failure_and_skips_an_unchanged_tree(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

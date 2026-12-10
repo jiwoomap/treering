@@ -25,6 +25,9 @@ HOME_SECRETS = (
     ".aws/credentials",
     ".config/gcloud",
     ".config/gh/hosts.yml",
+    "AppData/Roaming/gcloud",
+    "AppData/Roaming/GitHub CLI/hosts.yml",
+    "_netrc",
     ".databrickscfg",
     ".docker/config.json",
     ".git-credentials",
@@ -110,7 +113,8 @@ class Verdict:
 
 def _norm(raw: str, cwd: str | None, home: str) -> str:
     s = raw.strip()
-    if _DRIVE.match(home):
+    windows = bool(_DRIVE.match(home))
+    if windows:
         s = s.replace("\\", "/")
     for var in HOME_VARIABLES:
         if s.startswith(var):
@@ -119,7 +123,12 @@ def _norm(raw: str, cwd: str | None, home: str) -> str:
         s = home + s[1:]
     if not _is_absolute(s) and cwd:
         s = posixpath.join(cwd, s)
-    return posixpath.normpath(s)
+    return _fold(posixpath.normpath(s), windows)
+
+
+def _fold(path: str, windows: bool) -> str:
+    """Windows paths ignore case, so they are compared in lower case."""
+    return path.lower() if windows else path
 
 
 def _is_absolute(path: str) -> bool:
@@ -165,7 +174,8 @@ def _shell_changes(call: Call, test: Callable[[str], bool]) -> bool:
 
 
 def _is_home_secret(path: str, home: str) -> bool:
-    return any(_under(path, posixpath.join(home, rel)) for rel in HOME_SECRETS)
+    windows = bool(_DRIVE.match(home))
+    return any(_under(path, _fold(posixpath.join(home, rel), windows)) for rel in HOME_SECRETS)
 
 
 def _outside_workspace(call: Call) -> bool:
@@ -183,7 +193,8 @@ def _outside_workspace(call: Call) -> bool:
     allowed = (call.cwd, *TMP_ROOTS, posixpath.join(call.home, ".claude"))
     for variable in TEMP_VARIABLES:
         if os.environ.get(variable):
-            allowed += (posixpath.normpath(_forward_slashes(os.environ[variable])),)
+            root = posixpath.normpath(_forward_slashes(os.environ[variable]))
+            allowed += (_fold(root, bool(_DRIVE.match(call.home))),)
     return any(_is_absolute(p) and not any(_under(p, root) for root in allowed) for p in paths)
 
 
@@ -318,7 +329,9 @@ def classify(
     protected: Iterable[str] = (),
 ) -> Call:
     home = posixpath.normpath(_forward_slashes(home or os.path.expanduser("~")))
-    cwd = posixpath.normpath(_forward_slashes(cwd)) if cwd else None
+    windows = bool(_DRIVE.match(home))
+    home = _fold(home, windows)
+    cwd = _fold(posixpath.normpath(_forward_slashes(cwd)), windows) if cwd else None
     fields = tool_input if isinstance(tool_input, dict) else {}
     name = tool.lower()
     command, raw_paths = "", []

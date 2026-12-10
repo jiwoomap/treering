@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import locale
+import os
 import shutil
 import subprocess
 import sys
@@ -1182,6 +1183,14 @@ def _item_file_path(item: RowItem) -> str:
 
 def _open_file(path: str) -> None:
     if not path or not Path(path).exists():
+        return
+    if sys.platform == "win32" and not (
+        shutil.which("grok-build") or shutil.which("cursor") or shutil.which("code")
+    ):
+        try:
+            os.startfile(path)  # type: ignore[attr-defined]  # Windows only
+        except OSError:
+            pass
         return
     opener = (
         shutil.which("grok-build")

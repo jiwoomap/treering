@@ -84,7 +84,30 @@ def _verify(args: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
+def use_utf8_streams(windows: bool | None = None) -> None:
+    """Read and write UTF-8 on Windows, whatever the console code page says.
+
+    Agents and the sidebar talk to treering through pipes, and on Windows a pipe defaults
+    to the ANSI code page (cp949 on Korean Windows, cp1252 elsewhere). The hook events
+    and the JSON the sidebar reads are UTF-8, and the reports print symbols such as ⚠.
+    """
+    if not (sys.platform == "win32" if windows is None else windows):
+        return
+    for stream, encoding, errors in (
+        (sys.stdin, "utf-8-sig", "strict"),
+        (sys.stdout, "utf-8", "replace"),
+        (sys.stderr, "utf-8", "replace"),
+    ):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding=encoding, errors=errors)
+            except (ValueError, OSError):
+                continue
+
+
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_streams()
     parser = argparse.ArgumentParser(prog="treering")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -380,8 +403,12 @@ def _ui(args: argparse.Namespace) -> int:
 
         run(path)
     except ImportError:
-        print("treering ui needs curses; use `treering watch` on this platform", file=sys.stderr)
-        return 1
+        print(
+            "treering ui needs curses (on Windows: pip install windows-curses);"
+            " showing `treering watch` instead",
+            file=sys.stderr,
+        )
+        return _watch(argparse.Namespace(path=args.path, flagged=False, last=10))
     except KeyboardInterrupt:
         pass
     return 0

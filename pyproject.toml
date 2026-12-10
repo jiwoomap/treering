@@ -29,6 +29,7 @@ classifiers = [
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
+    "windows-curses>=2.3; sys_platform == 'win32'",
 ]
 
 [project.urls]

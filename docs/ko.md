@@ -19,7 +19,7 @@ description: Claude Code, Grok Build, opencode의 모든 도구 호출·요청·
 
 ## 1분 만에 시작하기
 
-macOS, Linux, Windows에서 동작합니다.
+macOS, Linux, Windows에서 동작합니다. Windows에서는 `treering init`으로 연결하세요.
 
 ```sh
 uv tool install treering

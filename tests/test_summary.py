@@ -234,3 +234,20 @@ def test_files_outside_the_project_sort_last(tmp_path):
         ("src/a.py", False),
         ("/tmp/scratch/a.json", True),
     ]
+
+
+def test_session_span_adds_dates_when_not_today_or_across_midnight():
+    from datetime import datetime, timedelta
+
+    from treering.summary import session_span
+
+    now = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    today = session_span(now.isoformat(), (now + timedelta(minutes=5)).isoformat())
+    assert today == "12:00-12:05"
+    old = now - timedelta(days=3)
+    assert session_span(old.isoformat(), old.isoformat()) == f"{old.month}/{old.day} 12:00-12:00"
+    late = now.replace(hour=23, minute=40) - timedelta(days=1)
+    early = now.replace(hour=0, minute=20)
+    assert session_span(late.isoformat(), early.isoformat(), "–") == (
+        f"{late.month}/{late.day} 23:40–{early.month}/{early.day} 00:20"
+    )

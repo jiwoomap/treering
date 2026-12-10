@@ -16,6 +16,7 @@ from treering.summary import (
     _minutes,
     _result_key,
     agent_of,
+    session_span,
     summarize,
     with_stored_requests,
 )
@@ -439,7 +440,7 @@ def render_insights(
     if ver_block:
         blocks.append(ver_block)
     for session in sessions:
-        span = f"{_clock(session['start'])}-{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"])
         spent = f" · {session['cost_text']}" if session.get("cost_text") else ""
         mix = " · ".join(f"{k} {session['pct'][k]}%" for k in PHASES if session["phases"][k])
         mix_part = f" · {mix}" if mix else ""

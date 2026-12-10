@@ -2,6 +2,11 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.1.2
+
+- **Session times show the date when it isn't today.** Sessions from another day read `12/9 14:02–14:20`, and a session that runs past midnight shows both dates (`12/9 23:40–12/10 00:20`), so yesterday's late sessions no longer look like today's. Today's sessions still show only the time.
+- Applies to the Graph, Insights and Files headers, the model-run hover, `treering ui`, and the `summary`, `graph` and `insights` CLI output.
+
 ## 0.1.1
 
 - **Files now shows Claude Code sessions.** Claude Code often reads and edits through Bash (`cat`, `sed -n`, `sed -i`, `>`, `tee`) instead of the Read and Edit tools, so those sessions showed "no files". Files plainly named in shell commands are now counted and marked with a grey `sh` pill; the hover says they are a best guess.

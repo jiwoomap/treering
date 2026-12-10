@@ -30,6 +30,16 @@ description: TreeRing roadmap - LLM adapters, HTTP/MCP proxy mode, audit budget 
 - [ ] Web viewer
 - [ ] Templates: email assistant, code reviewer, research bot
 
+## Suggestions
+
+See [Suggestions (design)](suggest.md).
+
+- [x] Phase 1: `treering suggest` drafts a `SKILL.md` from shell command sequences repeated across sessions
+- [ ] Phase 2: context from files read again and again; Suggestions tab in the sidebar
+- [ ] Phase 3: `CLAUDE.md` rules from rework and repeated failures
+- [ ] Phase 4: `PostToolUse` hooks and permission allow/deny snippets
+- [ ] Phase 5: cheaper model for light requests, with the estimated saving
+
 ## Later — pushing the tree-ring analogy
 
 - [ ] **Heartwood / sapwood** — seal old logs into an immutable archive; keep recent ones hot

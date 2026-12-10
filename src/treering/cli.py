@@ -23,7 +23,7 @@ from treering.timeline import render_jsonl, render_runs, render_timeline
 KEYGEN_HINT = "keep it somewhere the agent cannot read; you need it for 'treering verify --key'"
 
 
-LOG_READERS = ("log", "verify", "anchor", "report", "summary", "graph", "insights")
+LOG_READERS = ("log", "verify", "anchor", "report", "summary", "graph", "insights", "suggest")
 
 
 def _keygen(log_path: str) -> int:
@@ -182,6 +182,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     ins.add_argument("--oldest-first", action="store_true", help="oldest at the top")
 
+    sg = sub.add_parser("suggest", help="skills drafted from command sequences that repeat")
+    sg.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
+    sg.add_argument("--days", type=int, default=30, help="look back this far (0: the whole log)")
+    sg.add_argument("--min-sessions", type=int, default=3, help="sessions a sequence must be in")
+    sg.add_argument("--limit", type=int, default=5, help="suggestions to show (0: all)")
+    sg.add_argument("--json", action="store_true", help="machine-readable output")
+    sg.add_argument("--show", metavar="ID", help="print the draft file of one suggestion")
+    sg.add_argument("--accept", metavar="ID", help="write the draft of one suggestion")
+    sg.add_argument("--to", help="with --accept: skills folder to write into")
+
     sl = sub.add_parser("seal", help="turn sealing on with a passphrase; a person must run it")
     sl.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
 
@@ -305,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
                 colour = sys.stdout.isatty()
                 print(render_insights(*scope, colour, not args.oldest_first))
             return 0
+        if args.cmd == "suggest":
+            return _suggest(args)
         if args.cmd == "report":
             from treering.report import render_report
 
@@ -319,6 +331,34 @@ def main(argv: list[str] | None = None) -> int:
     if args.log and not key_file_for(args.log).exists():
         _keygen(args.log)
     demo(log_path=args.log)
+    return 0
+
+
+def _suggest(args: argparse.Namespace) -> int:
+    from treering.suggest import accept, find_suggestion, render_suggestions, suggest
+
+    if args.to and not args.accept:
+        print("treering suggest: --to goes with --accept", file=sys.stderr)
+        return 2
+    picking = args.show or args.accept
+    limit = 0 if picking else args.limit
+    data = suggest(RingLog(args.path).rings(), args.days, args.min_sessions, limit)
+    if not picking:
+        print(json.dumps(data, indent=2) if args.json else render_suggestions(data))
+        return 0
+    found = find_suggestion(data, picking)
+    if found is None:
+        print(f"treering suggest: no single suggestion matches '{picking}'", file=sys.stderr)
+        return 1
+    if args.show:
+        print(json.dumps(found, indent=2) if args.json else found["draft"], end="")
+        return 0
+    try:
+        path = accept(found, args.to)
+    except FileExistsError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    print(f"wrote {path}")
     return 0
 
 

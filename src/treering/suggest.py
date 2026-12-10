@@ -1,0 +1,427 @@
+"""`treering suggest`: turn patterns that repeat across sessions into drafts a person can accept.
+
+Phase 1 covers one kind of suggestion: a sequence of shell commands that the agent runs
+in the same order in several sessions becomes a draft SKILL.md. See docs/suggest.md for
+the detection rules, the thresholds and the later phases.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import posixpath
+import re
+from collections import defaultdict, deque
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from treering.policy import SHELL_TOOLS
+from treering.ringlog import Ring
+from treering.summary import _result_key, agent_of
+
+MIN_SESSIONS = 3
+MIN_STEPS = 2
+MAX_STEPS = 8
+DEFAULT_DAYS = 30
+DEFAULT_LIMIT = 5
+PROMPT_WIDTH = 80
+PROMPTS_SHOWN = 3
+SESSIONS_SHOWN = 5
+
+# Commands that only look around or set up the shell: they say nothing about a workflow.
+NOISE = frozenset(
+    {
+        "ls", "pwd", "cd", "cat", "echo", "printf", "head", "tail", "less", "more", "grep",
+        "rg", "find", "fd", "which", "type", "wc", "tree", "true", "false", "sleep", "clear",
+        "date", "env", "printenv", "file", "stat", "du", "df", "bat", "nl", "sed", "awk",
+        "sort", "uniq", "whoami", "hostname", "open", "export", "unset", "set", "source",
+        ".", "mkdir", "touch", "break", "continue", "done", "do", "then", "fi", "else",
+        "esac", "exit", "wait",
+    }
+)  # fmt: skip
+NOISE_GIT = frozenset({"status", "diff", "log", "show", "branch", "rev-parse", "remote"})
+# A call that loops or branches is a one-off script, not a step to repeat as written.
+CONTROL = frozenset({"for", "while", "until", "if", "case", "select", "function"})
+# Pipe stages that only trim or filter what a person reads.
+FILTERS = frozenset(
+    {"head", "tail", "grep", "rg", "cut", "sort", "uniq", "wc", "sed", "awk", "tr", "less", "jq"}
+)
+RUNNERS = (
+    ("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("pnpm", "exec"), ("npm", "run"),
+    ("pnpm",), ("yarn",), ("npx",), ("bunx",), ("python", "-m"), ("python3", "-m"),
+)  # fmt: skip
+TWO_WORD_TOOLS = frozenset(
+    {"git", "gh", "docker", "kubectl", "cargo", "go", "make", "npm", "terraform", "helm"}
+)
+SHELL_SUMMARY_LIMIT = 200  # hook.SUMMARY_LIMIT: the hook stores commands cut to this length
+
+_MESSAGE = re.compile(r"""(\s(?:-[A-Za-z]*m|--message|--title|--body))\s+("[^"]*"|'[^']*')""")
+_REDIRECT = re.compile(r"\s*(?:2>&1|[12]?>\s*/dev/null)")
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_HEX = re.compile(r"\b[0-9a-f]{12,64}\b")
+_SLUG_BAD = re.compile(r"[^a-z0-9-]+")
+
+
+def _split_top(command: str, chain: bool) -> list[str]:
+    """Split outside quotes: on `&&` and `;` when chain, else on single `|` (not `||`)."""
+    parts: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif chain and (command.startswith("&&", i) or ch == ";"):
+            parts.append("".join(buf))
+            buf = []
+            i += 2 if ch == "&" else 1
+            continue
+        elif not chain and ch == "|":
+            if command.startswith("||", i):
+                buf.append("||")
+                i += 2
+                continue
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def split_chain(command: str) -> list[str]:
+    """Split `a && b ; c` into its parts, leaving quoted text and `||` alone."""
+    return _split_top(command, chain=True)
+
+
+def _head(words: list[str]) -> str:
+    return posixpath.basename(words[0]) if words else ""
+
+
+def normalize(command: str) -> str:
+    """One step as it is matched across sessions: placeholders where runs naturally differ."""
+    stages = _split_top(" ".join(command.split()), chain=False)
+    while len(stages) > 1 and _head(stages[-1].split()) in FILTERS:
+        stages.pop()
+    step = " | ".join(stages)
+    step = " ".join(_REDIRECT.sub("", step).split())
+    step = _MESSAGE.sub(r"\1 <msg>", step)
+    return _HEX.sub("<id>", step)
+
+
+def is_noise(step: str) -> bool:
+    words = step.split()
+    while words and _ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    if not words:
+        return True  # only variable assignments
+    head = _head(words)
+    if head in NOISE:
+        return True
+    return head == "git" and len(words) > 1 and words[1] in NOISE_GIT
+
+
+def steps_of(command: str) -> list[str]:
+    """The workflow steps in one shell call; empty for heredocs, scripts and pure look-arounds."""
+    if "\n" in command.strip() or "<<" in command:
+        return []
+    parts = split_chain(command)
+    if any(_head(p.split()) in CONTROL for p in parts):
+        return []
+    if len(command) >= SHELL_SUMMARY_LIMIT and parts:
+        parts = parts[:-1]  # the stored command was cut: its last part is not whole
+    return [s for s in (normalize(p) for p in parts) if not is_noise(s)]
+
+
+def _tool_words(step: str) -> list[str]:
+    words = step.split()
+    for runner in RUNNERS:
+        if tuple(words[: len(runner)]) == runner and len(words) > len(runner):
+            words = words[len(runner) :]
+            break
+    while words and words[0].startswith("-"):
+        words = words[1:]  # runner flags such as `uv run --no-sync`
+    return words
+
+
+def skill_name(steps: list[str]) -> str:
+    heads: list[str] = []
+    for step in steps:
+        words = _tool_words(step)
+        if not words:
+            continue
+        tool = _head(words)
+        sub = words[1] if len(words) > 1 and not words[1].startswith("-") else ""
+        if tool in TWO_WORD_TOOLS and sub:
+            # `git add`, `git commit` -> git-add-commit
+            same_tool = any(h == tool or h.startswith(f"{tool}-") for h in heads)
+            part = sub if same_tool else f"{tool}-{sub}"
+        else:
+            part = tool
+        if part not in heads:
+            heads.append(part)
+    slug = _SLUG_BAD.sub("-", "-".join(heads[:3]).lower()).strip("-")
+    return slug[:48].rstrip("-") or "repeated-steps"
+
+
+def _suggestion_id(steps: list[str]) -> str:
+    return "skill-" + hashlib.sha1("\n".join(steps).encode()).hexdigest()[:8]
+
+
+def _session_steps(rings: list[Ring]) -> dict[str | None, dict[str, Any]]:
+    """Per session, the ordered workflow steps with whether their call failed."""
+    results: dict[tuple[Any, ...], deque[Ring]] = defaultdict(deque)
+    for ring in rings:
+        if ring.action.startswith("result:"):
+            results[_result_key(ring)].append(ring)
+
+    sessions: dict[str | None, dict[str, Any]] = {}
+    for ring in rings:
+        session = sessions.setdefault(
+            ring.run_id,
+            {"run": ring.run_id, "agent": agent_of(ring), "start": ring.ts, "steps": []},
+        )
+        session["end"] = ring.ts
+        if ring.action == "prompt":
+            session["_prompt"] = str(ring.payload.get("summary") or "")
+            continue
+        if not ring.action.startswith("tool:"):
+            continue
+        if ring.action.removeprefix("tool:").lower() not in SHELL_TOOLS:
+            continue
+        pending = results.get(_result_key(ring))
+        result = pending.popleft() if pending else None
+        failed = ring.payload.get("decision") == "deny" or (
+            result is not None and result.payload.get("ok") is False
+        )
+        for step in steps_of(str(ring.payload.get("summary") or "")):
+            steps = session["steps"]
+            if steps and steps[-1]["step"] == step:
+                # A retry of the same step: keep one, remember the latest outcome.
+                steps[-1]["failed"] = failed
+                continue
+            steps.append(
+                {
+                    "step": step,
+                    "failed": failed,
+                    "ts": ring.ts,
+                    "cwd": str(ring.payload.get("cwd") or ""),
+                    "prompt": session.get("_prompt", ""),
+                }
+            )
+    return sessions
+
+
+def _windows(steps: list[dict[str, Any]]):
+    n = len(steps)
+    for length in range(MIN_STEPS, MAX_STEPS + 1):
+        for start in range(0, n - length + 1):
+            window = steps[start : start + length]
+            key = tuple(s["step"] for s in window)
+            if len(set(key)) >= MIN_STEPS:
+                yield key, window
+
+
+def find_sequences(
+    rings: list[Ring], min_sessions: int = MIN_SESSIONS
+) -> tuple[list[dict[str, Any]], int]:
+    """Repeated step sequences and the number of sessions looked at."""
+    sessions = _session_steps(rings)
+    found: dict[tuple[str, ...], dict[str, Any]] = {}
+    for session in sessions.values():
+        seen_here: set[tuple[str, ...]] = set()
+        for key, window in _windows(session["steps"]):
+            entry = found.setdefault(
+                key, {"steps": list(key), "sessions": {}, "occurrences": 0, "succeeded": 0}
+            )
+            entry["occurrences"] += 1
+            if not any(s["failed"] for s in window):
+                entry["succeeded"] += 1
+            if key in seen_here:
+                continue
+            seen_here.add(key)
+            entry["sessions"][session["run"]] = {
+                "run": session["run"],
+                "agent": session["agent"],
+                "start": window[0]["ts"],
+                "cwd": window[0]["cwd"],
+                "prompt": window[0]["prompt"],
+            }
+
+    candidates = [
+        e for e in found.values() if len(e["sessions"]) >= min_sessions and e["succeeded"] > 0
+    ]
+    candidates.sort(
+        key=lambda e: (len(e["sessions"]) * len(e["steps"]), e["occurrences"], len(e["steps"])),
+        reverse=True,
+    )
+    kept: list[dict[str, Any]] = []
+    for cand in candidates:
+        runs = set(cand["sessions"])
+        steps = set(cand["steps"])
+        # The same habit seen through a shorter or shifted window: the kept one covers it.
+        if any(set(k["sessions"]) >= runs and steps & set(k["steps"]) for k in kept):
+            continue
+        kept.append(cand)
+    return kept, len(sessions)
+
+
+def _day(ts: str) -> str:
+    try:
+        return datetime.fromisoformat(ts).astimezone().strftime("%Y-%m-%d")
+    except ValueError:
+        return ts[:10]
+
+
+def _target(name: str, cwds: list[str]) -> tuple[str, str]:
+    if len(cwds) == 1 and cwds[0]:
+        return "project", str(Path(cwds[0]) / ".claude" / "skills" / name / "SKILL.md")
+    return "user", str(Path("~/.claude/skills") / name / "SKILL.md")
+
+
+def render_skill(suggestion: dict[str, Any]) -> str:
+    name = suggestion["name"]
+    steps = suggestion["steps"]
+    ev = suggestion["evidence"]
+    order = ", then ".join(f"`{s}`" for s in steps)
+    lines = [
+        "---",
+        f"name: {name}",
+        f"description: Run {order}. TreeRing saw this sequence in {ev['session_count']} "
+        "sessions; edit this line to say when to use it.",
+        "---",
+        "",
+        f"# {name}",
+        "",
+        f"An agent ran these steps in this order in {ev['session_count']} sessions "
+        f"between {ev['first']} and {ev['last']}.",
+        "",
+    ]
+    lines += [f"{i}. `{step}`" for i, step in enumerate(steps, 1)]
+    lines += [
+        "",
+        "Run them in order from the project root. Stop at the first step that fails and "
+        "report its output instead of going on.",
+    ]
+    if any("<msg>" in s or "<id>" in s for s in steps):
+        lines += ["", "Replace `<msg>` and `<id>` with the values for this run."]
+    if ev["prompts"]:
+        lines += ["", "Asked for when the request was like:", ""]
+        lines += [f"- {p}" for p in ev["prompts"]]
+    lines += [
+        "",
+        f"<!-- treering suggest {suggestion['id']}: {ev['session_count']} sessions, "
+        f"{ev['occurrences']} runs, {ev['succeeded']} without a failed step -->",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def suggest(
+    rings: list[Ring],
+    days: int = DEFAULT_DAYS,
+    min_sessions: int = MIN_SESSIONS,
+    limit: int = DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
+    rings = [r for r in rings if r.ts >= cutoff]
+    sequences, session_total = find_sequences(rings, min_sessions)
+    out: list[dict[str, Any]] = []
+    names: list[str] = []
+    for seq in sequences[: limit or None]:
+        runs = sorted(seq["sessions"].values(), key=lambda s: s["start"])
+        cwds = sorted({s["cwd"] for s in runs})
+        prompts: list[str] = []
+        for s in reversed(runs):
+            text = " ".join(s["prompt"].split())[:PROMPT_WIDTH]
+            if text and text not in prompts:
+                prompts.append(text)
+        name = skill_name(seq["steps"])
+        if name in names:
+            name = f"{name}-{sum(n.startswith(name) for n in names) + 1}"
+        names.append(name)
+        scope, target = _target(name, cwds)
+        suggestion = {
+            "id": _suggestion_id(seq["steps"]),
+            "kind": "skill",
+            "name": name,
+            "steps": seq["steps"],
+            "scope": scope,
+            "target": target,
+            "evidence": {
+                "session_count": len(runs),
+                "occurrences": seq["occurrences"],
+                "succeeded": seq["succeeded"],
+                "first": _day(runs[0]["start"]),
+                "last": _day(runs[-1]["start"]),
+                "cwds": cwds,
+                "sessions": runs,
+                "prompts": prompts[:PROMPTS_SHOWN],
+            },
+        }
+        suggestion["draft"] = render_skill(suggestion)
+        out.append(suggestion)
+    return {
+        "days": days,
+        "min_sessions": min_sessions,
+        "sessions": session_total,
+        "suggestions": out,
+    }
+
+
+def render_suggestions(data: dict[str, Any]) -> str:
+    found = data["suggestions"]
+    span = f"last {data['days']} days" if data["days"] else "whole log"
+    head = (
+        f"treering suggest: {len(found)} suggestion{'s' if len(found) != 1 else ''} "
+        f"from {data['sessions']} sessions ({span})"
+    )
+    if not found:
+        return (
+            f"{head}\n\nNo command sequence repeats in {data['min_sessions']} or more sessions yet."
+        )
+    lines = [head]
+    for s in found:
+        ev = s["evidence"]
+        lines += [
+            "",
+            f"[{s['id']}] skill '{s['name']}'  {ev['session_count']} sessions, "
+            f"{ev['occurrences']} runs, {ev['succeeded']} ok",
+        ]
+        lines += [f"  {i}. {step}" for i, step in enumerate(s["steps"], 1)]
+        shown = ev["sessions"][-SESSIONS_SHOWN:]
+        more = len(ev["sessions"]) - len(shown)
+        seen = ", ".join(f"{str(x['run'] or '?')[:8]} ({_day(x['start'])})" for x in shown)
+        lines.append(f"  seen in: {seen}{f' +{more} more' if more else ''}")
+        for p in ev["prompts"]:
+            lines.append(f"  asked:   {p}")
+        lines.append(f"  writes:  {s['target']}")
+        lines.append(
+            f"  see it:  treering suggest --show {s['id']}   "
+            f"keep it: treering suggest --accept {s['id']}"
+        )
+    return "\n".join(lines)
+
+
+def find_suggestion(data: dict[str, Any], suggestion_id: str) -> dict[str, Any] | None:
+    matches = [s for s in data["suggestions"] if s["id"].startswith(suggestion_id)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
+    """Write the draft. Refuses to overwrite a file that is already there."""
+    if to:
+        path = Path(to).expanduser() / suggestion["name"] / "SKILL.md"
+    else:
+        path = Path(suggestion["target"]).expanduser()
+    if path.exists():
+        raise FileExistsError(f"{path} already exists; not overwriting it")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(suggestion["draft"], encoding="utf-8")
+    return path

@@ -32,14 +32,16 @@ description: TreeRing roadmap - LLM adapters, HTTP/MCP proxy mode, audit budget 
 
 ## Suggestions
 
-See [Suggestions (design)](suggest.md).
+See [Suggestions](suggest.md).
 
-- [x] Phase 1: `treering suggest` drafts a `SKILL.md` from shell command sequences repeated across sessions
-- [x] Kept skills are recognized: unchanged ones are not suggested again, changed habits update the same file (`v1 -> v2`), hand-edited files get a diff instead
-- [ ] Phase 2: context from files read again and again; Suggestions tab in the sidebar
-- [ ] Phase 3: `CLAUDE.md` rules from rework and repeated failures
-- [ ] Phase 4: `PostToolUse` hooks and permission allow/deny snippets
-- [ ] Phase 5: cheaper model for light requests, with the estimated saving
+- [x] Skill fixes: costly repeats in runs of a skill (file read again, step run again, step rerun after a failure), each with its cost, as a diff to the skill (0.1.3)
+- [x] Check hooks: a Stop hook that runs tests and linters once and speaks only on failure, plus a `CLAUDE.md` rule, where the agent kept running them itself (0.1.3)
+- [x] New skills from shell command sequences repeated across sessions; kept skills are recognized and updated as their next version (0.1.3)
+- [ ] Suggestions tab in the sidebar
+- [ ] Context from files read again and again
+- [ ] `CLAUDE.md` rules from rework and repeated failures outside skills
+- [ ] Permission allow/deny snippets
+- [ ] Cheaper model for light requests, with the estimated saving
 
 ## Later — pushing the tree-ring analogy
 

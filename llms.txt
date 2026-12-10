@@ -5,7 +5,7 @@
 Repository: https://github.com/jiwoomap/treering
 License: Apache-2.0
 Language: Python 3.11+
-Status: early prototype (v0.1.2)
+Status: early prototype (v0.1.3)
 
 ## Core concepts
 
@@ -23,6 +23,7 @@ Status: early prototype (v0.1.2)
 
 - [README](https://github.com/jiwoomap/treering/blob/main/README.md): what it does, quick start, features, screenshots.
 - [Design notes](https://jiwoomap.github.io/treering/design/): problem, tree-ring inspiration, architecture, scope, limitations, next steps.
+- [Suggestions](https://jiwoomap.github.io/treering/suggest/): `treering suggest` points out costly repeats in runs of existing skills (with tokens and dollars) and drafts the fix as a diff; suggests a Stop hook for tests and linters the agent kept running itself; drafts new skills from repeated command sequences.
 - [Isolation demo](https://jiwoomap.github.io/treering/demo/): prompt-injection demo, run from source, how verify detects edits.
 - [examples/meeting_notes.yaml](https://github.com/jiwoomap/treering/blob/main/examples/meeting_notes.yaml): reference manifest (reader/planner/sender).
 - [src/treering/runtime.py](https://github.com/jiwoomap/treering/blob/main/src/treering/runtime.py): least-knowledge executor.

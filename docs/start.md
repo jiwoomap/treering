@@ -75,6 +75,7 @@ treering report      # the week: outside reads, flagged calls, hosts, spend, was
 treering summary     # per request: read, edited, ran, flagged, wasted, cost
 treering graph       # each session as a git-style tree
 treering insights    # per request: phase breakdown bars and friction diagnosis
+treering suggest     # fixes for your skills' costly repeats, a check hook, new skills
 treering ui          # live dashboard in the terminal (1-5 views)
 ```
 

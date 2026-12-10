@@ -106,6 +106,27 @@ opencode session ses_insights · 13:40-13:40 · $2.20 · read 45% · edit 25% ·
 
 <div class="tr-shot"><img src="../media/insights.png" alt="treering ui Insights tab: per-request phase breakdown bars, friction tags and Inspector hints"></div>
 
+## Suggest: fixes for your skills
+
+`treering suggest` in a terminal. It looks at every run of the skills you already have (a request that named `/skill`, called the Skill tool or read its `SKILL.md`) and points out the calls those runs kept repeating: the same file read again, the same command run again, a command rerun after it failed. Each one comes with what it cost (extra calls, tokens, dollars), and the fix is a few lines for the skill's "Avoid repeats" section, as a diff you apply with `git apply`. A skill you wrote is never overwritten.
+
+When the agent keeps running tests and linters itself and reading every result, it also suggests a Stop hook that runs them once at the end and only speaks up on a failure, with a `CLAUDE.md` rule so they do not run twice. Command sequences that keep coming back become new skill drafts.
+
+<div class="tr-shot"><img src="../media/suggest.gif" alt="treering suggest: a fix for the release skill with the cost of each repeat, the diff, git apply, then the check hook that remains"></div>
+
+```text
+$ treering suggest
+[fix-7c28c665] fix skill 'release'  2 repeats in 3 runs (~85.5k tokens, ~$0.26 spent on them)
+  read again         CHANGELOG.md  3.0x per run, 3 sessions, +6 calls, ~72.0k tokens
+  failed, run again  uv run pytest -q  3.0x per run, 3 sessions, +6 calls, ~13.5k tokens
+                     error: FAILED tests/test_version.py::test_bump - AssertionError: '1.4.0' != '1.4.1'
+  changes:  .claude/skills/release/SKILL.md (its 'Avoid repeats' section)
+  see it:   treering suggest --show fix-7c28c665
+  apply it: treering suggest --show fix-7c28c665 | git apply
+```
+
+`--json` for scripts, `--days` and `--min-sessions` to widen or narrow it. How each kind is detected, the thresholds and the cost estimate: [Suggestions](suggest.md).
+
 ## Sidebar for Grok Build and VS Code
 
 Five views in the activity bar, updated while the agent works: **Graph**, **Insights**, **Files**, **Flagged** and **Live**. `treering init` installs it into Grok Build. For VS Code, run `treering sidebar`: it installs the same extension through VS Code's `code` command, with no marketplace needed.

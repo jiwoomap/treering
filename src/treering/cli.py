@@ -338,6 +338,7 @@ def _suggest(args: argparse.Namespace) -> int:
     from treering.suggest import (
         HandEdited,
         accept,
+        apply_command,
         find_suggestion,
         render_suggestions,
         suggest,
@@ -361,20 +362,61 @@ def _suggest(args: argparse.Namespace) -> int:
     if args.show:
         if args.json:
             print(json.dumps(found, indent=2))
+        elif found["kind"] == "hook":
+            print(_paint_diff(_hook_text(found)), end="")
         else:
-            print(found.get("diff") or found["draft"], end="")
+            print(_paint_diff(found.get("diff") or found["draft"]), end="")
         return 0
     try:
         path = accept(found, args.to)
     except HandEdited as e:
-        print(found["diff"], end="")
+        print(_paint_diff(found.get("diff", "")), end="")
         print(f"refused: {e}", file=sys.stderr)
+        if found.get("root"):
+            print(f"apply it: {apply_command(found)}", file=sys.stderr)
         return 1
     except FileExistsError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
-    print(f"{'updated' if found.get('status') == 'update' else 'wrote'} {path}")
+    if found["kind"] == "hook":
+        print(f"wrote {path}")
+        print(_hook_text(found, script=False), end="")
+        return 0
+    updated = found["kind"] == "fix" or found.get("status") == "update"
+    print(f"{'updated' if updated else 'wrote'} {path}")
     return 0
+
+
+def _paint_diff(text: str) -> str:
+    """Colour diff lines on a terminal; piped output (to `git apply`) stays plain."""
+    if not sys.stdout.isatty():
+        return text
+    out = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith(("+++", "---")):
+            out.append(f"\033[1m{line.rstrip(chr(10))}\033[0m\n")
+        elif line.startswith("+"):
+            out.append(f"\033[32m{line.rstrip(chr(10))}\033[0m\n")
+        elif line.startswith("-"):
+            out.append(f"\033[31m{line.rstrip(chr(10))}\033[0m\n")
+        elif line.startswith("@@"):
+            out.append(f"\033[36m{line.rstrip(chr(10))}\033[0m\n")
+        else:
+            out.append(line)
+    return "".join(out)
+
+
+def _hook_text(found: dict, script: bool = True) -> str:
+    parts = []
+    if script:
+        parts.append(f"# {found['target']}\n{found['draft']}")
+    parts.append(
+        "# add to .claude/settings.json (merge with any hooks already there):\n" + found["settings"]
+    )
+    parts.append(
+        "# and this rule to CLAUDE.md, so the checks do not run twice:\n" + found["rule_diff"]
+    )
+    return "\n".join(parts)
 
 
 def _is_person() -> bool:

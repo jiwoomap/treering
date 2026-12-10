@@ -399,19 +399,21 @@ def _version(registry: dict[tuple[str, str, str], str], name: str, path: str) ->
     return current, f"v{known + 1}"
 
 
-def suggest(
+def skill_suggestions(
     rings: list[Ring],
-    days: int = DEFAULT_DAYS,
+    registry: dict[tuple[str, str, str], str],
     min_sessions: int = MIN_SESSIONS,
     limit: int = DEFAULT_LIMIT,
     skill_dirs: list[Path] | None = None,
-) -> dict[str, Any]:
-    """Suggestions from the log. Skills `suggest` wrote before are matched, not suggested again:
-    unchanged ones are left out, changed ones come back as updates of the same file."""
-    registry = build_version_registry(rings)
-    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
-    rings = [r for r in rings if r.ts >= cutoff]
+) -> tuple[list[dict[str, Any]], int, int]:
+    """New skills from repeated command sequences, the number of kept skills that still match,
+    and the number of sessions. Skills `suggest` wrote before are matched, not suggested
+    again: unchanged ones are left out, changed ones come back as updates of the same file."""
+    from treering.checkhook import check_kind
+
     sequences, session_total = find_sequences(rings, min_sessions)
+    # Only tests and linters: a check hook does that better than a skill.
+    sequences = [q for q in sequences if not all(check_kind(s) for s in q["steps"])]
     if skill_dirs is None:
         cwds = {s["cwd"] for seq in sequences for s in seq["sessions"].values() if s["cwd"]}
         skill_dirs = [Path(c) / ".claude" / "skills" for c in sorted(cwds)]
@@ -495,13 +497,102 @@ def suggest(
                 )
             )
         out.append(suggestion)
+    return out, current, session_total
+
+
+def suggest(
+    rings: list[Ring],
+    days: int = DEFAULT_DAYS,
+    min_sessions: int = MIN_SESSIONS,
+    limit: int = DEFAULT_LIMIT,
+    skill_dirs: list[Path] | None = None,
+) -> dict[str, Any]:
+    """Every suggestion from the log: fixes to skills in use first, then check hooks, then
+    new skills. `limit` applies to each kind."""
+    from treering.checkhook import hook_suggestions
+    from treering.skillfix import FIX_MIN_SESSIONS, fix_suggestions
+
+    registry = build_version_registry(rings)
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
+    rings = [r for r in rings if r.ts >= cutoff]
+    fixes = fix_suggestions(rings, min(FIX_MIN_SESSIONS, min_sessions))
+    hooks, hooks_kept = hook_suggestions(rings, min_sessions)
+    skills, current, session_total = skill_suggestions(
+        rings, registry, min_sessions, limit, skill_dirs
+    )
+    cap = limit or None
     return {
         "days": days,
         "min_sessions": min_sessions,
         "already_kept": current,
+        "hooks_kept": hooks_kept,
         "sessions": session_total,
-        "suggestions": out,
+        "suggestions": fixes[:cap] + hooks[:cap] + skills,
     }
+
+
+def _here(path: str) -> str:
+    """The path relative to the current folder when it is under it."""
+    try:
+        return str(Path(path).resolve().relative_to(Path.cwd().resolve()))
+    except (ValueError, OSError):
+        return path
+
+
+def apply_command(s: dict[str, Any]) -> str:
+    show = f"treering suggest --show {s['id']} | git apply"
+    try:
+        here = Path(s["root"]).resolve() == Path.cwd().resolve()
+    except OSError:
+        here = False
+    return show if here else f"cd {s['root']} && {show}"
+
+
+def _fix_lines(s: dict[str, Any]) -> list[str]:
+    cost = f"~{s['tokens'] / 1000:.1f}k tokens" if s["tokens"] >= 1000 else ""
+    usd = f", ~${s['usd']:.2f}" if s["usd"] >= 0.01 else ""
+    lines = [
+        "",
+        f"[{s['id']}] fix skill '{s['name']}'  {len(s['findings'])} repeat"
+        f"{'s' if len(s['findings']) != 1 else ''} in {s['runs']} runs"
+        f"{f' ({cost}{usd} spent on them)' if cost else ''}",
+    ]
+    for f in s["findings"]:
+        what = {"reread": "read again", "rerun": "run again", "retry": "failed, run again"}
+        lines.append(
+            f"  {what[f['kind']]:<18} {f['target']}  {f['calls'] / f['runs']:.1f}x per run, "
+            f"{f['sessions']} sessions, +{f['extra']} calls"
+            + (f", ~{f['tokens'] / 1000:.1f}k tokens" if f["tokens"] >= 1000 else "")
+        )
+        for e in f["errors"][:1]:
+            lines.append(f"  {'':<18} error: {e}")
+    if s.get("diff"):
+        lines.append(f"  changes:  {_here(s['target'])} (its 'Avoid repeats' section)")
+        lines.append(f"  see it:   treering suggest --show {s['id']}")
+        lines.append(f"  apply it: {apply_command(s)}")
+    else:
+        lines.append("  skill file not found: add these lines to it yourself")
+    return lines
+
+
+def _hook_lines(s: dict[str, Any]) -> list[str]:
+    ev = s["evidence"]
+    cost = f", ~{ev['tokens'] / 1000:.1f}k tokens of output" if ev["tokens"] >= 1000 else ""
+    lines = [
+        "",
+        f"[{s['id']}] hook: run checks once at Stop in {ev['cwd']}",
+        f"  the agent ran checks itself {ev['runs_per_session']:.1f}x per session "
+        f"in {ev['sessions']} sessions ({ev['runs']} runs{cost})",
+    ]
+    lines += [f"  checks:  {step}" for step in ev["steps"]]
+    lines.append(
+        f"  writes:  {_here(s['target'])} (settings.json snippet and CLAUDE.md rule shown)"
+    )
+    lines.append(
+        f"  see it:  treering suggest --show {s['id']}   "
+        f"keep it: treering suggest --accept {s['id']}"
+    )
+    return lines
 
 
 def render_suggestions(data: dict[str, Any]) -> str:
@@ -514,12 +605,21 @@ def render_suggestions(data: dict[str, Any]) -> str:
     if data.get("already_kept"):
         n = data["already_kept"]
         head += f"; {n} skill{'s' if n != 1 else ''} you kept still match{'' if n != 1 else 'es'}"
+    if data.get("hooks_kept"):
+        head += f"; check hook in place in {data['hooks_kept']} project(s)"
     if not found:
         return (
-            f"{head}\n\nNo command sequence repeats in {data['min_sessions']} or more sessions yet."
+            f"{head}\n\nNo costly repeat in a skill, no check run again and again, and no "
+            f"command sequence in {data['min_sessions']} or more sessions yet."
         )
     lines = [head]
     for s in found:
+        if s["kind"] == "fix":
+            lines += _fix_lines(s)
+            continue
+        if s["kind"] == "hook":
+            lines += _hook_lines(s)
+            continue
         ev = s["evidence"]
         label = f"skill '{s['name']}'"
         if s.get("status") == "update":
@@ -563,9 +663,48 @@ class HandEdited(Exception):
     """The skill to update was changed by a person; TreeRing does not overwrite it."""
 
 
+def remark(text: str) -> str:
+    """Refresh the marker of a file TreeRing wrote after TreeRing changed its body again."""
+    lines = text.splitlines(keepends=True)
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i].rstrip("\n")
+        m = re.match(r"(.*; meta )(\S+)( -->)$", line)
+        if not line.startswith(MARKER_PREFIX) or not m:
+            continue
+        meta = json.loads(base64.urlsafe_b64decode(m.group(2)))
+        meta["sha"] = _body_sha("".join(lines[:i] + lines[i + 1 :]))
+        packed = base64.urlsafe_b64encode(json.dumps(meta).encode()).decode()
+        lines[i] = f"{m.group(1)}{packed}{m.group(3)}\n"
+        return "".join(lines)
+    return text
+
+
 def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
-    """Write the draft. A new skill never overwrites a file. An update rewrites the file
-    TreeRing wrote, unless a person has edited it since: then it raises HandEdited."""
+    """Write a suggestion.
+
+    - new skill: writes the draft, never over an existing file;
+    - skill update or fix: rewrites the file only if TreeRing wrote it and nobody edited it
+      since; a skill a person wrote or edited raises HandEdited (show the diff instead);
+    - hook: writes the hook script, never over an existing file. The settings.json snippet
+      and the CLAUDE.md rule are only shown.
+    """
+    if suggestion["kind"] == "fix":
+        path = Path(suggestion["target"]).expanduser()
+        if not suggestion.get("diff"):
+            raise HandEdited(f"no skill file found for '{suggestion['name']}'")
+        meta = read_marker(path.read_text(encoding="utf-8"))
+        if meta is None or meta["edited"]:
+            raise HandEdited(f"{path} is a person's skill; apply the diff yourself")
+        path.write_text(remark(suggestion["draft"]), encoding="utf-8")
+        return path
+    if suggestion["kind"] == "hook":
+        path = Path(suggestion["target"])
+        if path.exists():
+            raise FileExistsError(f"{path} already exists; not overwriting it")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(suggestion["draft"], encoding="utf-8")
+        path.chmod(0o755)
+        return path
     if suggestion.get("status") == "update":
         path = Path(suggestion["existing"]["path"]).expanduser()
         if suggestion["existing"]["edited"]:

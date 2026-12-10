@@ -1,47 +1,163 @@
 ---
-title: Suggestions — skills, rules, hooks and permissions drafted from the ring log
-description: Design of `treering suggest`. TreeRing reads repeated patterns in the ring log (reads, edits, shell commands, models, tokens) and drafts skills, CLAUDE.md rules, hooks, permission lists and model changes that a person accepts or ignores.
+title: Suggestions — fix skills, add check hooks, draft new skills from the ring log
+description: Design of `treering suggest`. TreeRing reads the ring log (reads, shell commands, failures, tokens), points out the costly repeats in runs of the skills you already have and drafts the lines that fix them, suggests a Stop hook when the agent keeps running tests itself, and drafts new skills from command sequences that repeat. A person accepts or ignores each one.
 ---
 
 # Suggestions (design)
 
-**Status:** phase 1 (skills from repeated shell commands) ships as `treering suggest`. Phases 2 to 5 are planned.
+**Status:** shipped in `treering suggest`: skill fixes, check hooks and new skills from repeated commands. Context, rules, permissions and model suggestions are planned.
 
 ## Why
 
-The ring log already holds what an agent did in every session: which files it read and edited, which shell commands it ran and whether they failed, which model it used and how many tokens that cost. `summary` and `insights` show this one session at a time. What they do not show is the habit across sessions: the same five commands before every release, the same three files read at the start of every request, the same command approved by hand twenty times.
+The ring log already holds what an agent did in every session: which files it read and edited, which shell commands it ran and whether they failed, which model it used and how many bytes came back. `summary` and `insights` show this one session at a time. What they do not show is the habit across sessions.
 
-A habit like that is cheaper to write down once than to rediscover every session. Claude Code and similar agents already have places to write it down: skills, `CLAUDE.md`, hooks and permission lists. `treering suggest` finds the habit and drafts the file. A person reads the draft and keeps it or not.
+The habit that costs most is the one inside a skill you already have. A skill says what to do; it rarely says what not to do again. So every run of the `release` skill reads the 50 KB changelog three times, or runs the tests, sees the same failure, and runs them again. Each repeat puts the same output in front of the model once more, and each run of the skill pays for it again.
+
+**The main job of `treering suggest` is to fix the skills you have**: find the repeats that cost tokens in the runs of a skill, say what they cost, and draft the lines that tell the agent to avoid them, as a diff to the skill. Two smaller jobs follow the same pattern: a Stop hook when the agent keeps running tests and linters itself and reads every result, and a new skill when the same command sequence keeps coming back. A person reads each draft and keeps it or not.
 
 ## Principles
 
-1. **Evidence first.** Every suggestion names the sessions it came from, how many times the pattern ran and how often it succeeded. No suggestion without counts a person can check in `treering summary --run <id>`.
-2. **Nothing changes until a person accepts.** `suggest` only reads the log. Writing a file needs `--accept <id>`, and it never overwrites a file that exists. Settings files (`settings.json`) are never edited in place: phase 4 prints the snippet to paste.
-3. **Few and good beats many.** A short list of strong suggestions is more useful than a long list of weak ones. Thresholds are set high, overlapping findings are merged, and the default shows the top five.
+1. **Evidence and cost first.** Every suggestion names the sessions it came from and how many times the pattern ran. A fix also says what the repeats cost: extra calls, the bytes they returned, the tokens and dollars that comes to. Counts a person can check in `treering summary --run <id>`.
+2. **Nothing changes until a person accepts, and a person's file is never overwritten.** `suggest` only reads the log. A skill a person wrote or edited gets a diff to apply (`git apply`); only a file TreeRing wrote and nobody touched since is rewritten by `--accept`. Settings files and `CLAUDE.md` are never written: their changes are shown.
+3. **Few and good beats many.** Thresholds are set so that a suggestion is a habit, not chance; overlapping findings are merged, and the default shows the top five of each kind.
 4. **Local only.** Like the rest of TreeRing, suggestions are computed from the local log. No model call, no network.
-5. **The log stays the record.** Accepting a suggestion is a person's action. It is not written to the ring log by `suggest`; the hook records the agent's later use of the skill as usual.
+5. **The log stays the record.** Accepting a suggestion is a person's action. It is not written to the ring log by `suggest`; the hook records the agent's later use of the skill as usual, and the skill's next version shows up in `insights`.
 
 ## Scope
 
 | In scope | Out of scope (for now) |
 |---|---|
 | Patterns across sessions in one ring log | Patterns across machines or people |
-| Drafts of `SKILL.md`, `CLAUDE.md` lines, hook and permission snippets | Editing settings files automatically |
-| Claude Code layout (`.claude/skills`, `.claude/settings.json`); opencode and Grok Build where they share it | Agent-specific formats that TreeRing does not record yet |
-| CLI (`treering suggest`) and the sidebar | A background daemon that suggests on its own |
+| Diffs to `SKILL.md`, new `SKILL.md`, a hook script, `CLAUDE.md` and `settings.json` snippets | Editing settings files or `CLAUDE.md` automatically |
+| Claude Code layout (`.claude/skills`, `.claude/settings.json`, `CLAUDE.md`); opencode and Grok Build where they share it | Agent-specific formats that TreeRing does not record yet |
+| CLI (`treering suggest`); the sidebar next | A background daemon that suggests on its own |
 
 ## Kinds of suggestion
 
-| Kind | Pattern in the log | Draft it produces | Phase |
+| Kind | Pattern in the log | What it produces | Status |
 |---|---|---|---|
-| `skill` | The same ordered shell steps in several sessions | `SKILL.md` | 1 (shipped) |
-| `context` | The same set of files read at the start of requests in several sessions | `CLAUDE.md` section, or a context skill | 2 |
-| `rule` | A file edited and edited back; the same test failing the same way again and again | `CLAUDE.md` rule | 3 |
-| `hook` | After edits, a lint or test command run by hand almost every time | `PostToolUse` hook snippet | 4 |
-| `permission` | A command approved by hand many times; a risky command run or denied | `permissions.allow` / `permissions.deny` snippet | 4 |
-| `model` | Read-only or very short requests on an expensive model | A cheaper model for that kind of work, with the estimated saving | 5 |
+| `fix` | Runs of a skill read the same file again, run the same step again, or rerun a step after it failed | Lines in the skill's "Avoid repeats" section, as a diff, each with its cost | shipped |
+| `hook` | The agent runs the same test or lint command itself again and again in a project | A Stop hook script, its `settings.json` snippet, and a `CLAUDE.md` rule | shipped |
+| `skill` | The same ordered shell steps in several sessions | A new `SKILL.md`, or an update of one TreeRing wrote | shipped |
+| `context` | The same set of files read at the start of requests in several sessions | `CLAUDE.md` section, or a context skill | planned |
+| `rule` | A file edited and edited back; the same failure outside any skill | `CLAUDE.md` rule | planned |
+| `permission` | A command approved by hand many times; a risky command run or denied | `permissions.allow` / `permissions.deny` snippet | planned |
+| `model` | Read-only or very short requests on an expensive model | A cheaper model for that kind of work, with the estimated saving | planned |
 
-## Phase 1: skills from repeated shell commands
+The output lists fixes first, then hooks, then new skills.
+
+## Skill fixes
+
+### When a request uses a skill
+
+A request uses a skill when its prompt names it (`/release`), the agent calls the Skill tool for it, or the agent reads its `SKILL.md`. From that call to the end of the request is one **run** of the skill. The skill's file comes from the context snapshot the hook already takes (`.claude/skills/*/SKILL.md`, `~/.claude/skills/*/SKILL.md` and the other skill folders `insights` versions), so skills a person wrote count the same as skills TreeRing wrote.
+
+### Repeats in a run
+
+| Repeat | In one run of the skill | Why it costs |
+|---|---|---|
+| `reread` | The same file read more than once (the skill's own `SKILL.md` aside) | The file's content goes into the context again each time |
+| `rerun` | The same shell step (normalized as below) run more than once, with no failure in between | The same output read again, often to check what was already checked |
+| `retry` | A shell step that failed and was run again | The failure output, then the retry's output; usually a step the skill could have done first |
+
+Each repeat counts its **extra calls** (calls past the first) and the **bytes those extra calls returned** (`output_bytes` in the result ring). Tokens are bytes ÷ 4, the same rule `summary` uses; dollars are those tokens at the input price of the run's model. That is a floor: output that stays in the context is read again on every later turn, which the estimate leaves out.
+
+### Thresholds
+
+| Threshold | Default | Why |
+|---|---|---|
+| Sessions in which a run of the skill had the repeat | 2 (or `--min-sessions` if lower) | Once can be one bad run; twice in different sessions is the skill |
+| Calls for a repeat in one run | 2 or more | One call is not a repeat |
+| Look-back window | 30 days (`--days`) | Older runs may predate the current skill |
+
+Findings are grouped per skill, ranked by the bytes the repeats cost, and one suggestion per skill holds all of them.
+
+### The fix
+
+Each finding becomes one line in a section the skill gets at its end:
+
+```markdown
+## Avoid repeats
+
+TreeRing saw runs of this skill repeat these calls; each line says what it cost.
+
+<!-- treering fixes -->
+- Read `CHANGELOG.md` once and keep what you need from it; runs of this skill read it 3.0 times each (3 sessions, 6 extra calls, ~72.0k tokens, ~$0.22).
+- `uv run pytest -q` failed with "FAILED tests/test_version.py::test_bump - AssertionError: '1.4.0' != '1.4.1'" and was run again (3 sessions, 6 extra calls, ~13.5k tokens, ~$0.04). Before running it, do what avoids that failure (TreeRing cannot tell what that is: write it here).
+<!-- /treering fixes -->
+```
+
+| Repeat | Line |
+|---|---|
+| `reread` | Read the file once and keep what you need from it |
+| `rerun` | Run the step once, after all the edits it should check |
+| `retry` | The step failed with this error and was run again; write here what avoids it. TreeRing quotes the first error line that is more than an exit code, but it cannot know the cause, so the person finishes the line |
+
+New lines go inside the `<!-- treering fixes -->` block; the block is made if the skill has none. A finding whose target already has a line in the block is not suggested again, so a fix is pointed out once.
+
+### Applying it
+
+```text
+$ treering suggest
+[fix-7c28c665] fix skill 'release'  2 repeats in 3 runs (~85.5k tokens, ~$0.26 spent on them)
+  read again         CHANGELOG.md  3.0x per run, 3 sessions, +6 calls, ~72.0k tokens
+  failed, run again  uv run pytest -q  3.0x per run, 3 sessions, +6 calls, ~13.5k tokens
+                     error: FAILED tests/test_version.py::test_bump - AssertionError: '1.4.0' != '1.4.1'
+  changes: /home/u/app/.claude/skills/release/SKILL.md (adds lines to its 'Avoid repeats' section)
+  see it:  treering suggest --show fix-7c28c665   apply it: cd /home/u/app && treering suggest --show fix-7c28c665 | git apply
+```
+
+`--show <id>` prints a unified diff with `a/` and `b/` paths relative to the project (or the home folder for a user skill), so `git apply` applies it from there, in a git repository or not. The person can edit the diff first, or copy the lines in by hand.
+
+`--accept <id>` writes the fix itself only when TreeRing wrote the skill and nobody has changed it since (its marker hash matches, see [Kept skills](#kept-skills-versions-and-updates)); the marker is refreshed so the file still counts as untouched. For any other skill it prints the diff, says so, and exits 1. Either way the skill's content changes, so the next session records it as the next version (`v2`), and `insights` compares cost and friction before and after.
+
+## Check hooks
+
+### When to suggest one
+
+Only in a project where the agent ran tests or linters itself, again and again, and read every result:
+
+| Threshold | Default |
+|---|---|
+| A session counts when it ran **the same** check command at least | 2 times |
+| Sessions like that in the same working directory | 3 (`--min-sessions`) |
+
+A **check** is a normalized shell step whose tool is a test runner (`pytest`, `jest`, `vitest`, `go test`, `cargo test`, `npm test`, `make test`, ...) or a linter or type checker (`ruff`, `eslint`, `mypy`, `tsc`, `cargo clippy`, `go vet`, `make lint`, ...). A step that changes files is not a check: formatters (`ruff format`, `black`, `prettier --write`) and fixers (`--fix`) are left out unless they run with `--check`. Runs aimed at one test (`::`, `-k`, `--lf`) count toward the cost but are not what the hook runs: the hook runs the full-suite form the agent used most, one per tool, linters first.
+
+A sequence made only of checks is not suggested as a new skill: the hook does that job better.
+
+### What it produces
+
+1. **A Stop hook script**, `.claude/hooks/treering-checks.sh`, which `--accept` writes (never over an existing file) and makes executable:
+    - it runs once when the agent stops, not after every edit;
+    - when every check passes it prints nothing, so nothing reaches the model;
+    - when one fails it prints `check failed: <command>` and the last 20 lines of its output to stderr and exits 2, which hands them to the agent to fix before it stops;
+    - it skips the run when the working tree is the same as at its last run (no edits, nothing new to check), which also ends a fix-and-stop loop; outside git it stops when `stop_hook_active` is true.
+2. **A `settings.json` snippet**, shown and never written:
+
+    ```json
+    {
+      "hooks": {
+        "Stop": [
+          {"hooks": [{"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/treering-checks.sh", "timeout": 600}]}
+        ]
+      }
+    }
+    ```
+
+3. **A `CLAUDE.md` rule**, shown as a diff, so the agent does not run the same checks itself and pay for the output twice:
+
+    ```markdown
+    ## Checks
+
+    A Stop hook runs `uv run ruff check .`, `uv run pytest -q` once when you finish and tells you only if something fails. Do not run them yourself to check your work: that reads the same output twice. To debug one failing test, run only that test.
+    ```
+
+What it saves is the output the agent read: the evidence line says how many check runs and how many tokens of output that was. Projects with short test output save little; the threshold keeps the suggestion to projects where the agent keeps reading it. Once the script exists, `suggest` counts the project as having the hook and stops suggesting it.
+
+## New skills from repeated commands
+
+The smaller job: a sequence of shell commands that the agent runs in the same order in several sessions becomes a draft `SKILL.md`.
 
 ### Steps: what one shell call contributes
 
@@ -72,7 +188,7 @@ Within each session the steps form a list in time order. Every contiguous window
 |---|---|---|---|
 | Sessions containing the sequence | 3 | `--min-sessions` | Twice can be chance; three times is a habit |
 | Steps in the sequence | 2 to 8 | — | One step is a command, not a workflow; past eight it is a script |
-| Occurrences that succeeded | at least 1 | — | A sequence that always fails is a problem, not a skill (phase 3 handles it) |
+| Occurrences that succeeded | at least 1 | — | A sequence that always fails is a problem, not a skill |
 | Look-back window | 30 days | `--days` (0: whole log) | Old habits may have changed |
 | Suggestions shown | 5 | `--limit` (0: all) | Few and good |
 
@@ -90,9 +206,9 @@ The skill name comes from the tools in the steps, without runners such as `uv ru
 
 The suggestion id is `skill-` plus the first 8 hex characters of the SHA-1 of its steps, so it stays the same from one run to the next while the habit does.
 
-## Output
+### Output
 
-### CLI
+#### CLI
 
 ```text
 $ treering suggest
@@ -112,18 +228,19 @@ treering suggest: 1 suggestion from 14 sessions (last 30 days)
 |---|---|
 | `treering suggest [log]` | List suggestions with their evidence |
 | `treering suggest --json` | The same as JSON (below) |
-| `treering suggest --show <id>` | Print the draft file, or for an update the diff against the file as it is |
-| `treering suggest --accept <id> [--to <dir>]` | Write the draft; refuse if the file exists. For an update, rewrite the file unless a person edited it (see [Kept skills](#kept-skills-versions-and-updates)) |
+| `treering suggest --show <id>` | A new skill: the draft. An update or a fix: the diff against the file as it is. A hook: the script, the settings snippet and the `CLAUDE.md` diff |
+| `treering suggest --accept <id> [--to <dir>]` | A new skill or hook script: write it, never over an existing file. An update or a fix: rewrite the file only if TreeRing wrote it and nobody edited it since; otherwise print the diff and exit 1 |
 
 An id prefix is enough as long as it matches one suggestion.
 
-### JSON
+#### JSON
 
 ```json
 {
   "days": 30,
   "min_sessions": 3,
   "already_kept": 0,
+  "hooks_kept": 0,
   "sessions": 14,
   "suggestions": [
     {
@@ -150,9 +267,15 @@ An id prefix is enough as long as it matches one suggestion.
 }
 ```
 
-An update (`"status": "update"`) also has `existing` (`path`, `steps`, `edited`, `version`, `next_version`) and `diff`. Later kinds use the same envelope: `id`, `kind`, `name`, `scope`, `target`, `evidence` and `draft`, plus fields of their own. The sidebar reads this JSON.
+An update (`"status": "update"`) also has `existing` (`path`, `steps`, `edited`, `version`, `next_version`) and `diff`.
 
-### The draft
+A fix (`"kind": "fix"`) has `name` (the skill), `target` (its file), `runs`, `tokens`, `usd`, `findings` (each with `kind`, `target`, `sessions`, `session_ids`, `runs`, `calls`, `extra`, `extra_bytes`, `tokens`, `usd`, `errors`, `first`, `last`, `line`), and, when the file was found, `draft`, `diff` and `root` (where to run `git apply`).
+
+A hook (`"kind": "hook"`) has `target` (the script), `root`, `evidence` (`cwd`, `steps`, `sessions`, `session_ids`, `runs`, `runs_per_session`, `tokens`, `usd`), `draft` (the script), `settings` and `rule_diff`.
+
+Every kind shares `id`, `kind`, `name` and `target`. The sidebar will read this JSON.
+
+#### The draft
 
 ```markdown
 ---
@@ -207,15 +330,15 @@ Before listing anything, `suggest` reads the skills folders of the working direc
 | Shares at least half of its steps (Jaccard ≥ 0.5) with a kept skill | An **update** of that file, under the same name, so its version line goes on |
 | Neither | A new skill. If a file with its name exists that `suggest` did not write, the new one gets a number (`make-test-lint-2`) |
 
-Each kept skill is updated by at most one suggestion: the one with the most steps in common. A habit that grew (`pytest`, `ruff`, then also `mypy`) is kept as its own sequence even though the shorter one was seen in more sessions, so that it can update the skill.
+Each kept skill is updated by at most one suggestion: the one with the most steps in common. A habit that grew (`npm run build`, `npm run deploy`, then also `npm run smoke`) is kept as its own sequence even though the shorter one was seen in more sessions, so that it can update the skill.
 
 ### Updates
 
 ```text
-[skill-9c41d2aa] update skill 'pytest-ruff' v1 -> v2  3 sessions, 3 runs, 3 ok
-    uv run pytest -q
-    ruff check
-  + uv run mypy src
+[skill-9c41d2aa] update skill 'build-deploy' v1 -> v2  3 sessions, 3 runs, 3 ok
+    npm run build
+    npm run deploy
+  + npm run smoke
   seen in: ...
 ```
 
@@ -226,29 +349,31 @@ Each kept skill is updated by at most one suggestion: the one with the most step
 
 A person can always edit or delete a kept skill. Deleting the marker line makes `suggest` treat the file as the person's own: it is never updated, and the habit can be suggested again under another name.
 
-## Later phases
+## Later
 
-### Phase 2: context from files read again and again
+### Sidebar
 
-- **Pattern:** a set of 2 to 10 files read within the first 10 calls of a request, in at least 3 sessions of the same working directory, with the set overlapping by at least 70% (Jaccard) across those sessions.
+A **Suggestions** tab that lists `treering suggest --json`, shows each diff, and runs `--accept` (or copies the `git apply` line) on a button press.
+
+### Context from files read again and again
+
+- **Pattern:** a set of 2 to 10 files read within the first 10 calls of a request, in at least 3 sessions of the same working directory, with the set overlapping by at least 70% (Jaccard) across those sessions, outside any skill.
 - **Draft:** a `CLAUDE.md` section listing the files and what the requests were about, or a context skill that reads them. Files over 2,000 lines or outside the working directory are left out.
-- **Also:** the sidebar gets a **Suggestions** tab that lists `treering suggest --json`, shows each draft, and runs `--accept` on a button press.
 
-### Phase 3: rules from rework and repeated failures
+### Rules from rework and repeated failures outside skills
 
-- **Rework:** a file edited, then edited back to an earlier state within a session, in at least 2 sessions. Draft: a `CLAUDE.md` line naming the file and the change that kept being undone. This needs the hook to record a hash of the file after each edit, which it does not do today; until then phase 3 falls back on the `rework` signal `insights` already computes (the same file edited in consecutive requests).
-- **Same failure:** the same normalized command failing with the same first error line in at least 3 sessions. Draft: a rule that says how to avoid it, with the error line quoted. The person writes the "how".
+- **Rework:** a file edited, then edited back to an earlier state within a session, in at least 2 sessions. Draft: a `CLAUDE.md` line naming the file and the change that kept being undone. This needs the hook to record a hash of the file after each edit, which it does not do today; until then it falls back on the `rework` signal `insights` already computes.
+- **Same failure:** the same normalized command failing with the same first error line in at least 3 sessions, outside a skill (inside one, it is a skill fix). Draft: a rule with the error line quoted; the person writes how to avoid it.
 
-### Phase 4: hooks and permissions
+### Permissions
 
-- **Hook:** after at least 70% of requests with edits, in at least 5 sessions, the agent ran the same lint or test command by hand. Draft: a `PostToolUse` hook on `Edit|Write` that runs it. Printed as a `settings.json` snippet, never written there.
 - **Allow:** a command prefix approved by a person at least 10 times and never denied. Draft: `permissions.allow` entry for that prefix.
 - **Deny:** a command matched one of TreeRing's default policy rules, or was denied by a person, at least twice. Draft: `permissions.deny` entry.
 
-### Phase 5: model and cost
+### Model and cost
 
 - **Pattern:** requests with no edits, mostly reads, and under 20 calls, run on the most expensive model in the log, at least 10 times.
-- **Draft:** the cheaper model for that kind of request (a subagent definition or a note in `CLAUDE.md`), with the saving estimated from the token counts and prices TreeRing already uses in `summary`. The estimate says it is an estimate.
+- **Draft:** the cheaper model for that kind of request (a subagent definition or a note in `CLAUDE.md`), with the saving estimated from the token counts and prices TreeRing already uses in `summary`.
 
 ## Limits
 
@@ -256,9 +381,14 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 - **Commands are stored cut to 200 characters.** Long commands lose their tail; phase 1 drops the cut part rather than guess.
 - **Normalization is a heuristic.** Two runs that differ in a path or a flag count as different steps. That makes TreeRing miss some habits rather than invent them.
 - **Order, not purpose.** TreeRing sees that steps ran together, not why. The draft's description is for a person to write.
+- **Costs are estimates.** Tokens come from returned bytes (÷ 4) and dollars from the model's input price; output read again on later turns is not counted. They rank repeats; they are not a bill.
+- **A retry's cause is unknown.** TreeRing quotes the error and leaves the "how to avoid it" for a person to write.
 
 ## Code
 
-- `src/treering/suggest.py`: steps, sequences, ranking, drafts, the marker, matching kept skills, `accept`.
+- `src/treering/skillfix.py`: runs of a skill, repeats in a run, costs, the "Avoid repeats" block and its diff.
+- `src/treering/checkhook.py`: which steps are checks, the habit, the Stop hook script, the settings snippet and the `CLAUDE.md` rule.
+- `src/treering/suggest.py`: steps, sequences, ranking, drafts, the marker, matching kept skills, putting every kind together, `accept`.
 - `src/treering/cli.py`: the `suggest` subcommand.
-- `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, and hand-edited files.
+- `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, hand-edited files, skill fixes applied with `git apply`, the check hook's evidence and the hook script run for real (silent pass, short failure, skipped when nothing changed).
+- `docs/media/suggest_feed.py` and `docs/media/suggest.tape`: the demo log and the recording on this page.

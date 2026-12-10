@@ -2,6 +2,14 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.1.3
+
+- **New: `treering suggest` fixes the skills you already have.** It looks at every run of a skill (a request that named `/skill`, called the Skill tool or read its `SKILL.md`) and points out the calls those runs kept repeating: the same file read again, the same command run again, and a command rerun after it failed (with its first real error line). Each repeat comes with its cost: extra calls, tokens (from returned bytes) and an estimate in dollars at the model's input price. The fix is a few lines for the skill's "Avoid repeats" section, shown as a diff that `git apply` takes as is. A skill you wrote or edited is never overwritten; `--accept` only rewrites a skill TreeRing wrote and nobody touched since. A repeat is pointed out once: after its line is in the skill, it is not suggested again.
+- **Check hook suggestion.** When the agent keeps running the same tests or linters itself in a project (twice or more in a session, in 3 sessions), `suggest` drafts a Stop hook that runs them once when the agent stops, prints nothing when they pass, and prints only the failing command and its last 20 lines when one fails. It skips the run when nothing changed since its last one. `--accept` writes `.claude/hooks/treering-checks.sh`; the `settings.json` snippet and a `CLAUDE.md` rule ("do not run them yourself") are shown, never written. Formatters and `--fix` runs are not treated as checks.
+- **New skills from repeated commands.** A shell command sequence run in the same order in 3 or more sessions becomes a `SKILL.md` draft, with the sessions, runs and prompts it came from. Skills `suggest` wrote are recognized later: unchanged ones are not suggested again, and a habit that changed comes back as an update of the same file (`v1 -> v2` in `insights`). Sequences made only of tests and linters are left to the check hook.
+- `treering suggest --show <id>` prints the diff (coloured on a terminal, plain when piped) or the draft; `--json` for scripts. Design, thresholds and cost estimate: [Suggestions](https://jiwoomap.github.io/treering/suggest/).
+- The sidebar is unchanged in this release; a Suggestions tab is next.
+
 ## 0.1.2
 
 - **Session times show the date when it isn't today.** Sessions from another day read `12/9 14:02–14:20`, and a session that runs past midnight shows both dates (`12/9 23:40–12/10 00:20`), so yesterday's late sessions no longer look like today's. Today's sessions still show only the time.

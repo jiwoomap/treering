@@ -104,15 +104,16 @@ function suggestionsHtml(data, nonce, freshIds = new Set()) {
 <style>
 body { margin: 0; padding: 6px 8px 40px; font-family: var(--vscode-font-family, sans-serif);
   font-size: var(--vscode-font-size, 13px); color: var(--vscode-foreground, #cccccc); }
-.card { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.3)); border-radius: 6px; padding: 7px 9px;
-  margin-bottom: 8px; background: rgba(128,128,128,0.05); }
-.card.fresh { border-color: #d19a66; }
+.card { --green: var(--vscode-charts-green, #89d185);
+  border: 1px solid color-mix(in srgb, var(--green) 45%, transparent); border-radius: 6px; padding: 7px 9px;
+  margin-bottom: 8px; background: color-mix(in srgb, var(--green) 5%, transparent); }
+.card.fresh { border-color: var(--green); box-shadow: inset 3px 0 0 var(--green); }
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
 .title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; flex: 1 1 140px; }
 .card, li, .muted, .err { min-width: 0; overflow-wrap: anywhere; }
 .kind, .new { flex: none; font-size: 0.75em; padding: 0 6px; border-radius: 8px; border: 1px solid currentColor; }
 .kind.fix { color: #e5c07b; } .kind.hook { color: #61afef; } .kind.skill { color: #98c379; } .kind.update { color: #c678dd; }
-.new { color: #d19a66; }
+.new { color: var(--vscode-charts-green, #89d185); }
 ul, ol { margin: 5px 0 3px; padding-left: 18px; }
 li { margin: 3px 0; overflow-wrap: anywhere; }
 code { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.92em; }

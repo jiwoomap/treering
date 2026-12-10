@@ -52,7 +52,8 @@ body {{ margin:0; width:{w}px; height:{h}px; background:#1f1f1f; color:#ccc; ove
          flex-direction:column; }}
 .side h1 {{ margin:0; font-size:11px; font-weight:600; letter-spacing:.04em; color:#bbb;
            padding:10px 14px 6px; }}
-.side h2 {{ margin:0; font-size:11px; font-weight:700; color:#ddd; padding:4px 8px;
+.side h2 {{ display:flex; justify-content:space-between; align-items:center;
+           margin:0; font-size:11px; font-weight:700; color:#ddd; padding:4px 8px;
            border-top:1px solid #2b2b2b; }}
 iframe {{ border:0; width:100%; flex:1; background:#181818; }}
 .main {{ flex:1; display:flex; flex-direction:column; min-width:0; position:relative; }}
@@ -90,11 +91,20 @@ iframe {{ border:0; width:100%; flex:1; background:#181818; }}
                            height:24px; background:{pointer}; }}
 </style>
 <div class="act"><div class="ring"></div>{badge}</div>
-<div class="side"><h1>TREERING</h1><h2>⌄ SUGGESTIONS</h2>
+<div class="side"><h1>TREERING</h1><h2><span>⌄ SUGGESTIONS</span><span>{bell} {refresh}</span></h2>
 <iframe srcdoc="{view}"></iframe></div>
 <div class="main"><div class="tabs">{tabs}</div>{editor}{overlay}</div>
 """
 
+BELL = (
+    '<svg width="15" height="15" viewBox="0 0 16 16"><path fill="#ccc" d="M8 1.5a4 4 0 0 0-4 '
+    '4v3l-1.3 2.2h10.6L12 8.5v-3a4 4 0 0 0-4-4zM6.5 12.2a1.5 1.5 0 0 0 3 0z"/></svg>'
+)
+REFRESH = (
+    '<svg width="15" height="15" viewBox="0 0 16 16"><path fill="none" stroke="#ccc" '
+    'stroke-width="1.3" d="M12.5 5.5A5 5 0 1 0 13 9"/><path fill="#ccc" d="M13.5 2.5v4h-4z"/>'
+    "</svg>"
+)
 CLICK = (
     "button[data-act='{act}'][data-id='{id}'] {{ outline:2px solid #fff; position:relative; "
     "filter:brightness(1.25); }} button[data-act='{act}'][data-id='{id}']::after {{ "
@@ -192,6 +202,7 @@ def main() -> None:
     for i, (secs, view, fresh, click, bdg, tabs, editor, overlay) in enumerate(frames):
         page = PAGE.format(
             w=WIDTH, h=HEIGHT, side=SIDEBAR, pointer=POINTER, badge=bdg, tabs=tabs,
+            bell=BELL, refresh=REFRESH,
             editor=editor, overlay=overlay, view=_view(module, view, work, fresh, click),
         )  # fmt: skip
         page_file = work / f"frame{i}.html"

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import ntpath
+import posixpath
+import re
+import shlex
 from collections import Counter, defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,7 +16,17 @@ from treering.context import (
     request_contexts,
     session_context,
 )
-from treering.cost import BIG_CONTEXT_TOKENS, _ms, money, opencode_prompts, price_sessions
+from treering.cost import (
+    BIG_CONTEXT_TOKENS,
+    _ms,
+    claude_prompts,
+    cursor_effort,
+    effort_from_model,
+    money,
+    opencode_prompts,
+    price_sessions,
+)
+from treering.hook import clean_prompt, clean_tool_summary
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import RUN_ID, TS, Ring
 
@@ -28,6 +42,11 @@ MANY_SUBAGENTS = 3
 SLOW_SECONDS = 60
 WASTE_SHOWN = 5
 COMMAND_WIDTH = 40
+_CLAUDE_PROMPT_SLACK_MS = 10_000
+_ENVELOPE_PREFIXES = ("<wake", "<relay", "<task-notification", '@"')
+FILE_READ_TOOLS = frozenset({"read", "view", "notebookread"})
+FILE_EDIT_TOOLS = frozenset({"write", "edit", "multiedit", "notebookedit", "delete"})
+_ENVELOPE_TAGS = ("<command-name>", "<system-reminder>", "<local-command-caveat>")
 
 
 def agent_of(ring: Ring) -> str:
@@ -38,10 +57,71 @@ def agent_of(ring: Ring) -> str:
     return ring.module
 
 
+def _needs_prompt_cleanup(text: str) -> bool:
+    stripped = text.lstrip()
+    return stripped.startswith(_ENVELOPE_PREFIXES) or any(tag in stripped for tag in _ENVELOPE_TAGS)
+
+
+def _match_transcript_prompt(
+    ts_ms: float, stored_summary: str, prompts: list[tuple[float, str]]
+) -> str | None:
+    nearby = [
+        (abs(ms - ts_ms), raw) for ms, raw in prompts if abs(ms - ts_ms) <= _CLAUDE_PROMPT_SLACK_MS
+    ]
+    if not nearby:
+        return None
+    prefix = stored_summary[:32]
+    same = [(gap, raw) for gap, raw in nearby if prefix and raw.startswith(prefix)]
+    pool = same or nearby
+    return min(pool, key=lambda item: item[0])[1]
+
+
 def with_stored_requests(rings: list[Ring]) -> list[Ring]:
     by_run: dict[str | None, list[Ring]] = defaultdict(list)
     for ring in rings:
         by_run[ring.run_id].append(ring)
+
+    claude_cache: dict[str | None, list[tuple[float, str]]] = {}
+    cleaned: list[Ring] = []
+    changed = False
+    for ring in rings:
+        summary = ring.payload.get("summary")
+        if isinstance(summary, str) and summary:
+            if ring.action == "prompt" and _needs_prompt_cleanup(summary):
+                raw = summary
+                if agent_of(ring) == "claude-code":
+                    if ring.run_id not in claude_cache:
+                        claude_cache[ring.run_id] = claude_prompts(ring.run_id)
+                    matched = _match_transcript_prompt(
+                        _ms(ring.ts), summary, claude_cache[ring.run_id]
+                    )
+                    if matched:
+                        raw = matched
+                new_summary = clean_prompt(raw)[:STORED_PROMPT_LIMIT]
+                if new_summary != summary:
+                    ring = Ring(
+                        ring.seq,
+                        ring.hash,
+                        ring.prev_hash,
+                        ring.payload | {"summary": new_summary},
+                        ring.seal,
+                    )
+                    changed = True
+            elif ring.action.startswith(("tool:", "result:")) and summary.lstrip().startswith(
+                ("{", "[")
+            ):
+                new_summary = clean_tool_summary(summary)
+                if new_summary != summary:
+                    ring = Ring(
+                        ring.seq,
+                        ring.hash,
+                        ring.prev_hash,
+                        ring.payload | {"summary": new_summary},
+                        ring.seal,
+                    )
+                    changed = True
+        cleaned.append(ring)
+
     extra: list[Ring] = []
     for run, group in by_run.items():
         if agent_of(group[0]) != "opencode" or any(r.action == "prompt" for r in group):
@@ -60,8 +140,8 @@ def with_stored_requests(rings: list[Ring]) -> list[Ring]:
             }
             extra.append(Ring(-1, "", "", payload, None))
     if not extra:
-        return rings
-    return sorted(rings + extra, key=lambda ring: _ms(ring.ts))
+        return cleaned if changed else rings
+    return sorted(cleaned + extra, key=lambda ring: _ms(ring.ts))
 
 
 def _result_key(ring: Ring) -> tuple[Any, ...]:
@@ -84,11 +164,13 @@ def _new_request(prompt: str | None, ts: str) -> dict[str, Any]:
         "waste": [],
         "models": [],
         "main_model": "",
+        "effort": "",
         "switched": False,
         "sub_models": {},
         "_calls": [],
         "_subagents": set(),
         "_model": "",
+        "_effort": "",
         "_usage": [],
     }
 
@@ -121,6 +203,8 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
     request["_calls"].append(
         {
             "kind": "read" if kind in READ_TOOLS else "shell" if kind in SHELL_TOOLS else "other",
+            "tool": kind,
+            "cwd": str(p.get("cwd") or ""),
             "summary": summary,
             "same": p.get("input_hash") or summary,
             "ok": ok,
@@ -128,6 +212,7 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
             "in_bytes": p.get("input_bytes"),
             "seconds": _seconds(ring, result),
             "model": str(p.get("model") or ""),
+            "effort": str(p.get("effort") or ""),
             "sub": str(p.get("child_run") or p.get("agent_id") or ""),
             "ts": ring.ts,
             "done": result.ts if result else None,
@@ -201,6 +286,196 @@ def find_waste(request: dict[str, Any]) -> list[str]:
     return waste[:WASTE_SHOWN]
 
 
+def _windows_path(path: str) -> bool:
+    return "\\" in path or (len(path) > 1 and path[1] == ":")
+
+
+SHELL_READERS = frozenset({"cat", "head", "tail", "less", "more", "bat", "nl"})
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\|")
+_NOT_FILES = ("/dev/", "&")
+SHELL_SUMMARY_LIMIT = 200  # hook.SUMMARY_LIMIT: commands are stored cut to this length
+
+
+def _looks_like_file(token: str) -> bool:
+    if not token or token.startswith(("-", "(")) or token.startswith(_NOT_FILES):
+        return False
+    if any(ch in token for ch in "*?{}[]`'\"=$"):
+        return False
+    tail = token.rstrip("/").rsplit("/", 1)[-1]
+    return "." in tail or "/" in token
+
+
+def shell_files(command: str) -> list[tuple[str, bool]]:
+    """Best-effort (path, is_edit) pairs a shell command reads or writes.
+
+    Heuristic: redirections (`>`, `>>`), `tee` and `sed -i` count as edits; `cat`,
+    `head`, `tail`, `sed -n` and similar count as reads. A heredoc body is ignored.
+    The hook keeps only the first SHELL_SUMMARY_LIMIT characters of a command, so a
+    command that long may end mid-word: its last word is dropped.
+    """
+    if len(command) >= SHELL_SUMMARY_LIMIT:
+        command = re.sub(r"\S*$", "", command)
+    lines: list[str] = []
+    for line in command.splitlines():
+        lines.append(line)
+        if "<<" in line:
+            break
+    found: list[tuple[str, bool]] = []
+    for segment in _SEGMENT_SPLIT.split("\n".join(lines).replace("\n", " ; ")):
+        segment = re.sub(r"<<-?\s*['\"]?\w+['\"]?", " ", segment)
+        for match in re.finditer(r"(?<![0-9&<])>>?\s*([^\s;&|<>]+)", segment):
+            if _looks_like_file(match.group(1)):
+                found.append((match.group(1), True))
+        segment = re.sub(r"\d?>>?\s*[^\s;&|<>]+", " ", segment)
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            continue
+        while words and ("=" in words[0] and not words[0].startswith(("-", "/"))):
+            words = words[1:]
+        if not words:
+            continue
+        name, args = posixpath.basename(words[0]), words[1:]
+        if name == "sed":
+            positional, scripted, skip = [], False, False
+            for a in args:
+                if skip:
+                    skip = False
+                elif a in ("-e", "-f", "--expression", "--file"):
+                    scripted = skip = True
+                elif a.startswith("-"):
+                    scripted = scripted or a.startswith(("-e", "-f"))
+                else:
+                    positional.append(a)
+            args = positional if scripted else positional[1:]
+        files = [a for a in args if _looks_like_file(a)]
+        if name == "tee":
+            found += [(f, True) for f in files]
+        elif name == "sed" and any(w == "-i" or w.startswith("-i") for w in words[1:]):
+            found += [(f, True) for f in files]
+        elif name == "sed" and "-n" in words[1:]:
+            found += [(f, False) for f in files]
+        elif name in SHELL_READERS:
+            found += [(f, False) for f in files]
+    return found
+
+
+def _file_key(path: str, cwd: str) -> tuple[str, str, str] | None:
+    """Return (key, shown, full) for a call's path, or None when it is not a single path."""
+    path = path.strip()
+    if not path or "\n" in path or path.startswith(("{", "[")):
+        return None
+    if _windows_path(path) or _windows_path(cwd):
+        full = ntpath.normpath(ntpath.join(cwd, path)) if cwd else ntpath.normpath(path)
+        base = ntpath.normpath(cwd) if cwd else ""
+        key = full.lower().replace("\\", "/")
+        prefix = base.lower().replace("\\", "/").rstrip("/") + "/" if base else ""
+        shown = full.replace("\\", "/")
+        if prefix and key.startswith(prefix):
+            shown = shown[len(prefix) :]
+        return key, shown, full
+    full = posixpath.normpath(posixpath.join(cwd, path)) if cwd else posixpath.normpath(path)
+    prefix = cwd.rstrip("/") + "/" if cwd else ""
+    shown = full[len(prefix) :] if prefix and full.startswith(prefix) else full
+    return full, shown, full
+
+
+def _count_file(
+    files: dict[str, dict[str, Any]],
+    number: int,
+    request: dict[str, Any],
+    call: dict[str, Any],
+    path: str,
+    reading: bool,
+    via_shell: bool,
+) -> None:
+    found = _file_key(path, call["cwd"])
+    if found is None:
+        return
+    key, shown, full = found
+    entry = files.setdefault(
+        key,
+        {
+            "path": shown,
+            "full": full,
+            "outside": bool(call["cwd"]) and (shown.startswith("/") or _windows_path(shown)),
+            "reads": 0,
+            "edits": 0,
+            "shell": 0,
+            "_requests": set(),
+            "_models": Counter(),
+        },
+    )
+    model = call.get("model") or request.get("main_model") or ""
+    if model:
+        entry["_models"][model] += 1
+    if via_shell:
+        entry["shell"] += 1
+    if reading:
+        entry["reads"] += 1
+        entry["_requests"].add(number)
+    else:
+        entry["edits"] += 1
+
+
+def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per file across the whole session: reads, requests that read it, and edits.
+
+    Only file reads count (Grep, Glob and List record a folder or a pattern), and a
+    file read at different ranges is still the same file. Shell commands add the files
+    they plainly read or write (`cat`, `sed -n`, `>`, `tee`, `sed -i`); `shell` counts those.
+    """
+    files: dict[str, dict[str, Any]] = {}
+    for number, request in enumerate(requests, 1):
+        for call in request["_calls"]:
+            if call["tool"] in SHELL_TOOLS:
+                touched = [(path, not edit, True) for path, edit in shell_files(call["summary"])]
+            elif call["tool"] in FILE_READ_TOOLS:
+                touched = [(call["summary"], True, False)]
+            elif call["tool"] in FILE_EDIT_TOOLS:
+                touched = [(call["summary"], False, False)]
+            else:
+                continue
+            for path, reading, via_shell in touched:
+                _count_file(files, number, request, call, path, reading, via_shell)
+    out = []
+    for entry in files.values():
+        entry["requests"] = len(entry.pop("_requests"))
+        entry["models"] = [
+            {"model": model, "calls": n} for model, n in entry.pop("_models").most_common()
+        ]
+        out.append(entry)
+    out.sort(key=lambda f: (f["outside"], -f["reads"], -f["edits"], f["path"]))
+    return out
+
+
+def model_runs(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Consecutive stretches of requests on the same main model, oldest first."""
+    runs: list[dict[str, Any]] = []
+    for number, request in enumerate(requests, 1):
+        model = request.get("main_model") or ""
+        if not model:
+            continue
+        usd = (request.get("cost") or {}).get("usd") or 0.0
+        if runs and runs[-1]["model"] == model:
+            run = runs[-1]
+            run.update(last=number, end=request["end"], requests=run["requests"] + 1)
+            run["usd"] = round(run["usd"] + usd, 4)
+        else:
+            runs.append(
+                {
+                    "model": model,
+                    "first": number,
+                    "last": number,
+                    "start": request["start"],
+                    "end": request["end"],
+                    "requests": 1,
+                    "usd": round(usd, 4),
+                }
+            )
+    return runs
+
+
 def find_marks(request: dict[str, Any]) -> dict[str, Any]:
     calls = request["_calls"]
     shown = {c["same"]: c["summary"] for c in calls}
@@ -267,6 +542,7 @@ def summarize(
         if ring.action == "prompt":
             requests.append(_new_request(str(ring.payload.get("summary", "")), ring.ts))
             requests[-1]["_model"] = str(ring.payload.get("model") or "")
+            requests[-1]["_effort"] = str(ring.payload.get("effort") or "")
             continue
         if not requests:
             requests.append(_new_request(None, ring.ts))
@@ -288,12 +564,24 @@ def summarize(
     price_sessions(list(sessions.values()))
     for session in sessions.values():
         previous = ""
+        fallback_effort = (
+            cursor_effort(session.get("run")) if session.get("agent") == "grok-build" else ""
+        )
         for request in session["requests"]:
             request["main_model"] = request["main_model"] or request["_model"]
             current = request["main_model"]
             request["switched"] = bool(previous and current and current != previous)
             previous = current or previous
+            call_efforts = [c["effort"] for c in request["_calls"] if c.get("effort")]
+            request["effort"] = (
+                request.get("effort")
+                or (call_efforts[-1] if call_efforts else "")
+                or request["_effort"]
+                or effort_from_model(current)
+                or (fallback_effort if current else "")
+            )
             del request["_model"]
+            del request["_effort"]
             del request["_usage"]
             request.pop("_turn", None)
         session["model"] = previous or session["model"]
@@ -302,6 +590,11 @@ def summarize(
                 {"model": session["model"], "usd": 0.0, "exact": False, "text": ""}
             ]
         session["models_text"] = models_text(session.get("models") or [])
+        session["files"] = find_files(session["requests"])
+        session["shell_calls"] = sum(
+            1 for r in session["requests"] for c in r["_calls"] if c["tool"] in SHELL_TOOLS
+        )
+        session["model_runs"] = model_runs(session["requests"])
         req_ctxs = request_contexts(by_run_rings[session["run"]], registry)
         for idx, request in enumerate(session["requests"]):
             if not request["subagents"] and request["_subagents"]:
@@ -333,6 +626,29 @@ def _clock(ts: str) -> str:
         return datetime.fromisoformat(ts).astimezone().strftime("%H:%M")
     except ValueError:
         return ts[11:16]
+
+
+def _local_date(ts: str) -> Any:
+    try:
+        return datetime.fromisoformat(ts).astimezone().date()
+    except ValueError:
+        return None
+
+
+def session_span(start: str, end: str, sep: str = "-") -> str:
+    """`HH:MM-HH:MM`, with the date in front of any day that is not today.
+
+    A span that crosses midnight shows both dates (`12/9 23:40-12/10 00:20`).
+    """
+    first, last = _local_date(start), _local_date(end)
+    today = datetime.now().astimezone().date()
+
+    def day(d: Any) -> str:
+        return f"{d.month}/{d.day} " if d is not None else ""
+
+    if first == last:
+        return f"{'' if first in (today, None) else day(first)}{_clock(start)}{sep}{_clock(end)}"
+    return f"{day(first)}{_clock(start)}{sep}{day(last)}{_clock(end)}"
 
 
 def _minutes(start: str, end: str) -> str:
@@ -400,7 +716,7 @@ def render_summary(sessions: list[dict[str, Any]]) -> str:
         return "no sessions recorded in this window"
     out: list[str] = []
     for session in sessions:
-        span = f"{_clock(session['start'])}-{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"])
         requests = _count(len(session["requests"]), "request")
         spent = f" · {session['cost_text']}" if session["cost_text"] else ""
         models = session.get("models") or []

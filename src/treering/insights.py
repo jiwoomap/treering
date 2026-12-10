@@ -16,6 +16,7 @@ from treering.summary import (
     _minutes,
     _result_key,
     agent_of,
+    session_span,
     summarize,
     with_stored_requests,
 )
@@ -321,6 +322,8 @@ def insights_data(
                     "cost": req["cost"],
                     "cost_text": req["cost_text"],
                     "main_model": req.get("main_model", ""),
+                    "effort": req.get("effort", ""),
+                    "models": req.get("models", []),
                     "switched": req.get("switched", False),
                     "context_changes": req.get("context_changes", []),
                     "context_items": req.get("context_items", []),
@@ -437,7 +440,7 @@ def render_insights(
     if ver_block:
         blocks.append(ver_block)
     for session in sessions:
-        span = f"{_clock(session['start'])}-{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"])
         spent = f" · {session['cost_text']}" if session.get("cost_text") else ""
         mix = " · ".join(f"{k} {session['pct'][k]}%" for k in PHASES if session["phases"][k])
         mix_part = f" · {mix}" if mix else ""
@@ -452,18 +455,21 @@ def render_insights(
             prompt = f'"{req["prompt"]}"' if req["prompt"] else NO_PROMPT
             took = _minutes(req["start"], req["end"])
             cost = f", {req['cost_text']}" if req["cost_text"] else ""
-            swap = (
-                "  " + _paint(f"⇄ {req['main_model']}", "model", color)
-                if req.get("switched") and req.get("main_model")
-                else ""
-            )
+            model_tag = ""
+            if req.get("main_model"):
+                prefix = "⇄ " if req.get("switched") else ""
+                m_name = req["main_model"]
+                eff = req.get("effort") or ""
+                if eff and eff not in m_name.lower().replace("_", "-").split("-"):
+                    m_name = f"{m_name} · {eff}"
+                model_tag = "  " + _paint(f"{prefix}{m_name}", "model", color)
             chg_parts = [
                 osc8_link(f"↻ {c['label']}", str(c.get("path") or ""), color)
                 for c in (req.get("context_changes") or [])[:2]
             ]
             chg = "  " + _paint(" · ".join(chg_parts), "edit", color) if chg_parts else ""
             lines.append(
-                f"\n{req['number']}. {prompt}  ({took}, {req['calls']} calls{cost}){swap}{chg}"
+                f"\n{req['number']}. {prompt}  ({took}, {req['calls']} calls{cost}){model_tag}{chg}"
             )
             if req["phases"]["total"]:
                 bar = _render_bar(req["phases"], color)

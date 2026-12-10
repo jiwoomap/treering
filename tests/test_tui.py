@@ -116,13 +116,13 @@ def test_screen_fits_small_terminals_and_filters(tmp_path):
     )
 
 
-def test_graph_summary_live_inspector_and_folding(tmp_path):
+def test_graph_files_live_inspector_and_folding(tmp_path):
     rings = _rich_rings(tmp_path)
     state = UiState(tab="graph", cursor=2)
     rows = build_screen(rings, width=120, height=24, state=state)
     assert all(x + _disp_width(text) <= 120 for row in rows for x, text, _ in row)
     rendered = "\n".join(_text(rows))
-    assert "1 Graph" in rendered and "2 Summary" in rendered and "3 Flagged(1)" in rendered
+    assert "1 Graph" in rendered and "2 Files" in rendered and "3 Flagged(1)" in rendered
     assert "├─╮" in rendered and "├─╯" in rendered
     assert "INSPECTOR" in rendered and "커서 UI처럼" in rendered
 
@@ -131,9 +131,10 @@ def test_graph_summary_live_inspector_and_folding(tmp_path):
     assert "▸" in folded and "├─╮" not in folded
 
     state.open_sessions["conv-1"] = True
-    state.switch_tab("summary")
-    summary_text = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))
-    assert "SUMMARY" in summary_text and "spawned" in summary_text and "flagged" in summary_text
+    state.switch_tab("files")
+    files_text = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))
+    assert "FILES READ AND EDITED" in files_text and "1 file · 1 req" in files_text
+    assert ".env" in files_text and "read 1×" in files_text
 
     state.switch_tab("live")
     live_text = "\n".join(_text(build_screen(rings, width=120, height=24, state=state)))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,14 @@ from treering.runtime import (
     ToolResult,
 )
 
-MANIFEST_PATH = Path(__file__).resolve().parents[2] / "examples" / "meeting_notes.yaml"
+
+def _manifest_path() -> Path:
+    packaged = Path(str(resources.files("treering").joinpath("examples", "meeting_notes.yaml")))
+    checkout = Path(__file__).resolve().parents[2] / "examples" / "meeting_notes.yaml"
+    return packaged if packaged.exists() else checkout
+
+
+MANIFEST_PATH = _manifest_path()
 
 CLEAN_NOTES = """Q3 planning meeting, 2026-09-28
 Attendees: alice@corp.com, bob@corp.com

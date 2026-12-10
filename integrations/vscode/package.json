@@ -1,8 +1,8 @@
 {
   "name": "treering",
-  "displayName": "TreeRing",
-  "description": "What was your agent doing? TreeRing hooks Claude Code, Grok Build and opencode, logs every tool call on your machine, and shows cost, waste (loops, repeats), and risky actions in the sidebar.",
-  "version": "0.0.16",
+  "displayName": "TreeRing: AI Agent Cost Monitor",
+  "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar. Flags risky actions; tamper-evident log on your machine.",
+  "version": "0.1.2",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -11,8 +11,8 @@
   "bugs": { "url": "https://github.com/jiwoomap/treering/issues" },
   "repository": { "type": "git", "url": "https://github.com/jiwoomap/treering" },
   "engines": { "vscode": "^1.85.0" },
-  "categories": ["Visualization", "Other"],
-  "keywords": ["ai agent", "audit", "claude code", "grok build", "opencode", "cost", "observability", "security"],
+  "categories": ["AI", "Visualization", "Other"],
+  "keywords": ["ai agent", "coding agent", "agent monitor", "agent log", "agent observability", "claude code", "claude", "grok build", "grok", "cursor", "opencode", "llm", "token usage", "llm cost", "cost tracking", "tool calls", "audit log", "audit", "security", "prompt injection", "mcp", "debugging", "reverse engineering", "observability"],
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
   "contributes": {
@@ -23,7 +23,7 @@
       "treering": [
         { "type": "webview", "id": "treering.graph", "name": "Graph" },
         { "type": "webview", "id": "treering.insights", "name": "Insights" },
-        { "id": "treering.summary", "name": "Summary" },
+        { "type": "webview", "id": "treering.files", "name": "Files" },
         { "id": "treering.flagged", "name": "Flagged" },
         { "id": "treering.live", "name": "Live" }
       ]
@@ -33,11 +33,7 @@
         "view": "treering.live",
         "contents": "No tool calls recorded yet.\nAttach the hook with `treering init` in a terminal, then work with your agent.\n[Open dashboard in terminal](command:treering.openDashboard)"
       },
-      { "view": "treering.flagged", "contents": "Nothing flagged." },
-      {
-        "view": "treering.summary",
-        "contents": "No sessions yet. Each request you send shows up here with what the agent read, changed, ran and tripped."
-      }
+      { "view": "treering.flagged", "contents": "Nothing flagged." }
     ],
     "commands": [
       { "command": "treering.refresh", "title": "TreeRing: Refresh", "icon": "$(refresh)" },

@@ -111,3 +111,143 @@ def test_cli_summary_json_and_init_registers_the_new_events(tmp_path, capsys):
     assert set(json.loads(plan.cursor_hooks.read_text())["hooks"]) == set(init.CURSOR_HOOK_EVENTS)
     init.run(plan, ["claude", "cursor"], remove=True)
     assert json.loads(plan.claude_settings.read_text()) == {}
+
+
+def test_files_count_reads_across_requests_and_skip_searches(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    for n, prompt in enumerate(("look", "fix", "check")):
+        run_hook(_event("UserPromptSubmit", prompt=prompt), log_path)
+        _call(log_path, "Read", {"file_path": f"{CWD}/src/cost.py", "offset": n * 50}, f"r{n}")
+        _call(log_path, "Grep", {"pattern": "usd", "path": CWD}, f"g{n}")
+    _call(log_path, "Read", {"file_path": "src/cost.py", "offset": 1, "limit": 20}, "r9")
+    _call(log_path, "Edit", {"file_path": "src/cost.py"}, "e1")
+    _call(log_path, "Write", {"file_path": "/etc/hosts"}, "e2")
+    _call(log_path, "apply_patch", {"patchText": "*** Begin Patch\n..."}, "p1")
+    (session,) = summarize(RingLog(log_path).rings())
+    assert session["files"] == [
+        {
+            "path": "src/cost.py",
+            "full": f"{CWD}/src/cost.py",
+            "outside": False,
+            "reads": 4,
+            "edits": 1,
+            "requests": 3,
+            "shell": 0,
+            "models": [],
+        },
+        {
+            "path": "/etc/hosts",
+            "full": "/etc/hosts",
+            "outside": True,
+            "reads": 0,
+            "edits": 1,
+            "requests": 0,
+            "shell": 0,
+            "models": [],
+        },
+    ]
+
+
+def test_files_match_windows_paths_regardless_of_case():
+    from treering.summary import find_files
+
+    def call(tool, path):
+        return {"tool": tool, "summary": path, "cwd": "D:\\Projects\\treering"}
+
+    requests = [
+        {"_calls": [call("read", "D:\\Projects\\treering\\src\\Cost.py")]},
+        {
+            "_calls": [
+                call("read", "d:\\projects\\treering\\src\\cost.py"),
+                call("read", "D:\\Projects\\treering"),
+            ]
+        },
+    ]
+    files = find_files(requests)
+    assert files[0] == {
+        "path": "src/Cost.py",
+        "full": "D:\\Projects\\treering\\src\\Cost.py",
+        "outside": False,
+        "reads": 2,
+        "edits": 0,
+        "requests": 2,
+        "shell": 0,
+        "models": [],
+    }
+
+
+def test_model_runs_show_which_model_ran_when(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    for n, model in enumerate(("gemini-4-neon", "gemini-4-neon", "claude-5", "gemini-4-neon")):
+        run_hook(_event("UserPromptSubmit", prompt=f"p{n}", model=model), log_path)
+        _call(log_path, "Read", {"file_path": "a.py"}, f"r{n}")
+    (session,) = summarize(RingLog(log_path).rings())
+    runs = [(r["model"], r["first"], r["last"], r["requests"]) for r in session["model_runs"]]
+    assert runs == [("gemini-4-neon", 1, 2, 2), ("claude-5", 3, 3, 1), ("gemini-4-neon", 4, 4, 1)]
+    assert session["files"][0]["models"] == [
+        {"model": "gemini-4-neon", "calls": 3},
+        {"model": "claude-5", "calls": 1},
+    ]
+
+
+def test_shell_commands_count_the_files_they_plainly_touch(tmp_path):
+    from treering.summary import shell_files
+
+    assert shell_files("sed -n 1,40p src/a.py; head -5 README.md") == [
+        ("src/a.py", False),
+        ("README.md", False),
+    ]
+    assert shell_files("sed -i 's/a/b/' pyproject.toml") == [("pyproject.toml", True)]
+    assert shell_files("cat > notes.md <<'EOF'\nx > y.txt\nEOF") == [("notes.md", True)]
+    assert shell_files("uv run pytest -q 2>&1 | tail -3") == []
+    assert shell_files("python3 - <<'EOF'\nopen('a.py', 'w')\nEOF") == []
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_event("UserPromptSubmit", prompt="fix"), log_path)
+    _call(log_path, "Bash", {"command": f"cat {CWD}/src/a.py"}, "b1")
+    _call(log_path, "Bash", {"command": "sed -i 's/x/y/' src/a.py"}, "b2")
+    _call(log_path, "Bash", {"command": "pytest -q"}, "b3")
+    (session,) = summarize(RingLog(log_path).rings())
+    (entry,) = session["files"]
+    assert (entry["path"], entry["reads"], entry["edits"], entry["shell"]) == ("src/a.py", 1, 1, 2)
+    assert session["shell_calls"] == 3
+
+
+def test_shell_files_drop_cut_words_and_variables():
+    from treering.summary import SHELL_SUMMARY_LIMIT, shell_files
+
+    cut = ("cat src/a.py && " + "echo x && " * 30)[: SHELL_SUMMARY_LIMIT - 12] + " cat src/treeri"
+    cut = cut[:SHELL_SUMMARY_LIMIT]
+    assert len(cut) == SHELL_SUMMARY_LIMIT
+    assert [p for p, _ in shell_files(cut)] == ["src/a.py"]
+    assert shell_files("cat src/treering.py") == [("src/treering.py", False)]
+    assert shell_files("for r in a b; do cat out/r_$r.jsonl; done") == []
+
+
+def test_files_outside_the_project_sort_last(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_event("UserPromptSubmit", prompt="fix"), log_path)
+    _call(log_path, "Bash", {"command": "cat /tmp/scratch/a.json /tmp/scratch/a.json"}, "b1")
+    _call(log_path, "Bash", {"command": "cat src/a.py"}, "b2")
+    (session,) = summarize(RingLog(log_path).rings())
+    assert [(f["path"], f["outside"]) for f in session["files"]] == [
+        ("src/a.py", False),
+        ("/tmp/scratch/a.json", True),
+    ]
+
+
+def test_session_span_adds_dates_when_not_today_or_across_midnight():
+    from datetime import datetime, timedelta
+
+    from treering.summary import session_span
+
+    now = datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0)
+    today = session_span(now.isoformat(), (now + timedelta(minutes=5)).isoformat())
+    assert today == "12:00-12:05"
+    old = now - timedelta(days=3)
+    assert session_span(old.isoformat(), old.isoformat()) == f"{old.month}/{old.day} 12:00-12:00"
+    late = now.replace(hour=23, minute=40) - timedelta(days=1)
+    early = now.replace(hour=0, minute=20)
+    assert session_span(late.isoformat(), early.isoformat(), "–") == (
+        f"{late.month}/{late.day} 23:40–{early.month}/{early.day} 00:20"
+    )

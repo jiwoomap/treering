@@ -7,3 +7,4 @@ def _no_real_agent_data(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("xdg-cache")))
     monkeypatch.delenv("TREERING_GROK_BUILD_DB", raising=False)
     monkeypatch.setenv("TREERING_CURSOR_DB", str(tmp_path_factory.mktemp("state") / "none.vscdb"))
+    monkeypatch.setenv("TREERING_CLAUDE_DIR", str(tmp_path_factory.mktemp("claude")))

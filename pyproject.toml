@@ -1,6 +1,6 @@
 [project]
 name = "treering"
-version = "0.0.16"
+version = "0.1.2"
 description = "Least-knowledge security layer for LLM agents: prompt-injection isolation, provenance tags, human-in-the-loop approval, tamper-evident audit log."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -60,6 +60,7 @@ packages = ["src/treering"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "integrations/vscode" = "treering/sidebar"
+"examples/meeting_notes.yaml" = "treering/examples/meeting_notes.yaml"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

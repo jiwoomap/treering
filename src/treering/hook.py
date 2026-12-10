@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
 import sys
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -12,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from treering.context import detect_item_from_call, detect_items_from_prompt, snapshot_context
-from treering.cost import cursor_lineage, opencode_lineage
+from treering.cost import cursor_effort, cursor_lineage, effort_from_model, opencode_lineage
 from treering.policy import Rule, evaluate
 from treering.ringlog import RUN_ID, RingLog
 
@@ -27,6 +29,10 @@ SUMMARY_KEYS = (
     "url",
     "query",
     "prompt",
+    "message",
+    "text",
+    "content",
+    "description",
 )
 SUMMARY_LIMIT = 200
 ALWAYS_ENFORCED = frozenset({"treering-key", "treering-log", "treering-log-shell", "treering-seal"})
@@ -77,36 +83,171 @@ def _sha(obj: Any) -> str:
     return hashlib.sha256(_canonical(obj).encode()).hexdigest()
 
 
+_SURROGATE_PAIR = re.compile(r"\\u(d[89ab][0-9a-fA-F]{2})\\u(d[cdef][0-9a-fA-F]{2})", re.I)
+_UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+_TRAILING_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3})?$")
+_JSON_TEXT_FIELD = re.compile(
+    r'"(?:message|text|content|description)"\s*:\s*"((?:[^"\\]|\\.)*)', re.S
+)
+_LEADING_UPLOAD = re.compile(r'^(?:@"[^"]+"\s+)+(?=<(?:wake|relay)\b)')
+_NOISE_TAG = re.compile(
+    r"<(?:system-reminder|local-command-caveat|ide_opened_file|ide_selection)\b[^>]*>.*?"
+    r"</(?:system-reminder|local-command-caveat|ide_opened_file|ide_selection)>",
+    re.S,
+)
+_MONITOR_TITLE = re.compile(r'^Monitor event:\s*"(.*)"$', re.S)
+
+
+def _collapse(text: str) -> str:
+    return " ".join(html.unescape(text).split())
+
+
+def _tag_values(text: str, tag: str, attr: str = "") -> list[str]:
+    pat = rf"<{tag}\b[^>]*{attr}[^>]*>(.*?)</{tag}>" if attr else rf"<{tag}\b[^>]*>(.*?)</{tag}>"
+    return [cleaned for m in re.findall(pat, text, re.S) if (cleaned := _collapse(m))]
+
+
+def _decode_json_escapes(text: str) -> str:
+    text = _TRAILING_ESCAPE.sub("", text)
+    text = _SURROGATE_PAIR.sub(
+        lambda m: bytes(f"\\u{m.group(1)}\\u{m.group(2)}", "ascii").decode("unicode_escape"),
+        text,
+    )
+    text = _UNICODE_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    for raw, repl in (("\\n", " "), ("\\r", " "), ("\\t", " "), ('\\"', '"'), ("\\\\", "\\")):
+        text = text.replace(raw, repl)
+    return " ".join(text.split())
+
+
+def clean_tool_summary(text: str) -> str:
+    """Decode legacy JSON-escaped tool summaries into readable text."""
+    stripped = text.lstrip()
+    if not stripped.startswith(("{", "[")):
+        return text
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        for k in SUMMARY_KEYS:
+            if k in parsed and parsed[k]:
+                return " ".join(str(parsed[k]).split())[:SUMMARY_LIMIT]
+        return json.dumps(
+            parsed, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+        )[:SUMMARY_LIMIT]
+    match = _JSON_TEXT_FIELD.search(stripped)
+    if match:
+        return _decode_json_escapes(match.group(1))[:SUMMARY_LIMIT]
+    if "\\u" in stripped:
+        return _decode_json_escapes(stripped)[:SUMMARY_LIMIT]
+    return text
+
+
+def clean_prompt(text: str) -> str:
+    """Extract the human-readable prompt from Claude Code XML wrapper envelopes."""
+    cleaned = _NOISE_TAG.sub("", text).strip()
+    if not cleaned:
+        return ""
+    has_upload = bool(_LEADING_UPLOAD.match(cleaned))
+    body = _LEADING_UPLOAD.sub("", cleaned).strip()
+
+    if body.startswith("<wake"):
+        picked = (
+            _tag_values(body, "message", r'\btrigger="true"')
+            or _tag_values(body, "message", r'\bfrom="human"')
+            or _tag_values(body, "message")
+        )
+        if picked:
+            return picked[-1]
+        return "[image] [mention]" if has_upload else "[mention]"
+
+    if body.startswith("<relay"):
+        picked = (
+            _tag_values(body, "note")
+            or _tag_values(body, "message", r'\bfrom="human"')
+            or _tag_values(body, "message")
+            or _tag_values(body, "cited")
+        )
+        if picked:
+            return picked[0] if _tag_values(body, "note") else picked[-1]
+        return "[coordinator relay]"
+
+    if body.startswith("<task-notification"):
+        summaries = _tag_values(body, "summary")
+        events = _tag_values(body, "event")
+        if summaries:
+            summary = summaries[0]
+            mon = _MONITOR_TITLE.match(summary)
+            if mon:
+                label = mon.group(1)
+                ev = events[0].strip("[]") if events else ""
+                return f"[monitor] {ev} · {label}" if ev else f"[monitor] {label}"
+            return f"[task] {summary} · {events[0]}" if events else f"[task] {summary}"
+        task_ids = _tag_values(body, "task-id")
+        return f"[task] {task_ids[0]}" if task_ids else "[task notification]"
+
+    if "<command-name>" in body:
+        cmds = _tag_values(body, "command-name")
+        args = _tag_values(body, "command-args")
+        if cmds:
+            return f"{cmds[0]} {args[0]}".strip() if args else cmds[0]
+
+    return " ".join(cleaned.split())
+
+
 def summarize(tool_input: Any) -> str:
     if isinstance(tool_input, dict):
         for k in SUMMARY_KEYS:
             if k in tool_input and tool_input[k]:
                 return str(tool_input[k])[:SUMMARY_LIMIT]
-    return _canonical(tool_input)[:SUMMARY_LIMIT]
+    return json.dumps(
+        tool_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    )[:SUMMARY_LIMIT]
 
 
-def _lock_on_windows(lock: Any) -> None:
+def _lock_on_windows(lock: Any) -> bool:
+    try:
+        import msvcrt
+    except ImportError:
+        return False
+    deadline = time.monotonic() + 10.0
+    while True:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
+
+
+def _unlock_on_windows(lock: Any) -> None:
     try:
         import msvcrt
 
-        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
     except (ImportError, OSError):
-        return
+        pass
 
 
 @contextmanager
 def _locked(log_path: Path):
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(str(log_path) + ".lock", "w")
+    lock = open(str(log_path) + ".lock", "a+b")
+    win_locked = False
     try:
-        import fcntl
+        try:
+            import fcntl
 
-        fcntl.flock(lock, fcntl.LOCK_EX)
-    except ImportError:
-        _lock_on_windows(lock)
-    try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except ImportError:
+            win_locked = _lock_on_windows(lock)
         yield
     finally:
+        if win_locked:
+            _unlock_on_windows(lock)
         lock.close()
 
 
@@ -208,6 +349,23 @@ def _model_name(event: dict[str, Any]) -> str:
     return str(model or "").split("@", 1)[0].rsplit("/", 1)[-1]
 
 
+def _model_effort(event: dict[str, Any], conversation_id: str) -> str:
+    for key in ("effort", "reasoning_effort", "variant"):
+        val = event.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip().lower()
+    for key in ("model", "model_id"):
+        raw = event.get(key)
+        if isinstance(raw, dict):
+            raw = raw.get("modelID") or raw.get("id")
+        found = effort_from_model(str(raw or ""))
+        if found:
+            return found
+    if conversation_id:
+        return cursor_effort(conversation_id)
+    return ""
+
+
 def _succeeded(response: Any) -> bool | None:
     if isinstance(response, str):
         try:
@@ -285,6 +443,10 @@ def run_hook(
     model = _model_name(event)
     if model:
         payload["model"] = model
+    conv_id = str(event.get("conversation_id") or "") if cursor else ""
+    effort = _model_effort(event, conv_id)
+    if effort:
+        payload["effort"] = effort
 
     session = str(payload[RUN_ID] or "")
     if payload["module"] == "claude-code" and session.startswith(OPENCODE_SESSION_PREFIX):
@@ -367,7 +529,7 @@ def run_hook(
         prompt = str(event.get("prompt", ""))
         payload |= {
             "action": "prompt",
-            "summary": prompt[:SUMMARY_LIMIT],
+            "summary": clean_prompt(prompt)[:SUMMARY_LIMIT],
             "input_hash": _sha(prompt),
         }
         if cursor:

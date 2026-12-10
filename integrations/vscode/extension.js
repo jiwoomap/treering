@@ -60,15 +60,6 @@ class CallsProvider {
   }
 }
 
-const LINE_ICONS = {
-  read: "eye",
-  edited: "edit",
-  ran: "terminal",
-  spawned: "organization",
-  flagged: "warning",
-  model: "hubot",
-  waste: "flame",
-};
 const BIG_OUTPUT_BYTES = 50000;
 
 function plural(count, noun) {
@@ -114,19 +105,26 @@ async function openLocalFile(filePath) {
   }
 }
 
+const EXEC_MAX_BUFFER = 32 * 1024 * 1024;
+
 function runTreering(args) {
   const attempt = (candidates) =>
     new Promise((resolve) => {
       if (!candidates.length) return resolve(null);
       const [command, prefix] = candidates[0];
-      execFile(command, [...prefix, ...args], { timeout: 15000, env: CHILD_ENV }, (error, stdout) => {
-        if (error) return resolve(attempt(candidates.slice(1)));
-        try {
-          resolve(JSON.parse(stdout));
-        } catch {
-          resolve(attempt(candidates.slice(1)));
+      execFile(
+        command,
+        [...prefix, ...args],
+        { timeout: 15000, maxBuffer: EXEC_MAX_BUFFER, env: CHILD_ENV },
+        (error, stdout) => {
+          if (error) return resolve(attempt(candidates.slice(1)));
+          try {
+            resolve(JSON.parse(stdout));
+          } catch {
+            resolve(attempt(candidates.slice(1)));
+          }
         }
-      });
+      );
     });
   return attempt(treeringCommands());
 }
@@ -426,7 +424,6 @@ details.sess:not([open]) > summary.session .when { opacity: 0.82; }
 
 function graphHtml(sessions, nonce) {
   const blocks = sessions.map((session, index) => {
-    const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
     let branch = false;
     const rows = session.nodes.map((node, index) => {
       const through = branch && node.kind !== "open";
@@ -449,12 +446,17 @@ function graphHtml(sessions, nonce) {
         : session.model
           ? `<span class="model">${escapeHtml(session.model)}</span>`
           : "";
+    const runs = session.model_runs || [];
     const breakdown =
-      used.length > 1
-        ? `<div class="modelrow">${used.map((m) => `<span>${escapeHtml(m.model)} <b>${escapeHtml(m.text)}</b></span>`).join("")}</div>`
-        : "";
+      runs.length > 1
+        ? `<div class="modelrow">${runs
+            .map((r) => `<span class="mtag" style="${tone(modelColor(sessionModels(session).indexOf(r.model)))}"><i></i>${escapeHtml(r.model)} <b>${escapeHtml(runSpan(r))}</b></span>`)
+            .join("")}</div>`
+        : used.length > 1
+          ? `<div class="modelrow">${used.map((m) => `<span>${escapeHtml(m.model)} <b>${escapeHtml(m.text)}</b></span>`).join("")}</div>`
+          : "";
     const chips = `<span class="chips">${model}${costChip(session)}${sealChip(session)}</span>`;
-    const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
+    const when = `${escapeHtml(session.agent)} · ${timeSpan(session.start, session.end)}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
     const open = index === 0 ? " open" : "";
@@ -521,6 +523,11 @@ body { margin: 0; padding: 4px 0 110px; font-family: var(--vscode-font-family, -
 .modelrow { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 0 12px 4px 34px; font-size: 0.85em;
   color: ${LANE_COLORS[1]}; }
 .modelrow b { font-weight: 600; color: var(--vscode-foreground, #cccccc); }
+.modelrow .mtag { display: inline-flex; align-items: center; gap: 4px; color: var(--c); }
+.modelrow .mtag i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.modelrow .mtag b { color: inherit; opacity: 0.8; font-weight: 500; }
+body.vscode-light .modelrow .mtag { color: var(--cl); }
+body.vscode-light .modelrow .mtag i { background: var(--cl); }
 .tip .modelline { color: ${LANE_COLORS[1]}; }
 .badge.waste, .wastechip, .wastemark, .tip .wasteline { color: ${WASTE_COLOR}; }
 .badge.waste { border: 1px solid ${WASTE_COLOR}; }
@@ -573,6 +580,20 @@ function dayPrefix(ts) {
   return `${date.getMonth() + 1}/${date.getDate()} `;
 }
 
+// "14:02–14:20" today, "12/9 14:02–14:20" on another day, and both dates when the
+// span crosses midnight ("12/9 23:40–12/10 00:20").
+function timeSpan(start, end) {
+  const a = new Date(start);
+  const b = new Date(end);
+  const from = clock(start).slice(0, 5);
+  const to = clock(end).slice(0, 5);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || a.toDateString() === b.toDateString()) {
+    return `${dayPrefix(start)}${from === to ? from : `${from}–${to}`}`;
+  }
+  const day = (d) => `${d.getMonth() + 1}/${d.getDate()} `;
+  return `${day(a)}${from}–${day(b)}${to}`;
+}
+
 function freshNonce() {
   return crypto.randomBytes(16).toString("hex");
 }
@@ -593,6 +614,13 @@ const INSIGHTS_LEGEND = `<div class="legend">
 <span><i class="sw" style="background:${PHASE_COLORS.other}"></i>other</span>
 <span><b class="fricmark">⚡</b>friction</span></div>`;
 
+function modelLabel(model, effort) {
+  if (!model) return "";
+  if (!effort) return model;
+  const parts = String(model).toLowerCase().replace(/_/g, "-").split("-");
+  return parts.includes(String(effort).toLowerCase()) ? model : `${model} · ${effort}`;
+}
+
 function insightsTip(req) {
   const lines = [];
   if (req.prompt) {
@@ -601,6 +629,16 @@ function insightsTip(req) {
   }
   if (req.cost_text) {
     lines.push(`<div class="ask">cost ${escapeHtml(req.cost_text)}</div>`);
+  }
+  const usedModels = req.models && req.models.length
+    ? req.models
+    : req.main_model
+      ? [{ model: req.main_model, text: "" }]
+      : [];
+  for (const used of usedModels) {
+    const label = used.model === req.main_model ? modelLabel(used.model, req.effort) : used.model;
+    const note = req.switched && used.model === req.main_model ? " · switched to this model here" : "";
+    lines.push(`<div class="modelline">model ${escapeHtml(`${label} ${used.text || ""}`.trim())}<span class="muted">${note}</span></div>`);
   }
   for (const chg of req.context_changes || []) {
     const sha = chg.to_sha ? ` #${chg.to_sha}` : "";
@@ -622,19 +660,23 @@ function insightsHtml(payload, nonce) {
   const sessions = Array.isArray(payload) ? payload : (payload && payload.sessions) || [];
   const versions = Array.isArray(payload) ? [] : (payload && payload.versions) || [];
   const blocks = sessions.map((session, index) => {
-    const span = `${clock(session.start).slice(0, 5)}–${clock(session.end).slice(0, 5)}`;
     const fEntries = Object.entries(session.friction_counts || {});
     const fChip = fEntries.length
       ? `<span class="fricchip">⚡ ${escapeHtml(fEntries.slice(0, 2).map(([k, n]) => `${k} ${n}`).join(" · "))}</span>`
       : "";
     const chips = `<span class="chips">${fChip}${costChip(session)}</span>`;
-    const when = `${escapeHtml(session.agent)} · ${dayPrefix(session.end)}${span}`;
+    const when = `${escapeHtml(session.agent)} · ${timeSpan(session.start, session.end)}`;
     const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
     const title = `<summary class="session">${lead}${chips}</summary>`;
     const harness = harnessStrip(session.context);
     const reqs = (session.requests || []).map((req) => {
       const prompt = req.prompt ? `&ldquo;${escapeHtml(req.prompt)}&rdquo;` : "(earlier request, not recorded)";
-      const swap = req.switched && req.main_model ? `<span class="swap">⇄ ${escapeHtml(req.main_model)}</span>` : "";
+      const mText = modelLabel(req.main_model, req.effort);
+      const modelBadge = mText
+        ? req.switched
+          ? `<span class="swap" title="model switched: ${escapeHtml(mText)}">⇄ ${escapeHtml(mText)}</span>`
+          : `<span class="mtag" title="${escapeHtml(mText)}">${escapeHtml(mText)}</span>`
+        : "";
       const chg = changeBadges(req.context_changes);
       const total = (req.phases && req.phases.total) || 0;
       const segs = total
@@ -653,8 +695,8 @@ function insightsHtml(payload, nonce) {
       const hasHigh = (req.friction || []).some((f) => f.severity === "high");
       const tint = hasHigh ? " flag-deny" : (req.friction || []).length ? " flag-ask" : "";
       return `<div class="icard${tint}">
-        <div class="ihead"><span class="num">${req.number}.</span><span class="prompt">${prompt}</span><span class="chips right">${chg}${swap}${costChip(req)}</span></div>
-        <div class="ibarrow"><div class="ibar">${segs}</div><span class="icounts">${escapeHtml(counts)}</span></div>
+        <div class="ihead"><span class="num">${req.number}.</span><span class="prompt">${prompt}</span><span class="chips right">${chg}${costChip(req)}</span></div>
+        <div class="ibarrow"><div class="ibar">${segs}</div><span class="icounts">${escapeHtml(counts)}</span>${modelBadge}</div>
         ${fric ? `<div class="ifric">${fric}</div>` : ""}
         ${insightsTip(req)}
       </div>`;
@@ -690,7 +732,9 @@ details[open] > summary.session .chev { transform: rotate(90deg); }
   color: var(--vscode-descriptionForeground, #9d9d9d); border: 1px solid currentColor; }
 .cost.mid { color: ${LEVEL_COLORS.ask}; }
 .cost.high { color: #1e1e1e; background: ${LEVEL_COLORS.deny}; border-color: ${LEVEL_COLORS.deny}; font-weight: 600; }
-.swap { flex: none; max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-size: 0.82em; color: ${LANE_COLORS[1]}; }
+.swap { flex: none; margin-left: 6px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; }
+.mtag { flex: none; margin-left: 6px; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82em; color: ${LANE_COLORS[1]}; opacity: 0.85; }
+.tip .modelline { color: ${LANE_COLORS[1]}; }
 .icard { position: relative; padding: 6px 10px 7px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
 .flag-ask { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.ask}; background: rgba(229, 192, 123, 0.04); }
 .flag-deny { box-shadow: inset 3px 0 0 ${LEVEL_COLORS.deny}; background: rgba(224, 108, 117, 0.06); }
@@ -762,72 +806,195 @@ class GraphViewProvider {
   }
 }
 
-class SummaryProvider {
+const FILES_SHOWN = 30;
+
+function splitPath(path) {
+  const cut = path.replace(/\/+$/, "").lastIndexOf("/");
+  return cut < 0 ? { dir: "", base: path } : { dir: path.slice(0, cut), base: path.slice(cut + 1) };
+}
+
+function fileLabels(files) {
+  const seen = {};
+  for (const f of files) {
+    const { base } = splitPath(f.path);
+    seen[base] = (seen[base] || 0) + 1;
+  }
+  return files.map((f) => {
+    const { dir, base } = splitPath(f.path);
+    if (seen[base] < 2 || !dir) return base;
+    return `${dir.slice(dir.lastIndexOf("/") + 1)}/${base}`;
+  });
+}
+
+function sessionModels(session) {
+  const seen = [];
+  for (const run of session.model_runs || []) if (!seen.includes(run.model)) seen.push(run.model);
+  return seen;
+}
+
+function runSpan(run) {
+  const requests = run.first === run.last ? `#${run.first}` : `#${run.first}–${run.last}`;
+  return `${requests} · ${timeSpan(run.start, run.end)}`;
+}
+
+const PASTEL = {
+  read: ["#8ec5ff", "#2b6cb0"],
+  edit: ["#a6e3a1", "#2f7d32"],
+  models: [
+    ["#c9b6ff", "#6b4fbb"],
+    ["#ffb3c7", "#b4416b"],
+    ["#f9d29b", "#a3620a"],
+    ["#9fe0d0", "#1f7a66"],
+    ["#b8d4ff", "#3a5fa8"],
+  ],
+};
+
+function modelColor(index) {
+  return PASTEL.models[index % PASTEL.models.length];
+}
+
+function tone(pair) {
+  return `--c:${pair[0]};--cl:${pair[1]}`;
+}
+
+function fileRow(file, label, palette, multi) {
+  const chips = [];
+  if (file.reads) {
+    const across = file.requests > 1 ? `<span class="dim"> · ${file.requests} req</span>` : "";
+    chips.push(`<span class="pill" style="${tone(PASTEL.read)}">read ${file.reads}${across}</span>`);
+  }
+  if (file.edits) chips.push(`<span class="pill" style="${tone(PASTEL.edit)}">edit ${file.edits}</span>`);
+  if (file.shell) chips.push(`<span class="pill sh">sh</span>`);
+  const open = file.full && (file.full.startsWith("/") || /^[A-Za-z]:/.test(file.full)) ? file.full : "";
+  const tip = [file.full || file.path];
+  if (file.reads) tip.push(`read ${file.reads}× in ${plural(file.requests, "request")}`);
+  if (file.edits) tip.push(`edited ${file.edits}×`);
+  if (file.shell) tip.push(`${file.shell} of these seen in shell commands (best guess)`);
+  for (const m of file.models || []) tip.push(`${m.model}: ${plural(m.calls, "call")}`);
+  const name = `<span class="fname"${open ? ` data-open="${escapeHtml(open)}"` : ""}>${escapeHtml(label)}</span>`;
+  let models = "";
+  if (multi && (file.models || []).length) {
+    const parts = file.models.map(
+      (m) =>
+        `<span class="mtag" style="${tone(palette[m.model] || modelColor(0))}"><i></i>${escapeHtml(m.model)} <b>${m.calls}</b></span>`,
+    );
+    models = `<div class="fmodels">${parts.join("")}</div>`;
+  }
+  return `<div class="frow" title="${escapeHtml(tip.join("\n"))}"><div class="fline">${name}<span class="pills">${chips.join("")}</span></div>${models}</div>`;
+}
+
+function filesHtml(sessions, nonce) {
+  const blocks = sessions.map((session, index) => {
+    const files = session.files || [];
+    const models = sessionModels(session);
+    const palette = {};
+    models.forEach((model, i) => (palette[model] = modelColor(i)));
+    const multi = models.length > 1;
+    const inside = files.filter((f) => !f.outside);
+    const outside = files.filter((f) => f.outside);
+    const labels = fileLabels(inside);
+    const rows = inside.slice(0, FILES_SHOWN).map((f, i) => fileRow(f, labels[i], palette, multi));
+    if (inside.length > FILES_SHOWN) rows.push(`<div class="more">+${inside.length - FILES_SHOWN} more files</div>`);
+    if (outside.length) {
+      const outRows = outside.slice(0, FILES_SHOWN).map((f) => fileRow(f, f.path, palette, multi));
+      if (outside.length > FILES_SHOWN) outRows.push(`<div class="more">+${outside.length - FILES_SHOWN} more files</div>`);
+      rows.push(
+        `<details class="outside"><summary class="more">${CHEVRON}outside the project · ${plural(outside.length, "file")}</summary>${outRows.join("")}</details>`,
+      );
+    }
+    if (!files.length) {
+      const ran = session.shell_calls || 0;
+      rows.push(
+        ran
+          ? `<div class="more">no file tools used · ${plural(ran, "shell command")}; files changed inside scripts aren't visible</div>`
+          : '<div class="more">no files read or edited</div>',
+      );
+    }
+    const tags = models
+      .map((m) => `<span class="mtag" style="${tone(palette[m])}"><i></i>${escapeHtml(m)}</span>`)
+      .join("");
+    const runTip = (session.model_runs || []).map((r) => `${r.model}  ${runSpan(r)}`).join("\n");
+    const when = `${escapeHtml(session.agent)} · ${timeSpan(session.start, session.end)}`;
+    const lead = `<span class="lead">${CHEVRON}<span class="when">${when}</span></span>`;
+    const count = `<span class="count">${plural(inside.length, "file")}${outside.length ? ` +${outside.length}` : ""}</span>`;
+    const title = `<summary class="session" title="${escapeHtml(runTip)}">${lead}${count}</summary>`;
+    const modelLine = tags ? `<div class="smodels">${tags}</div>` : "";
+    const open = index === 0 ? " open" : "";
+    return `<details class="sess" data-id="${escapeHtml(session.run)}"${open}>${title}${modelLine}${rows.join("")}</details>`;
+  });
+  const body = blocks.length
+    ? blocks.join("")
+    : '<p class="empty">No sessions yet. Each session lists the files the agent read and edited, most read first, counted across all its requests.</p>';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';${nonce ? ` script-src 'nonce-${nonce}';` : ""}">
+<style>
+body { margin: 0; padding: 2px 0 40px; font-family: var(--vscode-font-family, -apple-system, sans-serif);
+  font-size: var(--vscode-font-size, 13px); color: var(--vscode-foreground, #cccccc);
+  background: var(--vscode-sideBar-background, #1e1e1e); }
+.empty, .more { padding: 4px 12px 4px 28px; font-size: 0.85em; color: var(--vscode-descriptionForeground, #9d9d9d); }
+summary.session { display: flex; justify-content: space-between; align-items: center; gap: 8px; cursor: pointer;
+  list-style: none; padding: 7px 10px 4px 2px; border-radius: 4px; }
+summary.session::-webkit-details-marker { display: none; }
+summary.session:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.06)); }
+.lead { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.chevbox { display: inline-flex; width: 16px; justify-content: center; }
+.chev { flex: none; transition: transform 0.12s; }
+details[open] > summary.session .chev { transform: rotate(90deg); }
+.when { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+details.sess:not([open]) > summary.session .when { opacity: 0.75; }
+.count { flex: none; font-size: 0.85em; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.smodels, .fmodels { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.smodels { padding: 0 10px 6px 24px; }
+.frow { margin: 0 8px 3px 20px; padding: 4px 8px; border-radius: 5px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.05); }
+.frow:nth-of-type(even) { background: rgba(255, 255, 255, 0.055); }
+.frow:hover { background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.09)); }
+body.vscode-light .frow { background: rgba(0, 0, 0, 0.03); border-color: rgba(0, 0, 0, 0.06); }
+body.vscode-light .frow:nth-of-type(even) { background: rgba(0, 0, 0, 0.05); }
+details.outside > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 2px; }
+details.outside > summary::-webkit-details-marker { display: none; }
+details.outside[open] > summary .chev { transform: rotate(90deg); }
+details.outside .frow { opacity: 0.75; }
+details.sess + details.sess { border-top: 1px solid rgba(128, 128, 128, 0.18); }
+.fline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fname[data-open] { cursor: pointer; }
+.fname[data-open]:hover { text-decoration: underline; }
+.pills { flex: none; display: inline-flex; gap: 4px; }
+.pill { padding: 0 6px; border-radius: 8px; font-size: 0.8em; line-height: 1.6; white-space: nowrap;
+  font-variant-numeric: tabular-nums; color: var(--c);
+  background: color-mix(in srgb, var(--c) 16%, transparent); }
+.pill .dim { opacity: 0.75; }
+.pill.sh { color: var(--vscode-descriptionForeground, #9d9d9d); background: rgba(128, 128, 128, 0.16);
+  font-family: var(--vscode-editor-font-family, monospace); }
+.fmodels { padding: 1px 0 0 10px; }
+.mtag { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78em; white-space: nowrap; color: var(--c); }
+.mtag i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.mtag b { font-weight: 600; font-variant-numeric: tabular-nums; }
+body.vscode-light .pill, body.vscode-light .mtag { color: var(--cl); }
+body.vscode-light .pill { background: color-mix(in srgb, var(--cl) 12%, transparent); }
+body.vscode-light .mtag i { background: var(--cl); }
+</style></head><body>${body}${nonce ? `<script nonce="${nonce}">${REMEMBER_OPEN}</script>` : ""}</body></html>`;
+}
+
+class FilesViewProvider {
   constructor() {
     this.sessions = [];
-    this.emitter = new vscode.EventEmitter();
-    this.onDidChangeTreeData = this.emitter.event;
+    this.view = null;
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = { enableScripts: true };
+    view.webview.onDidReceiveMessage((msg) => {
+      if (msg && msg.type === "openFile") openLocalFile(msg.path);
+    });
+    view.webview.html = filesHtml(this.sessions, freshNonce());
   }
 
   update(sessions) {
     this.sessions = sessions;
-    this.emitter.fire();
-  }
-
-  getChildren(node) {
-    if (!node) return this.sessions.map((session, index) => ({ kind: "session", session, newest: index === 0 }));
-    if (node.kind === "session") {
-      return node.session.requests.map((request) => ({ kind: "request", request, open: node.newest }));
-    }
-    if (node.kind === "request") {
-      return node.request.lines.map(([label, text, mark]) => ({ kind: "line", label, text, mark }));
-    }
-    return [];
-  }
-
-  getTreeItem(node) {
-    const { Collapsed, Expanded } = vscode.TreeItemCollapsibleState;
-    if (node.kind === "session") {
-      const s = node.session;
-      const span = `${clock(s.start).slice(0, 5)}–${clock(s.end).slice(0, 5)}`;
-      const item = new vscode.TreeItem(`${s.agent} · ${span}`, node.newest ? Expanded : Collapsed);
-      const used = s.models || [];
-      const model = used.length > 1 ? ` · ${used.length} models` : used.length ? ` · ${used[0].model}` : "";
-      item.description = plural(s.requests.length, "request") + model + (s.cost_text ? ` · ${s.cost_text}` : "");
-      item.tooltip = used.length ? modelsText(used) : undefined;
-      item.iconPath = new vscode.ThemeIcon("history");
-      return item;
-    }
-    if (node.kind === "request") {
-      const r = node.request;
-      const flags = r.flagged.length;
-      const item = new vscode.TreeItem(r.prompt || "(earlier request, not recorded)", node.open || flags ? Expanded : Collapsed);
-      const wasted =
-        (r.cost_text ? ` · ${r.cost_text}` : "") + (r.waste && r.waste.length ? ` · ${r.waste.length} waste` : "");
-      item.description = `${plural(r.calls, "call")}${flags ? ` · ${flags} flagged` : ""}${wasted}`;
-      item.tooltip = r.prompt || "";
-      const denied = r.flagged.some((flag) => flag.outcome.includes("deny"));
-      item.iconPath = !flags
-        ? new vscode.ThemeIcon("comment")
-        : new vscode.ThemeIcon(
-            denied ? "error" : "warning",
-            new vscode.ThemeColor(denied ? "list.errorForeground" : "list.warningForeground"),
-          );
-      return item;
-    }
-    const item = new vscode.TreeItem(node.text);
-    item.description = node.mark ? `${node.label} · ↯ ${node.mark}` : node.label;
-    item.tooltip = node.mark ? `${node.text}\nwaste: ${node.mark}` : node.text;
-    if (node.mark) {
-      item.iconPath = new vscode.ThemeIcon("flame", new vscode.ThemeColor("list.warningForeground"));
-      return item;
-    }
-    const failed = node.label === "ran" && node.text.includes("failed");
-    item.iconPath =
-      node.label === "flagged" || failed
-        ? new vscode.ThemeIcon(failed ? "error" : "warning", new vscode.ThemeColor("list.warningForeground"))
-        : new vscode.ThemeIcon(LINE_ICONS[node.label] || "circle-small");
-    return item;
+    if (this.view) this.view.webview.html = filesHtml(sessions, freshNonce());
   }
 }
 
@@ -836,16 +1003,15 @@ function activate(context) {
   const graphRegistration = vscode.window.registerWebviewViewProvider("treering.graph", graph);
   const insights = new InsightsViewProvider();
   const insightsRegistration = vscode.window.registerWebviewViewProvider("treering.insights", insights);
-  const summary = new SummaryProvider();
-  const summaryView = vscode.window.createTreeView("treering.summary", { treeDataProvider: summary });
+  const files = new FilesViewProvider();
+  const filesRegistration = vscode.window.registerWebviewViewProvider("treering.files", files);
   let summaryLoading = false;
   const refreshSummary = async (file) => {
     if (summaryLoading) return;
     summaryLoading = true;
     try {
       const sessions = await loadSummary(file);
-      summaryView.message = sessions === null ? "Install the CLI to see summaries: uv tool install treering" : undefined;
-      summary.update(sessions || []);
+      files.update(sessions || []);
       graph.update((await loadGraph(file)) || []);
       insights.update((await loadInsights(file)) || []);
     } finally {
@@ -882,7 +1048,7 @@ function activate(context) {
   context.subscriptions.push(
     graphRegistration,
     insightsRegistration,
-    summaryView,
+    filesRegistration,
     liveView,
     flaggedView,
     { dispose: () => clearInterval(timer) },
@@ -902,7 +1068,8 @@ function deactivate() {}
 module.exports = {
   activate,
   deactivate,
-  SummaryProvider,
+  FilesViewProvider,
+  filesHtml,
   CallsProvider,
   loadSummary,
   loadGraph,

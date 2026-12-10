@@ -4,7 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 from treering.cli import main
-from treering.hook import run_hook, summarize
+from treering.hook import clean_prompt, clean_tool_summary, run_hook, summarize
 from treering.ringlog import RingLog, generate_root_key, init_key_file
 
 _IDS = itertools.count()
@@ -90,3 +90,48 @@ def test_cli_hook_reads_stdin_and_never_blocks_on_error(tmp_path, monkeypatch, c
     monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
     assert main(["hook", "--log", str(log_path)]) == 1
     assert "treering hook:" in capsys.readouterr().err
+
+
+def test_summarize_preserves_unicode_and_extracts_message():
+    assert summarize({"message": "확인했습니다"}) == "확인했습니다"
+    assert summarize({"payload": "한글"}) == '{"payload":"한글"}'
+
+
+def test_clean_tool_summary_decodes_legacy_escaped_json():
+    truncated = (
+        '{"message":"\\ud655\\uc778\\ud588\\uc2b5\\ub2c8\\ub2e4. '
+        "v0.0.18 \\ud0dc\\uadf8\\n\\u2713 \\uc644\\ub8"
+    )
+    assert clean_tool_summary(truncated) == "확인했습니다. v0.0.18 태그 ✓ 완"
+    assert clean_tool_summary("echo '\\ud655'") == "echo '\\ud655'"
+
+
+def test_clean_prompt_unwraps_claude_code_envelopes(tmp_path):
+    wake = (
+        '@"/tmp/upload.png" <wake reason="mention">'
+        '<project id="p"><thread ts="t">'
+        '<message from="human">이전 메시지</message>'
+        '<message trigger="true" from="human">배포해줘</message>'
+        "</thread></project></wake>"
+    )
+    assert clean_prompt(wake) == "배포해줘"
+
+    relay = '<relay from="coordinator"><note>Release v0.0.18</note></relay>'
+    assert clean_prompt(relay) == "Release v0.0.18"
+
+    task = (
+        "<task-notification><task-id>abc</task-id>"
+        '<summary>Monitor event: "wait for 0.0.16"</summary>'
+        "<event>ovsx=0.0.16 vsm=0.0.15</event></task-notification>"
+    )
+    assert clean_prompt(task) == "[monitor] ovsx=0.0.16 vsm=0.0.15 · wait for 0.0.16"
+
+    cmd = "<command-name>/commit</command-name><command-args>fix bug</command-args>"
+    assert clean_prompt(cmd) == "/commit fix bug"
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        {"session_id": "cc-1", "hook_event_name": "UserPromptSubmit", "prompt": wake},
+        log_path,
+    )
+    assert RingLog(log_path).rings()[0].payload["summary"] == "배포해줘"

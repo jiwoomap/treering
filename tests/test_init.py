@@ -154,6 +154,19 @@ def test_uvx_cache_executable_is_refused(monkeypatch):
     assert init.find_executable() == [os.path.abspath("/Users/u/.local/bin/treering")]
 
 
+def test_windows_exe_hook_is_recognized_for_removal(tmp_path):
+    p = init.Plan(
+        home=tmp_path / "home",
+        cwd=tmp_path / "proj",
+        command=[r"C:\Users\u\.local\bin\treering.EXE"],
+    )
+    p.home.mkdir()
+    p.cwd.mkdir()
+    init.run(p, ["claude", "grok-build"])
+    lines = init.run(p, ["claude", "grok-build"], remove=True)
+    assert all("removed from" in line for line in lines)
+
+
 def test_installed_command_blocks_end_to_end(tmp_path, monkeypatch, capsys):
     """The exact argv that init writes, fed back through the CLI, enforces the pack."""
     p = plan(tmp_path)

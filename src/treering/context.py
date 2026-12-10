@@ -871,7 +871,8 @@ def version_stats(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def osc8_link(label: str, path: str, color: bool) -> str:
     if not color or not path:
         return label
-    uri = Path(path).as_uri() if Path(path).is_absolute() else path
+    p = Path(path)
+    uri = p.as_uri() if p.is_absolute() else path
     return f"\033]8;;{uri}\033\\{label}\033]8;;\033\\"
 
 

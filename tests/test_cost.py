@@ -605,3 +605,165 @@ def test_grok_build_reported_tokens_fall_back_to_list_prices(tmp_path, monkeypat
     (session,) = summarize(rings, newest_first=False)
     expected = (500_000 * 3.0 + 500_000 * 0.30 + 100_000 * 15.0) / 1_000_000
     assert abs(session["requests"][0]["cost"]["usd"] - expected) < 1e-4
+
+
+def test_claude_code_transcript_supplies_exact_cost_model_and_clean_prompts(tmp_path, monkeypatch):
+    claude_home = tmp_path / "claude"
+    monkeypatch.setenv("TREERING_CLAUDE_DIR", str(claude_home))
+    log_path = tmp_path / "rings.jsonl"
+    session_id = "cc-session-1"
+
+    log = RingLog(log_path)
+    t0 = "2026-12-07T14:51:41.000000+00:00"
+    t1 = "2026-12-07T14:51:43.000000+00:00"
+    t2 = "2026-12-07T14:51:44.000000+00:00"
+    log.append(
+        ts=t0,
+        run_id=session_id,
+        module="claude-code",
+        action="prompt",
+        summary='<wake reason="mention" current-time="2026-12-07T14:51:40Z"><project><thread><m',
+    )
+    log.append(
+        ts=t1,
+        run_id=session_id,
+        module="claude-code",
+        action="tool:mcp__remote__send_message",
+        tool_use_id="u1",
+        summary='{"message":"\\ud655\\uc778\\ud588\\uc2b5\\ub2c8\\ub2e4"}',
+        decision="allow",
+        input_bytes=40,
+    )
+    log.append(
+        ts=t2,
+        run_id=session_id,
+        module="claude-code",
+        action="result:mcp__remote__send_message",
+        tool_use_id="u1",
+        summary='{"message":"\\ud655\\uc778\\ud588\\uc2b5\\ub2c8\\ub2e4"}',
+        ok=True,
+        output_bytes=12,
+    )
+
+    proj = claude_home / "projects" / "-work-app"
+    proj.mkdir(parents=True)
+    transcript = proj / f"{session_id}.jsonl"
+    records = [
+        {
+            "type": "user",
+            "timestamp": "2026-12-07T14:51:41.200Z",
+            "message": {
+                "content": (
+                    '<wake reason="mention" current-time="2026-12-07T14:51:40Z">'
+                    '<project><thread><message trigger="true" from="human">했다</message>'
+                    "</thread></project></wake>"
+                )
+            },
+        },
+        {
+            "type": "assistant",
+            "timestamp": "2026-12-07T14:51:42.500Z",
+            "message": {
+                "id": "msg_1",
+                "model": "claude-opus-5-5",
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 50,
+                    "cache_read_input_tokens": 50000,
+                    "cache_creation_input_tokens": 1000,
+                },
+            },
+        },
+        {
+            "type": "assistant",
+            "timestamp": "2026-12-07T14:51:42.900Z",
+            "message": {
+                "id": "msg_1",
+                "model": "claude-opus-5-5",
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 200,
+                    "cache_read_input_tokens": 50000,
+                    "cache_creation_input_tokens": 1000,
+                },
+            },
+        },
+        {
+            "type": "cost-state",
+            "sessionId": session_id,
+            "totalCostUSD": 0.42,
+            "hasUnknownModelCost": False,
+            "modelUsage": {"claude-opus-5-5": {"costUSD": 0.42}},
+        },
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+    rings = log.rings()
+    (session,) = summarize(rings, days=0, newest_first=False)
+    assert session["model"] == "claude-opus-5-5"
+    assert session["cost"] == {"usd": 0.42, "exact": True}
+    assert session["cost_text"] == "$0.42"
+    assert session["requests"][0]["prompt"] == "했다"
+
+    (graph,) = graph_data(rings, days=0, newest_first=False)
+    req_node = next(n for n in graph["nodes"] if n["kind"] == "request")
+    call_node = next(n for n in graph["nodes"] if n["kind"] == "call")
+    assert req_node["text"] == "했다"
+    assert req_node["cost_text"] == "$0.42"
+    assert call_node["text"] == "확인했습니다"
+
+
+def test_effort_is_captured_from_state_and_shown_in_insights(tmp_path, monkeypatch):
+    from treering.insights import insights_data, render_insights
+
+    db = tmp_path / "state.vscdb"
+    connection = sqlite3.connect(db)
+    connection.execute("create table cursorDiskKV (key text unique, value blob)")
+    composer = {
+        "modelConfig": {
+            "modelName": "gemini-4-neon",
+            "selectedModels": [
+                {
+                    "modelId": "gemini-4-neon",
+                    "parameters": [{"id": "reasoning_effort", "value": "medium"}],
+                }
+            ],
+        }
+    }
+    connection.execute(
+        "insert into cursorDiskKV values (?, ?)", ("composerData:c-eff", json.dumps(composer))
+    )
+    connection.commit()
+    connection.close()
+    monkeypatch.setenv("TREERING_CURSOR_DB", str(db))
+
+    assert cost.cursor_effort("c-eff") == "medium"
+    assert cost.effort_from_model("claude-opus-4-7-thinking-max") == "max"
+    assert cost.effort_from_model("gemini-4-neon") == ""
+
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(
+        {
+            "hook_event_name": "beforeSubmitPrompt",
+            "conversation_id": "c-eff",
+            "model_id": "gemini-4-neon",
+            "prompt": "check effort",
+        },
+        log_path,
+    )
+    run_hook(
+        {
+            "hook_event_name": "preToolUse",
+            "conversation_id": "c-eff",
+            "model_id": "gemini-4-neon",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "a.py"},
+            "tool_use_id": "r1",
+        },
+        log_path,
+    )
+    rings = RingLog(log_path).rings()
+    assert rings[0].payload["effort"] == "medium"
+    (session,) = insights_data(rings, days=0, newest_first=False)
+    assert session["requests"][0]["effort"] == "medium"
+    assert "gemini-4-neon · medium" in render_insights(rings, days=0, newest_first=False)

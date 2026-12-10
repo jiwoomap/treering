@@ -23,6 +23,8 @@ AUTOMATED_PREFIX = "<system-reminder>"
 SAMPLE_SLACK_MS = 2_000
 DAY_MS = 86_400_000
 USAGE_KEY = "aiSettings.enterprisePlanUsageSnapshot"
+EFFORT_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh", "max"})
+EFFORT_PARAM_IDS = frozenset({"effort", "reasoning_effort", "reasoning"})
 Billed = dict[str, dict[Any, dict[str, Any]]]
 
 
@@ -86,6 +88,7 @@ def opencode_turns(session_id: str | None, db: Path | None = None) -> list[dict[
                     "usd": float(message.get("cost") or 0),
                     "context": context,
                     "model": short_model(message.get("modelID")),
+                    "effort": str(message.get("variant") or "").lower(),
                     "session": owner,
                 }
             )
@@ -268,6 +271,42 @@ def estimate(calls: list[dict[str, Any]]) -> float | None:
 
 def _stamp(value: Any) -> float:
     return float(value) if isinstance(value, int | float) else _ms(str(value))
+
+
+def effort_from_model(model: str) -> str:
+    parts = str(model or "").lower().replace("_", "-").split("-")
+    for token in reversed(parts):
+        if token in EFFORT_LEVELS:
+            return token
+    return ""
+
+
+def cursor_effort(conversation_id: str | None, db: Path | None = None) -> str:
+    db = db or cursor_db()
+    if not conversation_id or not db.exists():
+        return ""
+    try:
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = connection.execute(
+                "select value from cursorDiskKV where key = ?",
+                (f"composerData:{conversation_id}",),
+            ).fetchone()
+        finally:
+            connection.close()
+        if not row or not row[0]:
+            return ""
+        data = json.loads(row[0])
+        selected = (data.get("modelConfig") or {}).get("selectedModels") or []
+        for entry in selected:
+            for param in entry.get("parameters") or []:
+                if str(param.get("id") or "").lower() in EFFORT_PARAM_IDS:
+                    val = str(param.get("value") or "").strip().lower()
+                    if val:
+                        return val
+    except (sqlite3.Error, ValueError, TypeError, AttributeError):
+        return ""
+    return ""
 
 
 def cursor_contexts(
@@ -550,29 +589,197 @@ def _by_subagent(triples: list[tuple[str, str, float]], exact: bool) -> dict[str
     return {sub: by_model(pairs, exact) for sub, pairs in grouped.items()}
 
 
+def claude_dir() -> Path:
+    if os.environ.get("TREERING_CLAUDE_DIR"):
+        return Path(os.environ["TREERING_CLAUDE_DIR"])
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        return Path(os.environ["CLAUDE_CONFIG_DIR"])
+    return Path.home() / ".claude"
+
+
+def _claude_transcript(session_id: str | None, base: Path | None = None) -> Path | None:
+    if not session_id or any(ch in session_id for ch in ("/", "\\", "..")):
+        return None
+    projects = (base or claude_dir()) / "projects"
+    if not projects.is_dir():
+        return None
+    try:
+        for entry in projects.iterdir():
+            candidate = entry / f"{session_id}.jsonl"
+            if candidate.is_file():
+                return candidate
+    except OSError:
+        return None
+    return None
+
+
+def _claude_model_price(model: str) -> dict[str, float]:
+    listed = table_price(model)
+    if listed:
+        return {**listed, "cache_write": listed["input"] * 1.25}
+    lower = model.lower()
+    if "haiku" in lower:
+        return {"input": 0.8, "output": 4.0, "cache_read": 0.08, "cache_write": 1.0}
+    if "opus" in lower:
+        return {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25}
+    return {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75}
+
+
+def claude_prompts(session_id: str | None, base: Path | None = None) -> list[tuple[float, str]]:
+    """Read raw user prompt timestamps and text from a Claude Code transcript."""
+    path = _claude_transcript(session_id, base)
+    if path is None:
+        return []
+    prompts: list[tuple[float, str]] = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if obj.get("type") != "user":
+            continue
+        content = (obj.get("message") or {}).get("content")
+        if isinstance(content, str):
+            text = content.strip()
+        elif isinstance(content, list):
+            parts = [
+                str(block.get("text") or "")
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "text"
+            ]
+            text = "\n".join(p for p in parts if p).strip()
+        else:
+            continue
+        ms = _ms(str(obj.get("timestamp") or ""))
+        if text and ms:
+            prompts.append((ms, text))
+    prompts.sort(key=lambda item: item[0])
+    return prompts
+
+
+def claude_turns(
+    session_id: str | None, base: Path | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Read per-turn model, context, and cost data from a Claude Code transcript."""
+    path = _claude_transcript(session_id, base)
+    if path is None:
+        return [], False
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return [], False
+
+    by_id: dict[str, dict[str, Any]] = {}
+    cost_state: dict[str, Any] | None = None
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        kind = obj.get("type")
+        if kind == "cost-state":
+            cost_state = obj
+            continue
+        if kind != "assistant":
+            continue
+        msg = obj.get("message") or {}
+        usage = msg.get("usage")
+        if not isinstance(usage, dict):
+            continue
+        mid = str(msg.get("id") or obj.get("requestId") or obj.get("uuid") or "")
+        ms = _ms(str(obj.get("timestamp") or ""))
+        if not mid or not ms:
+            continue
+        model = short_model(msg.get("model"))
+        inp = int(usage.get("input_tokens") or 0)
+        out = int(usage.get("output_tokens") or 0)
+        read = int(usage.get("cache_read_input_tokens") or 0)
+        write = int(usage.get("cache_creation_input_tokens") or 0)
+        price = _claude_model_price(model)
+        est = (
+            inp * price["input"]
+            + out * price["output"]
+            + read * price["cache_read"]
+            + write * price["cache_write"]
+        ) / 1_000_000
+        by_id[mid] = {
+            "ms": ms,
+            "usd": est,
+            "context": inp + read + write,
+            "model": model,
+            "session": session_id,
+        }
+
+    turns = sorted(by_id.values(), key=lambda t: t["ms"])
+    if not turns:
+        return [], False
+
+    exact = False
+    if cost_state and not cost_state.get("hasUnknownModelCost"):
+        model_usage = cost_state.get("modelUsage") or {}
+        actual_by_model = {
+            short_model(name): float(info.get("costUSD") or 0.0)
+            for name, info in model_usage.items()
+            if isinstance(info, dict) and info.get("costUSD") is not None
+        }
+        models_in_turns = {t["model"] for t in turns if t["model"]}
+        if models_in_turns and models_in_turns.issubset(actual_by_model):
+            for model in models_in_turns:
+                group = [t for t in turns if t["model"] == model]
+                raw = sum(t["usd"] for t in group)
+                target = actual_by_model[model]
+                if raw > 0:
+                    scale = target / raw
+                    for turn in group:
+                        turn["usd"] *= scale
+                elif group:
+                    share = target / len(group)
+                    for turn in group:
+                        turn["usd"] = share
+            exact = True
+    return turns, exact
+
+
+def _apply_turns(session: dict[str, Any], turns: list[dict[str, Any]], exact: bool) -> None:
+    requests = session["requests"]
+    starts = [_ms(r["start"]) for r in requests]
+    for index, request in enumerate(requests):
+        end = starts[index + 1] if index + 1 < len(starts) else float("inf")
+        mine = [t for t in turns if starts[index] <= t["ms"] < end]
+        request["cost"] = {
+            "usd": round(sum(t["usd"] for t in mine), 4),
+            "exact": exact,
+            "context": max((t["context"] for t in mine), default=0),
+        }
+        own = [t for t in mine if t["session"] == session.get("run")] or mine
+        request["models"] = by_model([(t["model"], t["usd"]) for t in mine], exact)
+        request["main_model"] = main_model([(t["model"], t["usd"]) for t in own])
+        efforts = [t.get("effort") for t in own if t.get("effort")]
+        if efforts:
+            request["effort"] = str(efforts[-1])
+        inside = [t for t in mine if t["session"] != session.get("run")]
+        request["sub_models"] = _by_subagent(
+            [(t["session"], t["model"], t["usd"]) for t in inside], exact
+        )
+    session["cost"] = {"usd": round(sum(t["usd"] for t in turns), 4), "exact": exact}
+    session["models"] = by_model([(t["model"], t["usd"]) for t in turns], exact)
+
+
 def price_session(session: dict[str, Any], db: Path | None = None) -> None:
     requests = session["requests"]
     turns = opencode_turns(session.get("run"), db)
     if turns:
-        starts = [_ms(r["start"]) for r in requests]
-        for index, request in enumerate(requests):
-            end = starts[index + 1] if index + 1 < len(starts) else float("inf")
-            mine = [t for t in turns if starts[index] <= t["ms"] < end]
-            request["cost"] = {
-                "usd": round(sum(t["usd"] for t in mine), 4),
-                "exact": True,
-                "context": max((t["context"] for t in mine), default=0),
-            }
-            own = [t for t in mine if t["session"] == session.get("run")] or mine
-            request["models"] = by_model([(t["model"], t["usd"]) for t in mine], True)
-            request["main_model"] = main_model([(t["model"], t["usd"]) for t in own])
-            inside = [t for t in mine if t["session"] != session.get("run")]
-            request["sub_models"] = _by_subagent(
-                [(t["session"], t["model"], t["usd"]) for t in inside], True
-            )
-        session["cost"] = {"usd": round(sum(t["usd"] for t in turns), 4), "exact": True}
-        session["models"] = by_model([(t["model"], t["usd"]) for t in turns], True)
+        _apply_turns(session, turns, True)
         return
+    if session.get("agent") == "claude-code":
+        cc_turns, exact = claude_turns(session.get("run"))
+        if cc_turns:
+            _apply_turns(session, cc_turns, exact)
+            return
     total, priced = 0.0, False
     spent: list[tuple[str, float]] = []
     for request in requests:

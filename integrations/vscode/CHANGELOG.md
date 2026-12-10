@@ -2,6 +2,70 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.1.2
+
+- **Session times show the date when it isn't today.** Sessions from another day read `12/9 14:02–14:20`, and a session that runs past midnight shows both dates (`12/9 23:40–12/10 00:20`), so yesterday's late sessions no longer look like today's. Today's sessions still show only the time.
+- Applies to the Graph, Insights and Files headers, the model-run hover, `treering ui`, and the `summary`, `graph` and `insights` CLI output.
+
+## 0.1.1
+
+- **Files now shows Claude Code sessions.** Claude Code often reads and edits through Bash (`cat`, `sed -n`, `sed -i`, `>`, `tee`) instead of the Read and Edit tools, so those sessions showed "no files". Files plainly named in shell commands are now counted and marked with a grey `sh` pill; the hover says they are a best guess.
+- Files changed inside a script (a heredoc Python script, `git apply`) still can't be seen from the command. A session with no files but with shell commands now says so instead of a bare "no files".
+- Shell commands the hook stored cut at 200 characters drop their last, possibly cut word, and paths containing shell variables (`$r`) are skipped, so half paths no longer show up.
+- Files outside the project folder (temp scripts, tool output) are folded into a collapsed "outside the project" group at the bottom of each session. `treering ui` marks them the same way, and `summary --json` adds `shell`, `outside` per file and `shell_calls` per session.
+
+## 0.1.0
+
+- **Files view redrawn for readability.** Read and edit counts are soft pastel pills (blue for reads, green for edits), and the models line under each file uses one pastel colour per model with a dot, so the small text is easy to tell apart at a glance. Colours switch to deeper tones in light themes.
+- Each file sits in its own faint card with a thin border, and sessions are split by a light divider, so rows are easy to tell apart.
+- The session header lists the models used in their colours; hover it to see which model ran which requests and when.
+- Graph: the model line under a session title uses the same per-model colours.
+- Versioning moves to 0.1.x now that the sidebar's views have changed shape; 0.0.x releases stay as they were.
+
+## 0.0.26
+
+- **New Files view** replaces Summary in the sidebar. For each session it lists the files the agent read and edited, most read first, counted across all requests, so a file read again in five different requests now stands out. Only real file reads count (Grep and Glob are left out), and reading one file in parts counts as reads of that one file. Click a file to open it.
+- Files rows show the file name with its counts (`read 7 (5 req) · edit 2`) and keep the full path in the hover, so rows no longer run off the right edge of the sidebar.
+- When a session used more than one model, each file in the Files view gets a small line under it with the models that touched it (`└ gemini-4-neon 8 · grok-4.7 3`), and the Graph view shows which model ran which requests and when (`gemini-4-neon #1–3 · 14:02–14:20`), instead of only "2 models".
+- `treering ui`: tab 2 is now Files, with the same per-file model line. `treering summary` in the terminal is unchanged; `--json` adds `files` and `model_runs` per session.
+- Docs: Grok Build does not pass the read range to the hook, so reading one file at two ranges counts as the same call there; the waste docs now say so.
+
+## 0.0.25
+
+- Rename marketplace listing to "TreeRing: AI Agent Cost Monitor" so it shows up in searches for agent monitoring and cost tracking.
+
+## 0.0.24
+
+- Record and display reasoning effort per request (`effort` / `reasoning_effort` / `variant`) in Insights sidebar next to the phase bar, in hover tooltips, and in `treering insights` CLI output.
+
+## 0.0.23
+
+- Insights: show the model used on every request (aligned next to the phase breakdown bar in the sidebar, in the hover tooltip, and in `treering insights` CLI output), not only on model-switch requests.
+
+## 0.0.22
+
+- Fix sidebar Insights showing "No sessions yet." when `treering insights --json` output exceeds Node.js's 1 MB `execFile` buffer limit (raised to 32 MB).
+
+## 0.0.21
+
+- Claude Code: unwrap `<wake>`, `<relay>`, and `<task-notification>` prompt envelopes, preserve non-ASCII tool summaries (no `\uXXXX` escapes), and read exact model and cost from Claude Code transcripts.
+
+## 0.0.20
+
+- Shorter marketplace name: "TreeRing: What Did Your Agent Do?".
+
+## 0.0.19
+
+- Marketplace listing: the name now reads "TreeRing: Reverse-Engineer Your AI Coding Agent", with a clearer description, the AI category and more search keywords, so the extension shows up when people search for what it does.
+
+## 0.0.18
+
+- The marketplace page now says plainly that sealing is off until you run `treering seal` yourself, in your own terminal and never through the agent, and how to check it (`treering verify`, the `sealed` chip).
+
+## 0.0.17
+
+- Windows support: proper Windows hook command quoting, `.exe` hook detection for reinstall/removal, `msvcrt` non-blocking file locking for parallel hooks, `file://` OSC 8 links on Windows paths, and bundled demo manifest.
+
 ## 0.0.16
 
 - Grok Build cost is now priced from the real tokens its `stop` hook reports (main agent), with the context-based estimate kept as a fallback. Re-run `treering init` so the `stop` hook gets registered.

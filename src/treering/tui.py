@@ -10,23 +10,30 @@ import sys
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from treering.context import version_stats
 from treering.graph import graph_data
+from treering.hook import clean_tool_summary
 from treering.insights import PHASES, _bar_cells, insights_data
 from treering.policy import DEFAULT_RULES
 from treering.ringlog import Ring, RingLog
-from treering.summary import BIG_OUTPUT_BYTES, NO_PROMPT, _clock, agent_of, models_text, summarize
+from treering.summary import (
+    BIG_OUTPUT_BYTES,
+    NO_PROMPT,
+    agent_of,
+    models_text,
+    session_span,
+    summarize,
+)
 from treering.watch import _local_clock, _rings, is_flagged
 
 Segment = tuple[int, str, str]
 Token = tuple[str, str]
 TABS = (
     ("graph", "1 Graph"),
-    ("summary", "2 Summary"),
+    ("files", "2 Files"),
     ("flagged", "3 Flagged"),
     ("live", "4 Live"),
     ("insights", "5 Insights"),
@@ -132,7 +139,7 @@ def _tool(ring: Ring) -> str:
 
 
 def _summary(ring: Ring) -> str:
-    return str(ring.payload.get("summary", "")).replace("\n", " ")
+    return clean_tool_summary(str(ring.payload.get("summary", ""))).replace("\n", " ")
 
 
 def _outcome(ring: Ring) -> str:
@@ -144,16 +151,6 @@ def _flag_style(ring: Ring) -> str:
     if not is_flagged(ring):
         return "dim"
     return "deny" if "deny" in _outcome(ring) else "ask"
-
-
-def _day_prefix(ts: str) -> str:
-    try:
-        date = datetime.fromisoformat(ts).astimezone()
-    except ValueError:
-        return ""
-    if date.date() == datetime.now().astimezone().date():
-        return ""
-    return f"{date.month}/{date.day} "
 
 
 def _cost_style(item: dict[str, Any]) -> str:
@@ -246,9 +243,9 @@ def _build_graph_items(
     for idx, session in enumerate(sessions):
         run_key = str(session.get("run") or idx)
         is_open = _session_open(session, idx, state, auto_open)
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         arrow = "▾ " if is_open else "▸ "
-        when = f"{session['agent']} · {_day_prefix(session['end'])}{span}"
+        when = f"{session['agent']} · {span}"
         used = session.get("models") or []
         right: list[Token] = []
         if len(used) > 1:
@@ -391,7 +388,22 @@ def _build_graph_items(
     return items
 
 
-def _build_summary_items(
+FILES_SHOWN = 30
+
+
+def _file_counts(entry: dict[str, Any]) -> str:
+    parts = []
+    if entry.get("reads"):
+        across = f" in {entry['requests']} req" if entry.get("requests", 0) > 1 else ""
+        parts.append(f"read {entry['reads']}×{across}")
+    if entry.get("edits"):
+        parts.append(f"edited {entry['edits']}×")
+    if entry.get("shell"):
+        parts.append("sh")
+    return " · ".join(parts)
+
+
+def _build_files_items(
     sessions: list[dict[str, Any]],
     state: UiState,
     body_height: int,
@@ -404,20 +416,20 @@ def _build_summary_items(
     for idx, session in enumerate(sessions):
         run_key = str(session.get("run") or idx)
         is_open = _session_open(session, idx, state, auto_open)
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         arrow = "▾ " if is_open else "▸ "
+        files = session.get("files") or []
         reqs = len(session.get("requests") or [])
+        noun = "file" if len(files) == 1 else "files"
+        right: list[Token] = [(f"{len(files)} {noun} · {reqs} req ", "dim")]
         used = session.get("models") or []
-        right: list[Token] = [(f"{reqs} req ", "dim")]
         if len(used) > 1:
-            right.append((f"[{len(used)} models] ", "model"))
+            right.append((f"[{len(used)} models]", "model"))
         elif used:
-            right.append((f"[{_clip(str(used[0]['model']), 18)}] ", "model"))
-        if session.get("cost_text"):
-            right.append((str(session["cost_text"]), _cost_style(session)))
+            right.append((f"[{_clip(str(used[0]['model']), 18)}]", "model"))
         items.append(
             RowItem(
-                "summary_session",
+                "files_session",
                 [(arrow, "lane0"), (f"{session['agent']} · {span}", "head" if is_open else "dim")],
                 right,
                 data={"session": session},
@@ -426,63 +438,41 @@ def _build_summary_items(
         )
         if not is_open:
             continue
-
-        for req in session.get("requests") or []:
-            req_num = int(req.get("number") or 0)
-            req_key = (run_key, req_num)
-            flags = len(req.get("flagged") or [])
-            req_open = state.open_requests.get(req_key, idx == 0 or flags > 0)
-            r_arrow = "  ▾ " if req_open else "  ▸ "
-            prompt = f'"{req["prompt"]}"' if req.get("prompt") else NO_PROMPT
-            r_right: list[Token] = [(f"{req.get('calls', 0)} calls", "dim")]
-            if flags:
-                denied = any("deny" in str(f.get("outcome")) for f in req["flagged"])
-                r_right.append((f" · {flags} flagged", "deny" if denied else "ask"))
-            if req.get("waste"):
-                r_right.append((f" · ↯ {len(req['waste'])}", "waste"))
-            if req.get("cost_text"):
-                r_right.append((f" · {req['cost_text']}", _cost_style(req)))
-
+        multi = len({run["model"] for run in session.get("model_runs") or []}) > 1
+        if not files:
+            ran = session.get("shell_calls") or 0
+            note = (
+                f"     no file tools used · {ran} shell commands; files changed inside scripts"
+                " aren't visible"
+                if ran
+                else "     no files read or edited"
+            )
+            items.append(RowItem("empty", [(note, "dim")]))
+        marked = False
+        for entry in files[:FILES_SHOWN]:
+            if entry.get("outside") and not marked:
+                marked = True
+                items.append(RowItem("empty", [("     outside the project", "dim")]))
             items.append(
                 RowItem(
-                    "summary_request",
-                    [(r_arrow, "lane0"), (f"{req_num}. ", "dim"), (prompt, "head")],
-                    r_right,
-                    data={"request": req, "session": session},
-                    toggle_key=("request", req_key),
+                    "files_file",
+                    [("     ", "dim"), (str(entry["path"]), "text")],
+                    [(_file_counts(entry), "ok" if not entry.get("reads") else "lane0")],
+                    data={"file": entry, "session": session},
                 )
             )
-            if not req_open:
-                continue
-
-            for label, text, mark in req.get("lines") or []:
-                l_style = (
-                    "deny"
-                    if label == "flagged" and "deny" in text
-                    else "ask"
-                    if label == "flagged"
-                    else "waste"
-                    if label == "waste"
-                    else "model"
-                    if label == "model"
-                    else "lane1"
-                    if label == "spawned"
-                    else "lane0"
-                )
-                left_line: list[Token] = [
-                    ("     ", "dim"),
-                    (f"{label:<8} ", l_style),
-                    (text, l_style if label in ("flagged", "waste", "model") else "text"),
-                ]
-                right_line: list[Token] = [(f" ↯ {_clip(mark, 32)}", "waste")] if mark else []
+            if multi and entry.get("models"):
+                used = " · ".join(f"{m['model']} {m['calls']}" for m in entry["models"])
                 items.append(
                     RowItem(
-                        "summary_line",
-                        left_line,
-                        right_line,
-                        data={"line": (label, text, mark), "request": req, "session": session},
+                        "files_file",
+                        [("       └ ", "dim"), (used, "model")],
+                        data={"file": entry, "session": session},
                     )
                 )
+        if len(files) > FILES_SHOWN:
+            more = len(files) - FILES_SHOWN
+            items.append(RowItem("empty", [(f"     +{more} more files", "dim")]))
     return items
 
 
@@ -583,9 +573,9 @@ def _build_insights_items(
     for idx, session in enumerate(sessions):
         run_key = str(session.get("run") or idx)
         is_open = _session_open(session, idx, state, auto_open)
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         arrow = "▾ " if is_open else "▸ "
-        when = f"{session['agent']} · {_day_prefix(session['end'])}{span}"
+        when = f"{session['agent']} · {span}"
         f_counts = session.get("friction_counts") or {}
         right: list[Token] = []
         if f_counts:
@@ -707,9 +697,9 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
             lines.append(row)
 
     data = item.data
-    if item.kind in ("session", "modelrow", "summary_session"):
+    if item.kind in ("session", "modelrow", "files_session"):
         session = data["session"]
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         lines.append([(f"SESSION · {session['agent']}", "lane0")])
         add_wrapped(f"id: {session.get('run') or '-'}  ({span})", "dim")
         seal_text, seal_style = _seal_token(session)
@@ -800,24 +790,25 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
                 m_text = f"{used['model']} {used.get('text', '')}".strip()
                 lines.append([(f"model {m_text}", "model")])
 
-    elif item.kind in ("summary_request", "summary_line"):
-        req = data["request"]
-        lines.append([(f"REQUEST #{req.get('number', 0)}", "lane0")])
-        if req.get("prompt"):
-            add_wrapped(str(req["prompt"]), "head")
-        if req.get("cost_text"):
-            lines.append([(f"cost {req['cost_text']}", _cost_style(req))])
-        if item.kind == "summary_line":
-            label, text, mark = data["line"]
-            add_wrapped(f"{label}: {text}", "text")
-            if mark:
-                add_wrapped(f"↯ waste: {mark}", "waste")
-        for w in req.get("waste") or []:
-            add_wrapped(f"↯ waste: {w}", "waste")
+    elif item.kind == "files_file":
+        entry = data["file"]
+        lines.append([("FILE", "lane0")])
+        add_wrapped(str(entry.get("full") or entry["path"]), "head")
+        if entry.get("reads"):
+            lines.append([(f"read {entry['reads']}× in {entry['requests']} requests", "text")])
+        if entry.get("edits"):
+            lines.append([(f"edited {entry['edits']}×", "text")])
+        for used in entry.get("models") or []:
+            lines.append([(f"{used['model']}: {used['calls']} calls", "model")])
+        add_wrapped(
+            "Counted across the whole session. Reads at different ranges of the same "
+            "file count as reads of that file; searches (Grep, Glob) are not counted.",
+            "dim",
+        )
 
     elif item.kind == "insights_session":
         session = data["session"]
-        span = f"{_clock(session['start'])}–{_clock(session['end'])}"
+        span = session_span(session["start"], session["end"], "–")
         lines.append([(f"INSIGHTS · {session['agent']}", "lane0")])
         add_wrapped(f"id: {session.get('run') or '-'}  ({span})", "dim")
         if session.get("cost_text"):
@@ -1044,9 +1035,11 @@ def _build_layout(
             if rule_summary:
                 left_bar += [("   ", "dim"), (rule_summary, "dim")]
             rows.append(_place_tokens(1, max(width - 2, 0), left_bar))
-        elif st.tab == "summary":
+        elif st.tab == "files":
             rows.append(
-                _place_tokens(1, max(width - 2, 0), [("SUMMARY  ", "head"), (title, "dim")])
+                _place_tokens(
+                    1, max(width - 2, 0), [("FILES READ AND EDITED  ", "head"), (title, "dim")]
+                )
             )
         elif st.tab == "insights":
             bar_legend: list[Token] = [
@@ -1077,13 +1070,13 @@ def _build_layout(
             else graph_data(rings, days=0, last=8, integrity=integrity, newest_first=True)
         )
         items = _build_graph_items(g_sessions, st, body_h)
-    elif st.tab == "summary":
+    elif st.tab == "files":
         s_sessions = (
             summary_sessions
             if summary_sessions is not None
             else summarize(rings, days=0, last=8, newest_first=True)
         )
-        items = _build_summary_items(s_sessions, st, body_h)
+        items = _build_files_items(s_sessions, st, body_h)
     elif st.tab == "insights":
         i_sessions = (
             insights_sessions
@@ -1429,7 +1422,7 @@ def run(path: Path, poll: float = 0.5) -> None:
             if key == ord("1"):
                 state.switch_tab("graph")
             elif key == ord("2"):
-                state.switch_tab("summary")
+                state.switch_tab("files")
             elif key == ord("3"):
                 state.switch_tab("flagged")
             elif key == ord("4"):

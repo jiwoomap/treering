@@ -4,8 +4,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 [![PyPI](https://img.shields.io/pypi/v/treering.svg)](https://pypi.org/project/treering/)
-[![Open VSX](https://img.shields.io/open-vsx/v/jiwoomap/treering?label=Open%20VSX)](https://open-vsx.org/extension/jiwoomap/treering)
-[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/jiwoomap.treering?label=VS%20Code%20Marketplace)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
+[![Open VSX](https://img.shields.io/open-vsx/v/jiwoomap/treering?label=Open%20VSX&logo=vscodium&color=A60EE5)](https://open-vsx.org/extension/jiwoomap/treering)
+[![Open VSX downloads](https://img.shields.io/open-vsx/dt/jiwoomap/treering?label=downloads&logo=vscodium&color=A60EE5)](https://open-vsx.org/extension/jiwoomap/treering)
+[![VS Code Marketplace](https://vsmarketplacebadges.dev/version-short/jiwoomap.treering.svg?label=VS%20Code%20Marketplace&color=007ACC)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
 
 **TreeRing** records what your coding agent actually did. Attach it to **Claude Code**, **opencode** or **Grok Build** and every request and tool call becomes a ring in a tamper-evident log on your machine, which you read back as a report, a graph, a terminal dashboard or an editor sidebar.
 
@@ -25,10 +26,14 @@ Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usua
 
 **Editor sidebar**: one click, no setup. It reads the log through the CLI above.
 
-[![Install from VS Code Marketplace](https://img.shields.io/badge/VS%20Code%20Marketplace-Install-007ACC?style=for-the-badge)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
+[![Install in Grok Build](https://img.shields.io/badge/Grok%20Build-Install-10B981?style=for-the-badge)](https://jiwoomap.github.io/treering/install/cursor.html)
+[![Install in VS Code](https://img.shields.io/badge/VS%20Code-Install-007ACC?style=for-the-badge)](https://jiwoomap.github.io/treering/install/vscode.html)
 [![Install from Open VSX](https://img.shields.io/badge/Open%20VSX-Install-A60EE5?style=for-the-badge)](https://open-vsx.org/extension/jiwoomap/treering)
 
 In Grok Build, `treering init` has already installed it.
+
+> [!IMPORTANT]
+> **Seal the log yourself.** Until you do, the log is only hash-chained and the agent could rewrite it. Open a terminal **yourself** (not through the agent) and run `treering seal`; then `treering verify` should print `seals    intact` and the sidebar shows `sealed`. Never ask the agent to do this: if it held the key, the seal would prove nothing. [Details](https://jiwoomap.github.io/treering/record/#sealing-is-a-persons-job)
 
 ## What you get
 
@@ -49,4 +54,4 @@ It is an audit tool, not a sandbox: it makes problems visible, not impossible ([
 
 **[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
 
-Early prototype (v0.0.16). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).
+Early prototype (v0.1.2). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).

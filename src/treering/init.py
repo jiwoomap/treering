@@ -31,7 +31,7 @@ CURSOR_HOOK_EVENTS = (
     "stop",
 )
 PLUGIN_MARK = "treering-managed"
-_OURS = re.compile(r"treering(?:\.cli)?(?:\.exe)?[\"']?\s+[\"']?hook\b")
+_OURS = re.compile(r"treering(?:\.cli)?(?:\.exe)?[\"']?\s+[\"']?hook\b", re.IGNORECASE)
 _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_+=:./-][A-Za-z0-9_+=:./~-]*$")
 
 

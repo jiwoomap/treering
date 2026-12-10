@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from treering.hook import clean_tool_summary
 from treering.ringlog import Ring, RingLog
 from treering.summary import agent_of
 
@@ -35,7 +36,7 @@ def format_call(ring: Ring, color: bool = False) -> str | None:
     if not ring.action.startswith("tool:"):
         return None
     p = ring.payload
-    summary = str(p.get("summary", "")).replace("\n", " ")
+    summary = clean_tool_summary(str(p.get("summary", ""))).replace("\n", " ")
     if len(summary) > SUMMARY_WIDTH:
         summary = summary[: SUMMARY_WIDTH - 1] + "…"
     tool = ring.action.removeprefix("tool:")

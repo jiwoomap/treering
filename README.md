@@ -89,4 +89,4 @@ How each kind is found, the thresholds and the cost estimate: [Suggestions](http
 
 **[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [Suggestions](https://jiwoomap.github.io/treering/suggest/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
 
-Early prototype (v0.2.0). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).
+Early prototype (v0.2.1). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).

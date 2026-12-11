@@ -2,6 +2,11 @@
 
 The extension is versioned together with the `treering` package.
 
+## Unreleased
+
+- **Apply on a check hook turns it on.** It writes the hook script and adds it to the project's `.claude/settings.local.json` (your own settings, not committed): what is in the file stays, the entry is added once, the file is backed up first, and a file that is not valid JSON is left alone with nothing written. `CLAUDE.md` and `.claude/settings.json` are still only shown.
+- Suggestions docs: three examples of what happens, the card you see, what Diff shows and what Apply does, and what a hook is.
+
 ## 0.2.1
 
 - The Marketplace and Open VSX pages now describe the Suggestions view, with its animation. No code changes.

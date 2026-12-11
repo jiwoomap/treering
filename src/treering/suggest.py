@@ -652,7 +652,8 @@ def _hook_lines(s: dict[str, Any]) -> list[str]:
     ]
     lines += [f"  checks:  {step}" for step in ev["steps"]]
     lines.append(
-        f"  writes:  {_here(s['target'])} (settings.json snippet and CLAUDE.md rule shown)"
+        f"  writes:  {_here(s['target'])}, turned on in {_here(s['settings_target'])}"
+        " (CLAUDE.md rule shown)"
     )
     lines.append(
         f"  see it:  treering suggest --show {s['id']}   "
@@ -751,8 +752,9 @@ def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
     - new skill: writes the draft, never over an existing file;
     - skill update or fix: rewrites the file only if TreeRing wrote it and nobody edited it
       since; a skill a person wrote or edited raises HandEdited (show the diff instead);
-    - hook: writes the hook script, never over an existing file. The settings.json snippet
-      and the CLAUDE.md rule are only shown.
+    - hook: writes the hook script, never over an existing file, and turns it on in the
+      project's `.claude/settings.local.json` (merged, backed up). The CLAUDE.md rule is only
+      shown.
     """
     if suggestion["kind"] == "fix":
         path = Path(suggestion["target"]).expanduser()
@@ -764,12 +766,17 @@ def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
         path.write_text(remark(suggestion["draft"]), encoding="utf-8")
         return path
     if suggestion["kind"] == "hook":
+        from treering.checkhook import turn_on
+
         path = Path(suggestion["target"])
         if path.exists():
             raise FileExistsError(f"{path} already exists; not overwriting it")
+        root = Path(suggestion["root"])
+        turn_on(root, check_only=True)  # a broken settings file stops it before any write
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(suggestion["draft"], encoding="utf-8")
         path.chmod(0o755)
+        suggestion["turned_on"] = str(turn_on(root) or "")
         return path
     if suggestion.get("status") == "update":
         path = Path(suggestion["existing"]["path"]).expanduser()

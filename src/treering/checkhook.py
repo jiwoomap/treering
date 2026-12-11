@@ -28,6 +28,9 @@ from treering.suggest import _head, _tool_words, steps_of
 HOOK_MIN_SESSIONS = 3
 HOOK_MIN_RUNS = 2  # runs of the same check in one session for that session to count
 SCRIPT = ".claude/hooks/treering-checks.sh"
+# Apply turns the hook on here: Claude Code reads it, it is only this person's (not committed),
+# so a teammate's checkout does not change.
+LOCAL_SETTINGS = ".claude/settings.local.json"
 TAIL_LINES = 20
 TIMEOUT_SECONDS = 600
 
@@ -175,13 +178,64 @@ exit 2
 """
 
 
-def settings_snippet() -> str:
-    hook = {
+def hook_handler() -> dict[str, Any]:
+    return {
         "type": "command",
         "command": f'"$CLAUDE_PROJECT_DIR"/{SCRIPT}',
         "timeout": TIMEOUT_SECONDS,
     }
-    return json.dumps({"hooks": {"Stop": [{"hooks": [hook]}]}}, indent=2) + "\n"
+
+
+def settings_snippet() -> str:
+    return json.dumps({"hooks": {"Stop": [{"hooks": [hook_handler()]}]}}, indent=2) + "\n"
+
+
+def _has_hook(settings: dict[str, Any]) -> bool:
+    hooks = settings.get("hooks")
+    groups = hooks.get("Stop") if isinstance(hooks, dict) else None
+    for group in groups if isinstance(groups, list) else []:
+        for h in group.get("hooks", []) if isinstance(group, dict) else []:
+            if isinstance(h, dict) and SCRIPT in str(h.get("command", "")):
+                return True
+    return False
+
+
+def turned_on(root: Path) -> Path | None:
+    """The settings file of the project that already runs the check hook, if any."""
+    from treering.init import InitError, _read_settings
+
+    for name in (LOCAL_SETTINGS, ".claude/settings.json"):
+        path = root / name
+        try:
+            if path.is_file() and _has_hook(_read_settings(path)):
+                return path
+        except InitError:
+            continue
+    return None
+
+
+def turn_on(root: Path, check_only: bool = False) -> Path | None:
+    """Add the check hook to the project's `.claude/settings.local.json`.
+
+    Everything already in the file stays; only one Stop entry is added, never twice, and the
+    file is backed up the first time (`.treering-bak`). Returns the file changed, or None when
+    the hook was already on. Raises InitError, writing nothing, when the file is not valid JSON.
+    `check_only` reads and validates without writing.
+    """
+    from treering.init import InitError, _read_settings, _write_json
+
+    if turned_on(root):
+        return None
+    path = root / LOCAL_SETTINGS
+    settings = _read_settings(path)
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict) or not isinstance(hooks.setdefault("Stop", []), list):
+        raise InitError(f"{path}: `hooks` is not in the expected shape; left untouched")
+    if check_only:
+        return path
+    hooks["Stop"].append({"hooks": [hook_handler()]})
+    _write_json(path, settings)
+    return path
 
 
 def claude_rule(steps: list[str]) -> list[str]:
@@ -231,6 +285,7 @@ def hook_suggestions(
                 "evidence": habit,
                 "draft": hook_script(habit["steps"], sid),
                 "settings": settings_snippet(),
+                "settings_target": str(root / LOCAL_SETTINGS),
                 "rule_diff": unified(old, new, claude_md, root),
             }
         )

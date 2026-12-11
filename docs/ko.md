@@ -73,7 +73,19 @@ Grok Build에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph*
 
 <div class="tr-shot"><img src="../media/terminal-notice.png" alt="터미널 Claude Code: 답변 아래 TreeRing 제안 한 줄, 상태줄 끝의 제안 개수, 맥 알림"></div>
 
-에이전트가 테스트나 린트를 직접 여러 번 돌려 결과를 읽는 프로젝트에는 Stop 훅을 제안합니다. 이 훅은 작업이 끝날 때 한 번만 돌고, 통과하면 아무것도 출력하지 않으며, 실패할 때만 짧게 알려 줍니다. 직접 돌리지 말라는 `CLAUDE.md` 규칙도 함께 제안해서 같은 출력을 두 번 읽지 않게 해요. 자세한 내용은 [Suggestions](suggest.md)에 있습니다.
+에이전트가 테스트나 린트를 직접 여러 번 돌려 결과를 읽는 프로젝트에는 Stop 훅을 제안합니다. 이 훅은 작업이 끝날 때 한 번만 돌고, 통과하면 아무것도 출력하지 않으며, 실패할 때만 짧게 알려 줍니다. Apply를 누르면 스크립트를 쓰고 `.claude/settings.local.json`에서 훅까지 켜 줘요. 직접 돌리지 말라는 `CLAUDE.md` 규칙도 함께 제안해서 같은 출력을 두 번 읽지 않게 해요. 자세한 내용은 [Suggestions](suggest.md)에 있습니다.
+
+**어떤 일이 생기면 어떤 제안이 뜨나요**
+
+| 이런 일이 생기면 | 이런 카드가 떠요 | Diff를 누르면 | Apply를 누르면 |
+|---|---|---|---|
+| `/release` 스킬이 한 번 돌 때 `CHANGELOG.md`를 세 번 읽고, 다음에 돌 때도 또 그래요 | **Fix skill 'release': 1 costly repeat, ~$0.22 spent on them** | 스킬의 `SKILL.md`에 "Avoid repeats" 줄이 붙은 모습: `CHANGELOG.md`는 한 번만 읽고 다시 쓰기 | 그 줄이 추가돼요. 직접 고친 스킬이면 덮어쓰지 않고 diff만 줘요 |
+| 한 프로젝트에서 에이전트가 `pytest`를 세션마다 두 번 넘게 직접 돌린 세션이 3개 쌓였어요 | **Run checks once at Stop: the agent ran them 24 times itself** | 에이전트가 끝날 때 한 번만 검사를 돌리는 Stop 훅 스크립트, 그 훅을 켜는 설정 한 줄, `CLAUDE.md` 규칙 | 스크립트를 쓰고 프로젝트의 `.claude/settings.local.json`에서 훅을 켜요. 이 파일은 내 컴퓨터에만 있고 커밋되지 않아요. 기존 내용은 그대로 두고, 먼저 백업해요. `CLAUDE.md` 규칙은 직접 붙여 넣어요 |
+| 같은 명령을 같은 순서로(`uv run pytest`, `ruff check`, `git commit`) 세 세션에서 쳤어요 | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | 그 단계를 담은 새 `SKILL.md` | 스킬 파일을 만들어요 |
+
+*훅이 뭔가요?* 에이전트가 정해진 시점에 알아서 실행하는 명령이에요. 체크 훅은 에이전트가 답변을 끝낼 때마다(Stop) 테스트와 린트를 한 번 돌려요. 통과하면 아무 말도 하지 않고, 실패하면 실패한 부분만 에이전트에게 넘겨서 바로 고치게 해요. 그래서 "테스트 돌려줘"를 매번 시킬 필요가 없고, 에이전트가 테스트를 몇 번씩 다시 돌리며 토큰을 쓰는 일도 줄어요.
+
+에디터를 켤 때와 에이전트가 답을 마칠 때마다 새 제안을 찾아요. Apply는 항상 먼저 물어보고, Dismiss한 제안은 다시 뜨지 않아요. 제목줄의 종 버튼이나 `treering suggest --off`로 전부 끌 수 있어요.
 
 <div class="tr-shot"><img src="../media/suggestions-sidebar.gif" alt="사이드바에 제안이 알림과 함께 뜨고, Diff로 스킬의 지금과 제안본을 비교하고, Apply 확인 후 스킬에 Avoid repeats 줄이 추가되는 장면"></div>
 

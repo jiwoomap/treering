@@ -18,7 +18,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 ## Principles
 
 1. **Evidence and cost first.** Every suggestion names the sessions it came from and how many times the pattern ran. A fix also says what the repeats cost: extra calls, the bytes they returned, the tokens and dollars that comes to. Counts a person can check in `treering summary --run <id>`.
-2. **Nothing changes until a person accepts, and a person's file is never overwritten.** `suggest` only reads the log. A skill a person wrote or edited gets a diff to apply (`git apply`); only a file TreeRing wrote and nobody touched since is rewritten by `--accept`. Settings files and `CLAUDE.md` are never written: their changes are shown.
+2. **Nothing changes until a person accepts, and a person's file is never overwritten.** `suggest` only reads the log. A skill a person wrote or edited gets a diff to apply (`git apply`); only a file TreeRing wrote and nobody touched since is rewritten by `--accept`. `CLAUDE.md` and the shared `.claude/settings.json` are never written: their changes are shown. The one settings file TreeRing does write is a project's `.claude/settings.local.json`, which is only the person's own (not committed), and only to turn on a check hook the person accepted: what is in it stays, the entry is added once, and the file is backed up first.
 3. **Few and good beats many.** Thresholds are set so that a suggestion is a habit, not chance; overlapping findings are merged, and the default shows the top five of each kind.
 4. **Local only.** Like the rest of TreeRing, suggestions are computed from the local log. No model call, no network.
 5. **The log stays the record.** Accepting a suggestion is a person's action. It is not written to the ring log by `suggest`; the hook records the agent's later use of the skill as usual, and the skill's next version shows up in `insights`.
@@ -28,7 +28,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | In scope | Out of scope (for now) |
 |---|---|
 | Patterns across sessions in one ring log | Patterns across machines or people |
-| Diffs to `SKILL.md`, new `SKILL.md`, a hook script, `CLAUDE.md` and `settings.json` snippets | Editing settings files or `CLAUDE.md` automatically |
+| Diffs to `SKILL.md`, new `SKILL.md`, a hook script turned on in `.claude/settings.local.json`, a `CLAUDE.md` rule | Editing the shared `.claude/settings.json` or `CLAUDE.md` |
 | Claude Code layout (`.claude/skills`, `.claude/settings.json`, `CLAUDE.md`); opencode and Grok Build where they share it | Agent-specific formats that TreeRing does not record yet |
 | The sidebar (VS Code, Grok Build), Claude Code in a terminal (a line under the answer, the status line, an opt-in system notification) and the CLI (`treering suggest`) | A separate background daemon |
 
@@ -37,7 +37,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | Kind | Pattern in the log | What it produces | Status |
 |---|---|---|---|
 | `fix` | Runs of a skill read the same file again, run the same step again, or rerun a step after it failed | Lines in the skill's "Avoid repeats" section, as a diff, each with its cost | shipped |
-| `hook` | The agent runs the same test or lint command itself again and again in a project | A Stop hook script, its `settings.json` snippet, and a `CLAUDE.md` rule | shipped |
+| `hook` | The agent runs the same test or lint command itself again and again in a project | A Stop hook script, turned on in `.claude/settings.local.json`, and a `CLAUDE.md` rule | shipped |
 | `skill` | The same ordered shell steps in several sessions | A new `SKILL.md`, or an update of one TreeRing wrote | shipped |
 | `context` | The same set of files read at the start of requests in several sessions | `CLAUDE.md` section, or a context skill | planned |
 | `rule` | A file edited and edited back; the same failure outside any skill | `CLAUDE.md` rule | planned |
@@ -133,7 +133,7 @@ A sequence made only of checks is not suggested as a new skill: the hook does th
     - when every check passes it prints nothing, so nothing reaches the model;
     - when one fails it prints `check failed: <command>` and the last 20 lines of its output to stderr and exits 2, which hands them to the agent to fix before it stops;
     - it skips the run when the working tree is the same as at its last run (no edits, nothing new to check), which also ends a fix-and-stop loop; outside git it stops when `stop_hook_active` is true.
-2. **A `settings.json` snippet**, shown and never written:
+2. **The hook turned on.** `--accept` adds this entry to the project's `.claude/settings.local.json`, the settings file that is only yours (Claude Code reads it; it is not committed). Everything already in the file stays, the entry is added only once, and the file is copied to `settings.local.json.treering-bak` the first time. If the hook is already in `.claude/settings.local.json` or `.claude/settings.json`, nothing changes. If the file is not valid JSON, nothing is written at all, the script included:
 
     ```json
     {
@@ -163,10 +163,10 @@ Nobody has to type `treering suggest`. The sidebar (VS Code and Grok Build) has 
 
 - **When it looks.** When the editor starts and every time an agent stops (a new `event:Stop` ring in the log), the extension runs `treering suggest --json` in the background. That is all local: nothing is sent to the agent, nothing goes into its context, and it costs no tokens.
 - **How it tells you.** A suggestion it has not shown before gets a notification (`TreeRing suggests: Fix skill 'release': 2 costly repeats, ~$0.26 spent on them`, with **Show** and **Dismiss**), a `new` mark on its card, and a count badge on the view. The badge clears a few seconds after the view has been open. Each suggestion is announced once.
-- **Diff** opens the editor's diff view: the file as it is on the left, the suggestion on the right (an empty file on the left for a new skill or the hook script). For a hook it also opens the `settings.json` snippet and the `CLAUDE.md` rule to paste.
+- **Diff** opens the editor's diff view: the file as it is on the left, the suggestion on the right (an empty file on the left for a new skill or the hook script). For a hook it also opens the settings entry Apply will add and the `CLAUDE.md` rule to paste.
 - **Apply** asks first, in a modal dialog that says exactly what will be written, and does nothing unless the person confirms:
     - a fix: `treering suggest --apply <id>` adds the lines to the skill's "Avoid repeats" section, as `git apply` would; nothing else in the file changes. If the skill changed since the suggestion was made, it refuses and the next look makes a new one from the file as it is;
-    - a hook: writes the script (`--accept`) and opens the snippets; `settings.json` and `CLAUDE.md` stay for the person to edit;
+    - a hook: writes the script and turns it on in `.claude/settings.local.json` (`--accept`), then opens the `CLAUDE.md` rule, which stays for the person to add;
     - a new skill or an update of an untouched one: `--accept`. An update of a skill edited by hand has no Apply button, only Diff.
 - **Dismiss** (`treering suggest --dismiss <id>`) stops showing it, in the sidebar and in the CLI. Dismissed ids are kept in `<log>.suggest.json` next to the log.
 - **On or off.** The bell in the view's title bar turns suggestions off (and, crossed out, on again). Off means no notification, no badge, no cards, no line under the answer in a terminal and no count in the status line. `treering suggest --off` and `--on` do the same; the switch is kept in `<log>.suggest.json`, so the sidebar, the terminal notice and the status line all follow it. `treering suggest` still lists them when you ask.

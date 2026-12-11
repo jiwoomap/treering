@@ -374,12 +374,26 @@ def test_checks_run_again_and_again_suggest_a_stop_hook_and_a_rule(tmp_path, mon
     assert "Do not run them yourself" in hook["rule_diff"]
     assert hook["rule_diff"].startswith("--- a/CLAUDE.md")
 
+    local = Path(cwd) / ".claude" / "settings.local.json"
+    assert Path(hook["settings_target"]) == local
+    local.parent.mkdir(parents=True)
+    mine = {
+        "permissions": {"allow": ["Bash(ls)"]},
+        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]},
+    }
+    local.write_text(json.dumps(mine))
+
     assert cli.main(["suggest", str(log_path), "--days", "0", "--accept", hook["id"]]) == 0
     out = capsys.readouterr().out
-    assert "wrote " in out and '"Stop"' in out and "CLAUDE.md" in out
+    assert "wrote " in out and "turned it on in" in out and "CLAUDE.md" in out
     script = tmp_path / "app" / ".claude" / "hooks" / "treering-checks.sh"
     assert os.name == "nt" or script.stat().st_mode & 0o111  # no exec bit on Windows
     assert not (tmp_path / "app" / "CLAUDE.md").exists()  # the rule is only shown
+    settings = json.loads(local.read_text())
+    assert settings["permissions"] == mine["permissions"]  # what was there stays
+    stop = [h["command"] for g in settings["hooks"]["Stop"] for h in g["hooks"]]
+    assert stop == ["say done", '"$CLAUDE_PROJECT_DIR"/.claude/hooks/treering-checks.sh']
+    assert json.loads(local.with_name("settings.local.json.treering-bak").read_text()) == mine
     data = suggest(RingLog(log_path).rings(), days=0)
     assert [s for s in data["suggestions"] if s["kind"] == "hook"] == []
     assert data["hooks_kept"] == 1
@@ -445,3 +459,39 @@ def test_error_line_skips_bare_exit_codes():
 
     assert _first_line("Exit code 1\nFAILED tests/t.py::x - boom") == "FAILED tests/t.py::x - boom"
     assert _first_line("Exit code 2") == "Exit code 2"
+
+
+def test_hook_apply_leaves_a_broken_settings_file_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    cwd = _app(tmp_path, monkeypatch)
+    log_path = tmp_path / "rings.jsonl"
+    for s in ("s1", "s2", "s3"):
+        _check_session(log_path, s, cwd)
+    (hook,) = [
+        s for s in suggest(RingLog(log_path).rings(), days=0)["suggestions"] if s["kind"] == "hook"
+    ]
+    local = Path(cwd) / ".claude" / "settings.local.json"
+    local.parent.mkdir(parents=True)
+    local.write_text("{ not json")
+    assert cli.main(["suggest", str(log_path), "--days", "0", "--accept", hook["id"]]) == 1
+    assert "not valid JSON" in capsys.readouterr().err
+    assert local.read_text() == "{ not json"
+    assert not Path(hook["target"]).exists()
+
+
+def test_hook_already_on_in_shared_settings_is_not_added_twice(tmp_path, monkeypatch, capsys):
+    from treering.checkhook import settings_snippet
+
+    cwd = _app(tmp_path, monkeypatch)
+    log_path = tmp_path / "rings.jsonl"
+    for s in ("s1", "s2", "s3"):
+        _check_session(log_path, s, cwd)
+    (hook,) = [
+        s for s in suggest(RingLog(log_path).rings(), days=0)["suggestions"] if s["kind"] == "hook"
+    ]
+    shared = Path(cwd) / ".claude" / "settings.json"
+    shared.parent.mkdir(parents=True)
+    shared.write_text(settings_snippet())
+    assert cli.main(["suggest", str(log_path), "--days", "0", "--accept", hook["id"]]) == 0
+    assert "already on" in capsys.readouterr().out
+    assert not (Path(cwd) / ".claude" / "settings.local.json").exists()
+    assert shared.read_text() == settings_snippet()

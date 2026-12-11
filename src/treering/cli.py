@@ -463,6 +463,8 @@ def _suggest(args: argparse.Namespace) -> int:
         else:
             print(_paint_diff(found.get("diff") or found["draft"]), end="")
         return 0
+    from treering.init import InitError
+
     try:
         path = accept(found, args.to)
     except HandEdited as e:
@@ -474,10 +476,15 @@ def _suggest(args: argparse.Namespace) -> int:
     except FileExistsError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
+    except InitError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
     settled(Path(args.path), found["id"])
     if found["kind"] == "hook":
-        print(f"wrote {path}")
-        print(_hook_text(found, script=False), end="")
+        on = found.get("turned_on")
+        how = f"turned it on in {on}" if on else "it was already on in this project's settings"
+        print(f"wrote {path}; {how}")
+        print(_hook_text(found, script=False, settings=False), end="")
         return 0
     updated = found["kind"] == "fix" or found.get("status") == "update"
     print(f"{'updated' if updated else 'wrote'} {path}")
@@ -503,13 +510,15 @@ def _paint_diff(text: str) -> str:
     return "".join(out)
 
 
-def _hook_text(found: dict, script: bool = True) -> str:
+def _hook_text(found: dict, script: bool = True, settings: bool = True) -> str:
     parts = []
     if script:
         parts.append(f"# {found['target']}\n{found['draft']}")
-    parts.append(
-        "# add to .claude/settings.json (merge with any hooks already there):\n" + found["settings"]
-    )
+    if settings:
+        parts.append(
+            f"# --accept adds this to {found.get('settings_target', '.claude/settings.local.json')}"
+            " (what is there stays):\n" + found["settings"]
+        )
     parts.append(
         "# and this rule to CLAUDE.md, so the checks do not run twice:\n" + found["rule_diff"]
     )

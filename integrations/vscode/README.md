@@ -50,6 +50,16 @@ agent running them again and again, or a new skill for a command sequence you ke
 - The bell in the view's title bar turns suggestions off and on. `treering suggest --off` / `--on` does the same from a shell.
 - In a terminal, Claude Code gets one line under the answer and a count in the status line.
 
+**What happens, and what you get.** Three examples:
+
+| When this happens | You see | Diff shows | Apply does |
+|---|---|---|---|
+| Your `/release` skill reads `CHANGELOG.md` three times in a run, and does it again in the next run | **Fix skill 'release': 1 costly repeat, ~$0.22 spent on them** | Lines added to the skill's `SKILL.md`, under "Avoid repeats": read `CHANGELOG.md` once and reuse it | Adds those lines (if you edited the skill yourself, you get a diff to apply instead) |
+| The agent runs `pytest` two or more times itself in each of 3 sessions in a project | **Run checks once at Stop: the agent ran them 24 times itself** | A Stop hook script that runs your checks once when the agent finishes, plus a `settings.json` snippet and a `CLAUDE.md` rule | Writes the script; the snippet and the rule you paste yourself |
+| You type the same commands in the same order (`uv run pytest`, `ruff check`, `git commit`) in 3 sessions | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | A new `SKILL.md` with those steps | Writes the skill |
+
+A suggestion shows up when the editor starts and each time the agent finishes. Apply always asks first; Dismiss hides it for good.
+
 [How suggestions are found](https://jiwoomap.github.io/treering/suggest/)
 
 ## Views

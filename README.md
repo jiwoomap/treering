@@ -66,6 +66,16 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
     Accepting it writes `.claude/hooks/treering-checks.sh`, a Stop hook that runs `ruff` and `pytest` once when the agent finishes. If they pass, the agent hears nothing (0 tokens). If one fails, it gets only the failing command and its last 20 lines, so it can fix it. You also get a `settings.json` snippet to turn the hook on and a `CLAUDE.md` rule ("don't run these yourself"), to paste yourself.
 - **New skills.** A sequence of shell commands you keep repeating in the same order becomes a `SKILL.md` draft.
 
+**What happens, and what you get.** Three examples:
+
+| When this happens | You see | Diff shows | Apply does |
+|---|---|---|---|
+| Your `/release` skill reads `CHANGELOG.md` three times in a run, and does it again in the next run | **Fix skill 'release': 1 costly repeat, ~$0.22 spent on them** | Lines added to the skill's `SKILL.md`, under "Avoid repeats": read `CHANGELOG.md` once and reuse it | Adds those lines (if you edited the skill yourself, you get a diff to apply instead) |
+| The agent runs `pytest` two or more times itself in each of 3 sessions in a project | **Run checks once at Stop: the agent ran them 24 times itself** | A Stop hook script that runs your checks once when the agent finishes, plus a `settings.json` snippet and a `CLAUDE.md` rule | Writes the script; the snippet and the rule you paste yourself |
+| You type the same commands in the same order (`uv run pytest`, `ruff check`, `git commit`) in 3 sessions | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | A new `SKILL.md` with those steps | Writes the skill |
+
+A suggestion shows up when the editor starts and each time the agent finishes. Apply always asks first; Dismiss hides it for good.
+
 ![A suggestion arrives in the sidebar with a notification; Diff shows the skill now and as suggested; Apply asks first; the skill gains its Avoid repeats lines](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/suggestions-sidebar.gif)
 
 **Where they show up, at no token cost.** None of this goes into the agent's context.

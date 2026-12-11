@@ -83,6 +83,8 @@ Grok Build에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph*
 | 한 프로젝트에서 에이전트가 `pytest`를 세션마다 두 번 넘게 직접 돌린 세션이 3개 쌓였어요 | **Run checks once at Stop: the agent ran them 24 times itself** | 에이전트가 끝날 때 한 번만 검사를 돌리는 Stop 훅 스크립트, `settings.json` 설정 조각, `CLAUDE.md` 규칙 | 스크립트를 써 줘요. 설정 조각과 규칙은 직접 붙여 넣어요 |
 | 같은 명령을 같은 순서로(`uv run pytest`, `ruff check`, `git commit`) 세 세션에서 쳤어요 | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | 그 단계를 담은 새 `SKILL.md` | 스킬 파일을 만들어요 |
 
+*훅이 뭔가요?* 에이전트가 정해진 시점에 알아서 실행하는 명령이에요. 체크 훅은 에이전트가 답변을 끝낼 때마다(Stop) 테스트와 린트를 한 번 돌려요. 통과하면 아무 말도 하지 않고, 실패하면 실패한 부분만 에이전트에게 넘겨서 바로 고치게 해요. 그래서 "테스트 돌려줘"를 매번 시킬 필요가 없고, 에이전트가 테스트를 몇 번씩 다시 돌리며 토큰을 쓰는 일도 줄어요.
+
 에디터를 켤 때와 에이전트가 답을 마칠 때마다 새 제안을 찾아요. Apply는 항상 먼저 물어보고, Dismiss한 제안은 다시 뜨지 않아요. 제목줄의 종 버튼이나 `treering suggest --off`로 전부 끌 수 있어요.
 
 <div class="tr-shot"><img src="../media/suggestions-sidebar.gif" alt="사이드바에 제안이 알림과 함께 뜨고, Diff로 스킬의 지금과 제안본을 비교하고, Apply 확인 후 스킬에 Avoid repeats 줄이 추가되는 장면"></div>

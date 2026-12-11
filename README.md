@@ -74,6 +74,8 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
 | The agent runs `pytest` two or more times itself in each of 3 sessions in a project | **Run checks once at Stop: the agent ran them 24 times itself** | A Stop hook script that runs your checks once when the agent finishes, plus a `settings.json` snippet and a `CLAUDE.md` rule | Writes the script; the snippet and the rule you paste yourself |
 | You type the same commands in the same order (`uv run pytest`, `ruff check`, `git commit`) in 3 sessions | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | A new `SKILL.md` with those steps | Writes the skill |
 
+*What's a hook?* A command your agent runs on its own at a set moment. The check hook runs at Stop, each time the agent finishes an answer: it runs your tests and linters once, says nothing if they pass, and hands the agent only the failure if one fails, so it fixes it right away. You no longer ask for the tests, and the agent no longer pays to run them over and over.
+
 A suggestion shows up when the editor starts and each time the agent finishes. Apply always asks first; Dismiss hides it for good.
 
 ![A suggestion arrives in the sidebar with a notification; Diff shows the skill now and as suggested; Apply asks first; the skill gains its Avoid repeats lines](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/suggestions-sidebar.gif)

@@ -126,6 +126,12 @@ A **check** is a normalized shell step whose tool is a test runner (`pytest`, `j
 
 A sequence made only of checks is not suggested as a new skill: the hook does that job better.
 
+The hook runs each check the way the project runs it, not the way one machine did:
+
+- **No machine paths.** A tool called by an absolute path (`/Users/me/app/.venv/bin/ruff`, a pyenv shim, `C:\app\.venv\Scripts\pytest.exe`, `/c/app/...` from Git Bash) becomes the tool by name under the project's runner: `uv run ruff` with a `uv.lock`, `poetry run` with a `poetry.lock`, `pipenv run` with a `Pipfile.lock`, `npx` for `node_modules/.bin`. Without a lockfile it is the path relative to the project (`.venv/bin/ruff`), or the bare name for a tool outside it.
+- **The Makefile's target.** When a Makefile target's recipe is one command that runs the same tool (`test:` → `uv run pytest tests`), the hook runs `make test`.
+- **Not what pre-commit runs.** A check that `.pre-commit-config.yaml` already runs at commit (by hook id, such as `ruff`, or a local hook's `entry`) is left out of the hook and listed as left out.
+
 ### What it produces
 
 1. **A Stop hook script**, `.claude/hooks/treering-checks.sh`, which `--accept` writes (never over an existing file) and makes executable:
@@ -301,7 +307,7 @@ An update (`"status": "update"`) also has `existing` (`path`, `steps`, `edited`,
 
 A fix (`"kind": "fix"`) has `name` (the skill), `target` (its file), `runs`, `tokens`, `usd`, `findings` (each with `kind`, `target`, `sessions`, `session_ids`, `runs`, `calls`, `extra`, `extra_bytes`, `tokens`, `usd`, `errors`, `first`, `last`, `line`), and, when the file was found, `draft`, `diff` and `root` (where to run `git apply`).
 
-A hook (`"kind": "hook"`) has `target` (the script), `root`, `evidence` (`cwd`, `steps`, `sessions`, `session_ids`, `runs`, `runs_per_session`, `tokens`, `usd`), `draft` (the script), `settings` and `rule_diff`.
+A hook (`"kind": "hook"`) has `target` (the script), `root`, `evidence` (`cwd`, `steps`, `pre_commit` (checks left out because pre-commit runs them), `sessions`, `session_ids`, `runs`, `runs_per_session`, `tokens`, `usd`), `draft` (the script), `settings` and `rule_diff`.
 
 Every kind shares `id`, `kind`, `name` and `target`. The sidebar will read this JSON.
 

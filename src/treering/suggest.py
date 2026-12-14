@@ -107,7 +107,12 @@ def split_chain(command: str) -> list[str]:
 
 
 def _head(words: list[str]) -> str:
-    return posixpath.basename(words[0]) if words else ""
+    """The command's name: `ruff` also for `.venv/bin/ruff` and `.venv\\Scripts\\ruff.exe`."""
+    if not words:
+        return ""
+    return re.sub(
+        r"\.(exe|cmd|bat)$", "", posixpath.basename(words[0].replace("\\", "/")), flags=re.I
+    )
 
 
 def normalize(command: str) -> str:
@@ -151,6 +156,9 @@ def _tool_words(step: str) -> list[str]:
         if tuple(words[: len(runner)]) == runner and len(words) > len(runner):
             words = words[len(runner) :]
             break
+    else:
+        if len(words) > 2 and words[1] == "-m" and re.fullmatch(r"python[0-9.]*", _head(words)):
+            words = words[2:]  # .venv/bin/python -m pytest
     while words and words[0].startswith("-"):
         words = words[1:]  # runner flags such as `uv run --no-sync`
     return words
@@ -651,6 +659,9 @@ def _hook_lines(s: dict[str, Any]) -> list[str]:
         f"in {ev['sessions']} sessions ({ev['runs']} runs{cost})",
     ]
     lines += [f"  checks:  {step}" for step in ev["steps"]]
+    lines += [
+        f"  left out: {step} (pre-commit runs it at commit)" for step in ev.get("pre_commit", [])
+    ]
     lines.append(
         f"  writes:  {_here(s['target'])} (settings.json snippet and CLAUDE.md rule shown)"
     )

@@ -14,7 +14,7 @@ uv tool install treering
 treering init
 ```
 
-`treering init` finds the agents on this machine and attaches to each. It only records: nothing is blocked unless you ask for it.
+`treering init` finds the agents on this machine and attaches to each. It only records: nothing is blocked unless you ask for it. It also reads the sessions the agents already kept (the last 30 days) so that `treering suggest` has habits to find on day one; they stay in a file of their own, apart from the log.
 
 === "Claude Code"
 
@@ -51,6 +51,7 @@ Useful options:
 | `treering init --scope project` | this repository only |
 | `treering init --enforce` | let the rules deny and ask instead of only logging |
 | `treering init --no-sidebar` | skip the Grok Build sidebar |
+| `treering init --no-history` | do not read the agents' earlier sessions |
 | `treering init --remove` | detach again, and uninstall the sidebar |
 | `treering sidebar` | install the sidebar into VS Code as well (and `--remove` to take it out) |
 
@@ -76,6 +77,7 @@ treering summary     # per request: read, edited, ran, flagged, wasted, cost
 treering graph       # each session as a git-style tree
 treering insights    # per request: phase breakdown bars and friction diagnosis
 treering suggest     # fixes for your skills' costly repeats, a check hook, new skills
+treering history     # read the agents' earlier sessions again (init does it once)
 treering ui          # live dashboard in the terminal (1-5 views)
 ```
 

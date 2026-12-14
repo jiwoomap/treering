@@ -175,12 +175,30 @@ def main(argv: list[str] | None = None) -> int:
         "--no-statusline", action="store_true", help="Claude Code: leave the status line alone"
     )
     i.add_argument(
+        "--no-history",
+        action="store_true",
+        help="do not read the agents' earlier sessions for `treering suggest`",
+    )
+    i.add_argument(
         "--os-notify",
         action="store_true",
         help="Claude Code: also show new suggestions as a system notification",
     )
 
     sub.add_parser("rules", help="list the default policy pack")
+
+    hi = sub.add_parser(
+        "history", help="read the agents' earlier sessions so `suggest` works from day one"
+    )
+    hi.add_argument("--log", default=None, help="ring log (default: the hook's log)")
+    hi.add_argument(
+        "--agent",
+        choices=["claude", "opencode", "grok-build", "all"],
+        action="append",
+        help="only this agent (repeatable; default: all)",
+    )
+    hi.add_argument("--days", type=int, default=30, help="look back this far (0: everything)")
+    hi.add_argument("--clear", action="store_true", help="forget the imported sessions")
 
     rp = sub.add_parser("report", help="what the agent did: outside reads, rule hits, hosts, MCP")
     rp.add_argument("path", nargs="?", help="ring log (default: the hook's log)")
@@ -275,7 +293,10 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd in LOG_READERS and args.path is None:
-        if not DEFAULT_LOG.exists():
+        from treering.history import history_file
+
+        earlier = args.cmd == "suggest" and history_file(DEFAULT_LOG).exists()
+        if not DEFAULT_LOG.exists() and not earlier:
             print(
                 f"treering {args.cmd}: no ring log at {DEFAULT_LOG}; run `treering init` first",
                 file=sys.stderr,
@@ -316,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
         return notice.run_statusline(log, args.wrap, args.plain)
     if args.cmd == "init":
         return _init(args)
+    if args.cmd == "history":
+        return _history(args)
     if args.cmd == "watch":
         return _watch(args)
     if args.cmd == "seal":
@@ -400,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _suggest(args: argparse.Namespace) -> int:
+    from treering.history import suggest_rings
     from treering.notice import is_off, set_off, settled
     from treering.suggest import (
         HandEdited,
@@ -429,9 +453,10 @@ def _suggest(args: argparse.Namespace) -> int:
     limit = 0 if picking else args.limit
     dirs = [Path(args.to)] if args.to else None
     state = state_file(args.path)
-    rings = RingLog(args.path).rings()
+    rings, earlier = suggest_rings(args.path)
     data = suggest(rings, args.days, args.min_sessions, limit, dirs, state)
     data["off"] = is_off(state)
+    data["imported_sessions"] = earlier
     if not picking:
         print(json.dumps(data, indent=2) if args.json else render_suggestions(data))
         if data["off"] and not args.json:
@@ -638,7 +663,35 @@ def _init(args: argparse.Namespace) -> int:
     except (init.InitError, ValueError) as e:
         print(f"treering init: {e}", file=sys.stderr)
         return 1
+    if not args.remove and not args.no_history:
+        from treering.history import import_history, render_import
+
+        try:
+            lines.insert(-1, render_import(import_history(plan.log_path, agents)))
+        except OSError as e:
+            lines.insert(-1, f"history   not read: {e}")
     print("\n".join(lines))
+    return 0
+
+
+def _history(args: argparse.Namespace) -> int:
+    from treering.history import AGENTS, history_file, import_history, render_import
+
+    log = Path(args.log).expanduser() if args.log else DEFAULT_LOG
+    if args.clear:
+        target = history_file(log)
+        target.unlink(missing_ok=True)
+        print(f"history   removed {target}")
+        return 0
+    agents = AGENTS if not args.agent or "all" in args.agent else args.agent
+    try:
+        result = import_history(log, agents, args.days)
+    except (OSError, ValueError) as e:
+        print(f"treering history: {e}", file=sys.stderr)
+        return 1
+    print(render_import(result))
+    if result["sessions"]:
+        print("Run `treering suggest` to see what repeats in them.")
     return 0
 
 

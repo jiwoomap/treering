@@ -22,8 +22,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from treering.ringlog import RingLog
-
 NOTIFIED_KEEP = 500
 WRAP_TIMEOUT = 5.0
 TITLE = "TreeRing"
@@ -92,12 +90,13 @@ def os_notify(text: str) -> bool:
 
 def notice(log: Path, use_os: bool = False) -> str | None:
     """Refresh the cached suggestions; return the line to show, or None when nothing is new."""
+    from treering.history import suggest_rings
     from treering.suggest import state_file, suggest
 
     state = state_file(log)
     if not log.is_file() or is_off(state):
         return None
-    data = suggest(RingLog(log).rings(), limit=0, state=state)
+    data = suggest(suggest_rings(log)[0], limit=0, state=state)
     shown = data["suggestions"]
     saved = load_state(state)
     told = [str(x) for x in saved.get("notified", [])]

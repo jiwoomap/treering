@@ -329,7 +329,7 @@ An agent ran these steps in this order in 4 sessions between 2026-12-03 and 2026
 
 Run them in order from the project root. Stop at the first step that fails and report its output instead of going on.
 
-Replace `<msg>` and `<id>` with the values for this run.
+Replace `<msg>` with the values for this run.
 
 Asked for when the request was like:
 

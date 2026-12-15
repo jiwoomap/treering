@@ -46,6 +46,11 @@ NOISE = frozenset(
     }
 )  # fmt: skip
 NOISE_GIT = frozenset({"status", "diff", "log", "show", "branch", "rev-parse", "remote"})
+# Everyday git an agent already does unasked: a sequence of only these is no skill.
+PLAIN_GIT = NOISE_GIT | frozenset(
+    {"add", "commit", "push", "pull", "fetch", "checkout", "switch", "stash", "restore",
+     "reset", "merge", "rebase", "tag", "rm", "mv", "init", "clone", "cherry-pick"}
+)  # fmt: skip
 # A call that loops or branches is a one-off script, not a step to repeat as written.
 CONTROL = frozenset({"for", "while", "until", "if", "case", "select", "function"})
 # Pipe stages that only trim or filter what a person reads.
@@ -107,7 +112,12 @@ def split_chain(command: str) -> list[str]:
 
 
 def _head(words: list[str]) -> str:
-    return posixpath.basename(words[0]) if words else ""
+    """The command's name: `ruff` also for `.venv/bin/ruff` and `.venv\\Scripts\\ruff.exe`."""
+    if not words:
+        return ""
+    return re.sub(
+        r"\.(exe|cmd|bat)$", "", posixpath.basename(words[0].replace("\\", "/")), flags=re.I
+    )
 
 
 def normalize(command: str) -> str:
@@ -151,6 +161,9 @@ def _tool_words(step: str) -> list[str]:
         if tuple(words[: len(runner)]) == runner and len(words) > len(runner):
             words = words[len(runner) :]
             break
+    else:
+        if len(words) > 2 and words[1] == "-m" and re.fullmatch(r"python[0-9.]*", _head(words)):
+            words = words[2:]  # .venv/bin/python -m pytest
     while words and words[0].startswith("-"):
         words = words[1:]  # runner flags such as `uv run --no-sync`
     return words
@@ -234,6 +247,14 @@ def _windows(steps: list[dict[str, Any]]):
                 yield key, window
 
 
+def _plain_git(steps: list[str]) -> bool:
+    for step in steps:
+        words = step.split()
+        if len(words) < 2 or words[0] != "git" or words[1] not in PLAIN_GIT:
+            return False
+    return True
+
+
 def find_sequences(
     rings: list[Ring], min_sessions: int = MIN_SESSIONS
 ) -> tuple[list[dict[str, Any]], int]:
@@ -261,7 +282,9 @@ def find_sequences(
             }
 
     candidates = [
-        e for e in found.values() if len(e["sessions"]) >= min_sessions and e["succeeded"] > 0
+        e
+        for e in found.values()
+        if len(e["sessions"]) >= min_sessions and e["succeeded"] > 0 and not _plain_git(e["steps"])
     ]
     candidates.sort(
         key=lambda e: (len(e["sessions"]) * len(e["steps"]), e["occurrences"], len(e["steps"])),
@@ -323,8 +346,10 @@ def render_skill(suggestion: dict[str, Any]) -> str:
         "Run them in order from the project root. Stop at the first step that fails and "
         "report its output instead of going on.",
     ]
-    if any("<msg>" in s or "<id>" in s for s in steps):
-        lines += ["", "Replace `<msg>` and `<id>` with the values for this run."]
+    holes = [h for h in ("<msg>", "<id>") if any(h in s for s in steps)]
+    if holes:
+        named = " and ".join(f"`{h}`" for h in holes)
+        lines += ["", f"Replace {named} with the values for this run."]
     if ev["prompts"]:
         lines += ["", "Asked for when the request was like:", ""]
         lines += [f"- {p}" for p in ev["prompts"]]
@@ -651,6 +676,9 @@ def _hook_lines(s: dict[str, Any]) -> list[str]:
         f"in {ev['sessions']} sessions ({ev['runs']} runs{cost})",
     ]
     lines += [f"  checks:  {step}" for step in ev["steps"]]
+    lines += [
+        f"  left out: {step} (pre-commit runs it at commit)" for step in ev.get("pre_commit", [])
+    ]
     lines.append(
         f"  writes:  {_here(s['target'])} (settings.json snippet and CLAUDE.md rule shown)"
     )

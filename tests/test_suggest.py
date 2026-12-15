@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from treering import cli
-from treering.checkhook import check_kind, hook_script
+from treering.checkhook import check_kind, hook_script, portable, pre_commit_checks
 from treering.context import _file_sha, build_version_registry
 from treering.hook import run_hook
 from treering.ringlog import RingLog
@@ -106,7 +106,17 @@ def test_sequence_in_three_sessions_becomes_one_skill(tmp_path):
     assert ev["prompts"] == ["ship it"]
     assert only["draft"].startswith("---\nname: pytest-ruff-git-commit\n")
     assert "1. `uv run pytest -q`" in only["draft"]
-    assert "Replace `<msg>`" in only["draft"]
+    assert "Replace `<msg>` with" in only["draft"] and "<id>" not in only["draft"]
+
+
+def test_plain_git_sequences_are_not_suggested(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    for s in ("s1", "s2", "s3"):
+        run_hook(_event("UserPromptSubmit", s, prompt="commit and push"), log_path)
+        _bash(log_path, s, "git add -A", f"{s}-1")
+        _bash(log_path, s, f'git commit -m "change {s}"', f"{s}-2")
+        _bash(log_path, s, "git push", f"{s}-3")
+    assert suggest(RingLog(log_path).rings(), days=0)["suggestions"] == []
 
 
 def test_two_sessions_are_not_enough(tmp_path):
@@ -383,6 +393,92 @@ def test_checks_run_again_and_again_suggest_a_stop_hook_and_a_rule(tmp_path, mon
     data = suggest(RingLog(log_path).rings(), days=0)
     assert [s for s in data["suggestions"] if s["kind"] == "hook"] == []
     assert data["hooks_kept"] == 1
+
+
+def test_absolute_tool_paths_become_the_projects_runner_form(tmp_path):
+    root = tmp_path / "app"
+    root.mkdir()
+    app = str(root)
+    # No lockfile: the project's own copy by its relative path, a shim by the tool's name.
+    assert portable(f"{app}/.venv/bin/ruff check .", app) == ".venv/bin/ruff check ."
+    assert portable(f"{app}/.venv/bin/python -m pytest -q", app) == ".venv/bin/python -m pytest -q"
+    assert portable("/Users/me/.pyenv/shims/pytest tests", app) == "pytest tests"
+    assert portable("/Users/me/.pyenv/shims/python3.12 -m pytest", app) == "python -m pytest"
+    assert portable(f"{app}/node_modules/.bin/eslint src", app) == "npx eslint src"
+    assert portable("uv run pytest -q", app) == "uv run pytest -q"  # already portable
+    assert portable("/usr/bin/env python script.py", app) == "/usr/bin/env python script.py"
+
+    (root / "uv.lock").write_text("")
+    assert portable(f"{app}/.venv/bin/ruff check .", app) == "uv run ruff check ."
+    assert portable("/Users/me/.pyenv/shims/pytest tests", app) == "uv run pytest tests"
+    assert portable(f"{app}/.venv/bin/python3 -m pytest -q", app) == "uv run pytest -q"
+    assert portable(f"uv run {app}/.venv/bin/pytest", app) == "uv run pytest"
+
+
+def test_windows_tool_paths_become_the_projects_runner_form(tmp_path):
+    win = r"C:\Users\me\app"
+    assert portable(rf"{win}\.venv\Scripts\pytest.exe -q", win) == ".venv/Scripts/pytest -q"
+    assert portable(rf"& {win}\.venv\Scripts\ruff.exe check .", win) == ".venv/Scripts/ruff check ."
+    assert portable("/c/Users/me/app/.venv/Scripts/pytest.exe -q", win) == ".venv/Scripts/pytest -q"
+    assert portable(r"C:\Users\me\.pyenv\pyenv-win\shims\pytest.bat", win) == "pytest"
+    assert check_kind(portable(rf"{win}\.venv\Scripts\python.exe -m pytest", win)) == "test"
+
+
+def test_pre_commit_hooks_that_run_at_commit(tmp_path):
+    (tmp_path / ".pre-commit-config.yaml").write_text(
+        "repos:\n"
+        "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
+        "    rev: v0.8.0\n"
+        "    hooks:\n"
+        "      - id: ruff\n"
+        "      - id: ruff-format\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: tests\n"
+        "        entry: uv run pytest\n"
+        "        stages: [pre-push]\n"
+        "      - id: types\n"
+        "        entry: uv run mypy src\n"
+    )
+    assert pre_commit_checks(str(tmp_path)) == {"ruff", "ruff-format", "types", "mypy"}
+    (tmp_path / ".pre-commit-config.yaml").write_text(": not yaml [")
+    assert pre_commit_checks(str(tmp_path)) == set()
+    assert pre_commit_checks(str(tmp_path / "none")) == set()
+
+
+def test_hook_uses_make_and_leaves_out_what_pre_commit_runs(tmp_path, monkeypatch, capsys):
+    cwd = _app(tmp_path, monkeypatch)
+    root = Path(cwd)
+    (root / "uv.lock").write_text("")
+    (root / "Makefile").write_text(
+        ".PHONY: test lint\ntest:\n\tuv run pytest tests\n\nlint:\n\t@$(UV) run ruff check .\n"
+    )
+    (root / ".pre-commit-config.yaml").write_text(
+        "repos:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n    rev: v0.8.0\n"
+        "    hooks:\n      - id: ruff\n      - id: ruff-format\n"
+    )
+    log_path = tmp_path / "rings.jsonl"
+    for s in ("s1", "s2", "s3"):
+        run_hook(_event("UserPromptSubmit", s, cwd, prompt="fix the bug"), log_path)
+        commands = [
+            f"{cwd}/.venv/bin/ruff check .",
+            "/Users/me/.pyenv/shims/pytest -q",
+            f"{cwd}/.venv/bin/ruff check .",
+            "/Users/me/.pyenv/shims/pytest -q",
+        ]
+        for i, command in enumerate(commands):
+            _bash(log_path, s, command, f"{s}-{i}", cwd=cwd)
+
+    data = suggest(RingLog(log_path).rings(), days=0)
+    (hook,) = [s for s in data["suggestions"] if s["kind"] == "hook"]
+    assert hook["evidence"]["steps"] == ["make test"]
+    assert hook["evidence"]["pre_commit"] == ["uv run ruff check ."]
+    assert "run 'make test'" in hook["draft"]
+    assert "/.venv/" not in hook["draft"] and "shims" not in hook["draft"]
+    assert "`make test`" in hook["rule_diff"] and "ruff" not in hook["rule_diff"]
+    text = render_suggestions(data)
+    assert "checks:  make test" in text
+    assert "left out: uv run ruff check . (pre-commit runs it at commit)" in text
 
 
 def test_formatters_and_fixers_are_not_checks():

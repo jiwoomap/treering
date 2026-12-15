@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shlex
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -23,7 +24,7 @@ from treering.cost import BYTES_PER_TOKEN, _claude_model_price
 from treering.policy import SHELL_TOOLS
 from treering.ringlog import Ring
 from treering.skillfix import unified
-from treering.suggest import _head, _tool_words, steps_of
+from treering.suggest import RUNNERS, _head, _tool_words, split_chain, steps_of
 
 HOOK_MIN_SESSIONS = 3
 HOOK_MIN_RUNS = 2  # runs of the same check in one session for that session to count
@@ -41,6 +42,16 @@ TWO_WORD_CHECKS = {
     "cargo": {"test", "clippy", "check"}, "make": {"test", "lint", "check"},
 }  # fmt: skip
 TARGETED = ("::", " -k ", " --lf", " -x ", "--testNamePattern", " -t ")
+LOCKFILE_RUNNERS = (
+    ("uv.lock", ["uv", "run"]), ("poetry.lock", ["poetry", "run"]),
+    ("Pipfile.lock", ["pipenv", "run"]),
+)  # fmt: skip
+MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+PRE_COMMIT = ".pre-commit-config.yaml"
+_EXE = re.compile(r"\.(exe|cmd|bat|ps1)$", re.IGNORECASE)
+_PYTHON = re.compile(r"python[0-9.]*$")
+_DRIVE = re.compile(r"^/([a-zA-Z])/")  # Git Bash: /c/Users/... is C:/Users/...
+_TARGET = re.compile(r"^([A-Za-z0-9_.-]+)\s*:(?![:=])")
 
 
 def check_kind(step: str) -> str:
@@ -69,6 +80,156 @@ def _rewrites(words: list[str]) -> bool:
     return "format" in words[:2] or _head(words) in ("black", "isort", "gofmt")
 
 
+def _is_path(word: str) -> bool:
+    return "/" in word or "\\" in word
+
+
+def _base(word: str) -> str:
+    """`/a/.venv/bin/ruff` and `C:\\a\\.venv\\Scripts\\ruff.exe` both give `ruff`."""
+    return _EXE.sub("", re.split(r"[\\/]", word)[-1])
+
+
+def _slashed(path: str) -> str:
+    """A path to compare by text across systems: forward slashes, lower case, a drive."""
+    path = _DRIVE.sub(lambda m: f"{m.group(1)}:/", path.replace("\\", "/"))
+    return path.rstrip("/").lower()
+
+
+def _inside(path: str, root: str) -> str:
+    """`path` relative to `root` with forward slashes, or '' when it is not under it."""
+    p, r = _slashed(path), _slashed(root)
+    if not r or not p.startswith(r + "/"):
+        return ""
+    return path.replace("\\", "/")[len(r) + 1 :]
+
+
+def project_runner(root: str) -> list[str]:
+    """How the project runs its Python tools, from its lockfile: `uv run`, `poetry run`, ..."""
+    for lockfile, runner in LOCKFILE_RUNNERS:
+        if (Path(root) / lockfile).is_file():
+            return runner
+    return []
+
+
+def portable(step: str, root: str) -> str:
+    """See _portable; anything that is not a check stays as it is."""
+    out = _portable(step, root)
+    return out if out != step and check_kind(out) else step
+
+
+def _portable(step: str, root: str) -> str:
+    """A check as it runs on any machine: the agent often calls a tool by the absolute path
+    of a virtualenv or a pyenv shim (`/Users/me/app/.venv/bin/pytest -q`), which only works
+    where it was run. The tool by name, under the project's runner, works everywhere:
+    `uv run pytest -q` when the project has a uv.lock, `npx eslint` for node_modules/.bin,
+    else the path relative to the project or the bare name."""
+    words = step.split()
+    if words[:1] == ["&"]:
+        words = words[1:]  # PowerShell's call operator: & C:\\...\\pytest.exe
+    prefix: list[str] = []
+    for runner in RUNNERS:
+        if tuple(words[: len(runner)]) == runner and len(words) > len(runner):
+            prefix, words = list(runner), words[len(runner) :]
+            break
+    if not words or not _is_path(words[0]):
+        return step
+    tool, rest = _base(words[0]), words[1:]
+    by_python = bool(_PYTHON.match(tool))
+    if by_python:
+        if rest[:1] != ["-m"] or len(rest) < 2:
+            return step  # a script run by path, not a tool
+        tool, rest = rest[1], rest[2:]
+    if "node_modules/.bin/" in words[0].replace("\\", "/"):
+        return " ".join(["npx", tool, *rest])
+    runner = project_runner(root) or prefix
+    if runner:
+        return " ".join([*runner, tool, *rest])
+    inner = _EXE.sub("", _inside(words[0], root))
+    if inner:  # .venv/bin/ruff: the project's own copy, from the project folder
+        return " ".join([inner, "-m", tool, *rest] if by_python else [inner, *rest])
+    return " ".join(["python", "-m", tool, *rest] if by_python else [tool, *rest])
+
+
+def _tool_key(step: str) -> str:
+    """What a check runs, to compare a step, a make recipe and a pre-commit hook:
+    `ruff` (ruff check), `ruff-format`, `pytest`, `mypy`, ..."""
+    words = _tool_words(step)
+    if not words:
+        return ""
+    head = _EXE.sub("", _head(words))
+    if head == "ruff":
+        return "ruff-format" if "format" in words[1:2] else "ruff"
+    if head in TWO_WORD_CHECKS and len(words) > 1:
+        return f"{head}-{words[1]}"
+    return head
+
+
+def make_targets(root: str) -> dict[str, str]:
+    """Targets of the project's Makefile whose recipe is one command, by that command."""
+    path = next((Path(root) / n for n in MAKEFILES if (Path(root) / n).is_file()), None)
+    if path is None:
+        return {}
+    recipes: dict[str, list[str]] = {}
+    current: list[str] = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    for line in text.splitlines():
+        if line.startswith("\t"):
+            command = line.strip().lstrip("@-+").strip()
+            if command and not command.startswith("#"):
+                current.append(command)
+            continue
+        m = _TARGET.match(line)
+        if m and not m.group(1).startswith("."):
+            current = recipes.setdefault(m.group(1), [])
+        elif line.strip() and not line.startswith("#"):
+            current = []
+    return {t: r[0] for t, r in recipes.items() if len(r) == 1 and "$" not in r[0]}
+
+
+def make_form(step: str, root: str, targets: dict[str, str]) -> str:
+    """`make test` when the Makefile has a target that runs the same tool: the project's
+    own way to run it, with its own arguments."""
+    key, kind = _tool_key(step), check_kind(step)
+    for target, recipe in targets.items():
+        parts = split_chain(recipe)
+        if len(parts) == 1 and _tool_key(parts[0]) == key and check_kind(parts[0]) == kind:
+            return f"make {target}"
+    return step
+
+
+def pre_commit_checks(root: str) -> set[str]:
+    """Tool keys of the hooks `.pre-commit-config.yaml` runs at commit."""
+    import yaml
+
+    path = Path(root) / PRE_COMMIT
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return set()
+    if not isinstance(config, dict):
+        return set()
+    at_commit = {"pre-commit", "commit"}
+    default = config.get("default_stages") or ["pre-commit"]
+    keys: set[str] = set()
+    repos = [r for r in config.get("repos") or [] if isinstance(r, dict)]
+    for repo in repos:
+        for hook in repo.get("hooks") or []:
+            if not isinstance(hook, dict):
+                continue
+            stages = hook.get("stages") or default
+            if not at_commit & set(map(str, stages)):
+                continue
+            hook_id = str(hook.get("id") or "")
+            if hook.get("entry"):
+                keys.add(_tool_key(str(hook["entry"])))
+            keys.add("ruff" if hook_id == "ruff-check" else hook_id)
+    keys.discard("")
+    return keys
+
+
 def _targeted(step: str) -> bool:
     return any(t in f" {step} " for t in TARGETED)
 
@@ -95,7 +256,8 @@ def find_check_habits(
         cwd = str(ring.payload.get("cwd") or "")
         if not cwd:
             continue
-        for step in steps_of(str(ring.payload.get("summary") or "")):
+        for raw in steps_of(str(ring.payload.get("summary") or "")):
+            step = portable(raw, cwd)
             kind = check_kind(step)
             if not kind:
                 continue
@@ -118,16 +280,36 @@ def find_check_habits(
         busy = {s: n for s, n in habit["sessions"].items() if s in repeated}
         if len(busy) < min_sessions or not habit["steps"]:
             continue
-        # One command per tool: the full-suite form seen most often.
+        # One command per tool: the full-suite form seen most often, as the Makefile runs
+        # it when it has a target for it. Checks pre-commit already runs at commit are
+        # left out: the hook would run them twice.
+        targets = make_targets(cwd)
+        at_commit = pre_commit_checks(cwd)
         chosen: dict[str, str] = {}
+        kinds: dict[str, str] = {}
+        skipped: list[str] = []
         for step, _ in habit["steps"].most_common():
             tool = "-".join(_tool_words(step)[:2])
-            chosen.setdefault(tool, step)
-        steps = sorted(chosen.values(), key=lambda s: (habit["kinds"][s] != "lint", s))
+            if tool in chosen or step in skipped:
+                continue
+            if _tool_key(step) in at_commit:
+                skipped.append(step)
+                chosen[tool] = ""
+                continue
+            final = make_form(step, cwd, targets)
+            if final in chosen.values():
+                chosen[tool] = ""
+                continue
+            chosen[tool] = final
+            kinds[final] = habit["kinds"][step]
+        steps = sorted((s for s in chosen.values() if s), key=lambda s: (kinds[s] != "lint", s))
+        if not steps:
+            continue
         out.append(
             {
                 "cwd": cwd,
                 "steps": steps,
+                "pre_commit": sorted(skipped),
                 "sessions": len(busy),
                 "runs": sum(busy.values()),
                 "runs_per_session": sum(busy.values()) / len(busy),

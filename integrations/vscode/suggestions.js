@@ -156,15 +156,15 @@ function snippetsText(s) {
   return [
     "# TreeRing check hook",
     "",
-    `The hook script is at ${s.target}. Two more steps are yours; TreeRing does not edit these files.`,
+    `Apply writes the hook script ${s.target} and turns it on in ${s.settings_target || ".claude/settings.local.json"}, a settings file that is only yours (it is not committed). Everything already in that file stays; this entry is added once, and the file is backed up first.`,
     "",
-    "## 1. Turn it on: add this to .claude/settings.json (merge with any hooks already there)",
+    "## Turned on by Apply",
     "",
     "```json",
     (s.settings || "").trimEnd(),
     "```",
     "",
-    "## 2. So the checks do not run twice: add this rule to CLAUDE.md",
+    "## Yours to add: this rule to CLAUDE.md, so the agent does not run the checks twice",
     "",
     "```diff",
     (s.rule_diff || "").trimEnd(),
@@ -183,7 +183,10 @@ function confirmText(s) {
     const n = (s.findings || []).length;
     return `Add ${n} line${n === 1 ? "" : "s"} to the "Avoid repeats" section of ${s.target}? Nothing else in the file changes.`;
   }
-  if (s.kind === "hook") return `Write the hook script ${s.target}? Settings and CLAUDE.md are not changed; you get the snippets to add.`;
+  if (s.kind === "hook") {
+    const local = s.settings_target || ".claude/settings.local.json";
+    return `Write the hook script ${s.target} and turn it on in ${local}? What is already in that file stays, and it is backed up first. CLAUDE.md is not changed.`;
+  }
   if (s.status === "update") return `Rewrite ${s.target} with the updated steps?`;
   return `Write the new skill ${s.target}?`;
 }

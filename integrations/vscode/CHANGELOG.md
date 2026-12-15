@@ -2,8 +2,11 @@
 
 The extension is versioned together with the `treering` package.
 
-## Unreleased
+## 0.3.0
 
+- **Suggestions from day one.** `treering init` (and `treering history`) reads the agents' own earlier sessions (Claude Code transcripts, opencode's database, Grok Build agent transcripts) from the last 30 days, so the Suggestions view has something to find on a new install. The imported sessions sit next to the ring log, are used only for suggestions, and never enter reports, summaries or `verify`. No model call, no network.
+- **Check hooks work on any machine.** A suggested check hook runs the project's own runner (`uv run`, `npx`, `make` targets) instead of a path from one machine, and skips checks a pre-commit hook already runs.
+- No skill is suggested for a run of everyday git commands (`git add`, `git commit`, `git push`, ...) alone, and a skill draft names only the placeholders its steps have.
 - **Apply on a check hook turns it on.** It writes the hook script and adds it to the project's `.claude/settings.local.json` (your own settings, not committed): what is in the file stays, the entry is added once, the file is backed up first, and a file that is not valid JSON is left alone with nothing written. `CLAUDE.md` and `.claude/settings.json` are still only shown.
 - Suggestions docs: three examples of what happens, the card you see, what Diff shows and what Apply does, and what a hook is.
 

@@ -673,6 +673,8 @@ def render_suggestions(data: dict[str, Any]) -> str:
         head += f"; {n} skill{'s' if n != 1 else ''} you kept still match{'' if n != 1 else 'es'}"
     if data.get("hooks_kept"):
         head += f"; check hook in place in {data['hooks_kept']} project(s)"
+    if data.get("imported_sessions"):
+        head += f"; {data['imported_sessions']} of them from before TreeRing (`treering history`)"
     if not found:
         return (
             f"{head}\n\nNo costly repeat in a skill, no check run again and again, and no "

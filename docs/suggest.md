@@ -155,6 +155,26 @@ A sequence made only of checks is not suggested as a new skill: the hook does th
 
 What it saves is the output the agent read: the evidence line says how many check runs and how many tokens of output that was. Projects with short test output save little; the threshold keeps the suggestion to projects where the agent keeps reading it. Once the script exists, `suggest` counts the project as having the hook and stops suggesting it.
 
+## From day one: earlier sessions
+
+A new install has an empty log, so nothing repeats yet. The agents keep their own history on disk, and `treering init` reads it once (skip it with `--no-history`); `treering history` reads it again later.
+
+| Agent | Where its history is | What TreeRing takes from it |
+|---|---|---|
+| Claude Code | `~/.claude/projects/*/*.jsonl` (and the `subagents/` transcripts beside them) | prompts, tool calls with their input, results with size and error, model, `cwd`, times |
+| opencode | `opencode.db` (the `session`, `message` and `part` tables) | prompts, finished tool calls with input, output size, error, model; subagent sessions join the session that started them |
+| Grok Build | `~/.cursor/projects/<project>/agent-transcripts/<id>/<id>.jsonl` | prompts and tool calls; the transcript has no times, so calls are spaced a millisecond apart up to the file's last change, and the project folder is guessed from the folder name |
+
+Each one becomes the payload the hook would have written for it (`summary`, `tool_use_id`, `output_bytes`, `ok`, …), so the rules on this page apply to it unchanged.
+
+- **Kept apart from the log.** They go to `<log>.history.jsonl`, next to the ring log: no hash chain, no seal, every line marked `imported`. Only `suggest`, and the notice and sidebar built on it, read that file; `report`, `summary`, `verify` and the rest see only what the hook recorded.
+- **Not counted twice.** A session the hook already recorded is not imported, and when a session goes on after the install, the imported part stops where the hook's part starts.
+- **Same window.** The last 30 days by default (`--days`, `0` for everything), the same as `suggest`.
+- **Refreshing.** `treering history` writes the file again from scratch; `--agent claude|opencode|grok-build` limits it, `--clear` removes it. The header of `treering suggest` says how many sessions came from it.
+- **Local only.** It reads files the agents wrote on this machine. Nothing is sent anywhere and no model is called.
+
+Grok Build's `state.vscdb` holds more (read ranges, read results), but it is large and its format is not documented; the transcripts are enough for command habits.
+
 ## In the sidebar, on its own
 
 Nobody has to type `treering suggest`. The sidebar (VS Code and Grok Build) has a **Suggestions** view:
@@ -403,7 +423,7 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 
 ## Limits
 
-- **Only what the hook saw.** Commands an agent ran outside its shell tool, and anything before `treering init`, are not in the log.
+- **Only what the hook saw, and the agents' own history.** Commands an agent ran outside its shell tool are not in the log. Before `treering init`, only what the agent kept itself counts (see [From day one](#from-day-one-earlier-sessions)); skill fixes need the skill's file, which an earlier session's history does not snapshot, so they find it on disk by name.
 - **Commands are stored cut to 200 characters.** Long commands lose their tail; phase 1 drops the cut part rather than guess.
 - **Normalization is a heuristic.** Two runs that differ in a path or a flag count as different steps. That makes TreeRing miss some habits rather than invent them.
 - **Order, not purpose.** TreeRing sees that steps ran together, not why. The draft's description is for a person to write.
@@ -417,7 +437,9 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 - `src/treering/suggest.py`: steps, sequences, ranking, drafts, the marker, matching kept skills, putting every kind together, `accept`.
 - `src/treering/notice.py`: the Stop notice, the status line count, the system notification and the state they share.
 - `src/treering/init.py`: the Stop hook entry and the status line wrap, and putting your own status line back on `--remove`.
-- `src/treering/cli.py`: the `suggest`, `notice` and `statusline` subcommands.
+- `src/treering/history.py`: earlier sessions from Claude Code transcripts, opencode's database and Grok Build transcripts, `<log>.history.jsonl`, and what `suggest` reads.
+- `src/treering/cli.py`: the `suggest`, `history`, `notice` and `statusline` subcommands.
+- `tests/test_history.py`: each agent's history read into payloads, the 30-day window, a session the hook recorded not counted twice, `init` and `treering history`, and a skill suggested from three imported sessions.
 - `tests/test_notice.py`: the notice shown once and only as `systemMessage`, silent without a log or on errors, the system notification only when asked, the status line after your own, `init` wrapping and restoring a status line.
 - `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, hand-edited files, skill fixes applied with `git apply`, the check hook's evidence and the hook script run for real (silent pass, short failure, skipped when nothing changed).
 - `integrations/vscode/suggestions.js` and `extension.js`: the Suggestions view, its buttons, the diff documents and the notification on a new suggestion.

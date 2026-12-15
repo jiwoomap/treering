@@ -53,6 +53,7 @@ treering summary       # 요청별 요약: 읽은 파일, 수정, 실행 명령,
 treering graph         # 세션별 Git 스타일 트리 (서브에이전트 갈래, 모델 전환 ⇄, 낭비 ↯, 봉인 상태)
 treering insights      # 요청별 호출 구성 바차트, 마찰 원인 진단, 하네스·스킬 버전(v1/v2)별 비용 비교
 treering suggest       # 스킬 정정 제안: 스킬 실행에서 비용이 든 반복과 그 비용, 고칠 diff / 테스트 Stop 훅 / 새 스킬
+treering history       # 에이전트가 남긴 예전 대화 기록을 다시 읽기 (init 때 한 번 자동)
 treering ui            # 풀스크린 터미널 대시보드 (Graph / Files / Flagged / Live / Insights + 실시간 Inspector)
 ```
 
@@ -66,6 +67,8 @@ Grok Build에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph*
 ## 새 기능: 스킬 정정 제안 (`treering suggest`)
 
 이미 쓰고 있는 스킬이 실행될 때마다 반복하는 비싼 호출을 찾아 줍니다. 같은 파일을 다시 읽거나, 같은 명령을 다시 돌리거나, 실패한 명령을 그대로 다시 돌리는 경우예요. 각 반복에는 비용 근거(추가 호출 수, 토큰, 달러 추정)가 붙고, 고칠 내용은 스킬의 "Avoid repeats" 절에 넣을 몇 줄을 diff로 보여 줍니다. `git apply`로 적용하며, 사람이 쓴 스킬 파일은 덮어쓰지 않습니다.
+
+설치한 첫날부터 제안이 나오도록, `treering init`은 Claude Code 대화 기록(`~/.claude/projects`), opencode DB, Grok Build 에이전트 기록을 한 번 읽어 `<log>.history.jsonl`에 따로 저장합니다. 해시 체인이 걸린 링 로그와는 섞이지 않고 `suggest`만 이 파일을 읽어요. 건너뛰려면 `--no-history`, 다시 읽으려면 `treering history`.
 
 사이드바(VS Code, Grok Build)의 **Suggestions** 뷰에서는 명령을 치지 않아도 됩니다. 세션이 끝날 때마다 알아서 다시 살펴보고, 새 제안이 있으면 알림과 배지로 알려 줍니다. 각 제안에는 **Diff**, **Apply**, **Dismiss** 버튼이 있고, Apply는 확인 창에서 사람이 승인해야만 파일에 반영돼요. 이 모든 과정은 에디터 안에서만 돌아서 에이전트 컨텍스트에 들어가지 않고 토큰도 쓰지 않습니다.
 

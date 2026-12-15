@@ -200,6 +200,42 @@ def test_grok_build_transcript_and_project_folder(tmp_path):
     assert {p["run_id"] for p in collect(["grok-build"])} == {"c1"}
 
 
+def test_grok_build_current_transcript_shape(tmp_path):
+    # As current Grok Build writes them: tool_use without ids, no tool_result, a stamped
+    # <user_query>, capitalized tool names, an ApplyPatch string and turn_ended lines.
+    folder = Path(os.environ["TREERING_CURSOR_PROJECTS"]) / "x" / "agent-transcripts" / "c2"
+    folder.mkdir(parents=True)
+    text = ("<timestamp>Thursday, Aug 6, 2026, 9:41 PM (UTC+9)</timestamp>\n"
+            "<user_query>\nrun the tests\n</user_query>")  # fmt: skip
+    lines = [
+        {"role": "user", "message": {"content": [{"type": "text", "text": text}]}},
+        {"role": "assistant", "message": {"content": [
+            {"type": "text", "text": "ok"},
+            {"type": "tool_use", "name": "Shell", "input": {"command": "uv run pytest -q",
+                                                           "description": "tests"}},
+            {"type": "tool_use", "name": "StrReplace", "input": {"path": "a.py"}},
+            {"type": "tool_use", "name": "ApplyPatch", "input": "*** Begin Patch"},
+            {"type": "tool_use", "name": "ReadFile", "input": {"path": "a.py"}},
+            {"type": "tool_use", "name": "rg", "input": {"pattern": "x"}}]}},
+        {"type": "turn_ended", "status": "success"},
+    ]  # fmt: skip
+    path = folder / "c2.jsonl"
+    path.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+    payloads = list(grok_payloads(path))
+    assert [p["action"] for p in payloads] == [
+        "prompt",
+        "tool:Shell",
+        "tool:Write",
+        "tool:Write",
+        "tool:Read",
+        "tool:Grep",
+    ]
+    assert payloads[0]["summary"] == "run the tests"
+    assert payloads[0]["ts"].startswith("2026-08-06T12:41:00")
+    assert payloads[1]["summary"] == "uv run pytest -q"
+    assert [p["ts"] for p in payloads] == sorted(p["ts"] for p in payloads)
+
+
 def test_cli_history_imports_and_clears(tmp_path, capsys):
     base = Path(os.environ["TREERING_CLAUDE_DIR"])
     for n in range(3):

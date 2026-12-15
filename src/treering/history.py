@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
@@ -38,7 +39,17 @@ GROK_TOOLS = {
     "read_file": "Read", "read": "Read", "grep_search": "Grep", "grep": "Grep",
     "codebase_search": "Grep", "edit_file": "Write", "search_replace": "Write",
     "write": "Write", "multi_edit": "Write", "delete_file": "Write",
+    # Names the transcripts of current versions use.
+    "readfile": "Read", "rg": "Grep", "strreplace": "Write", "applypatch": "Write",
+    "delete": "Write",
 }  # fmt: skip
+# Current transcripts wrap the prompt in <user_query> and stamp each turn with local time:
+# <timestamp>Thursday, Aug 6, 2026, 9:41 PM (UTC+9)</timestamp>.
+GROK_QUERY = re.compile(r"<user_query>(.*?)</user_query>", re.S)
+GROK_STAMP = re.compile(
+    r"<timestamp>\s*(?:\w+,\s*)?(\w+ \d+, \d{4}, \d+:\d{2} [AP]M)\s*"
+    r"\(UTC([+-]\d+)(?::(\d{2}))?\)\s*</timestamp>"
+)
 
 
 def history_file(log_path: str | Path) -> Path:
@@ -281,9 +292,34 @@ def _project_dir(slug: str) -> str:
     return ""
 
 
+def _grok_stamp(text: str) -> float | None:
+    """Milliseconds since the epoch for a turn's <timestamp>, or None."""
+    found = GROK_STAMP.search(text)
+    if not found:
+        return None
+    try:
+        local = datetime.strptime(found.group(1), "%b %d, %Y, %I:%M %p")
+    except ValueError:
+        return None
+    hours = int(found.group(2))
+    minutes = int(found.group(3) or 0) * (1 if hours >= 0 else -1)
+    utc = local - timedelta(hours=hours, minutes=minutes)
+    return utc.replace(tzinfo=UTC).timestamp() * 1000
+
+
+def _grok_prompt(text: str) -> str:
+    queries = GROK_QUERY.findall(text)
+    if queries:
+        text = " ".join(queries)
+    else:
+        text = re.sub(r"<timestamp>.*?</timestamp>", " ", text, flags=re.S)
+        text = re.sub(r"</?user_query>", " ", text)
+    return " ".join(text.split())
+
+
 def grok_payloads(path: Path) -> Iterator[dict[str, Any]]:
-    """The hook's payloads for one Grok Build agent transcript. The transcript has no times:
-    calls are spaced a millisecond apart, ending at the file's last change."""
+    """The hook's payloads for one Grok Build agent transcript. Only prompts carry a time,
+    to the minute; the calls after one are spaced two milliseconds apart."""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         end_ms = path.stat().st_mtime * 1000
@@ -302,20 +338,30 @@ def grok_payloads(path: Path) -> Iterator[dict[str, Any]]:
         if isinstance(obj, dict):
             objs.append(obj)
     names: dict[str, str] = {}
-    start_ms = end_ms - len(objs) * 2
+    # Calls are spaced two milliseconds apart after their turn's stamped prompt; without
+    # stamps, they end at the file's last change.
+    stamps = [
+        _grok_stamp(_text_of((o.get("message") or {}).get("content")))
+        for o in objs if o.get("role") == "user" and isinstance(o.get("message"), dict)
+    ]  # fmt: skip
+    first = next((x for x in stamps if x is not None), None)
+    clock = (first if first is not None else end_ms - len(objs) * 2) - 2
     for i, obj in enumerate(objs):
-        ts = _norm_ts(obj.get("timestamp")) or _iso(start_ms + i * 2)
         msg = obj.get("message") if isinstance(obj.get("message"), dict) else obj
         role = str(obj.get("role") or msg.get("role") or obj.get("type") or "")
         content = msg.get("content")
         blocks = content if isinstance(content, list) else []
-        if role == "user" and not any(
+        is_prompt = role == "user" and not any(
             isinstance(b, dict) and b.get("type") == "tool_result" for b in blocks
-        ):
-            text = " ".join(_text_of(content).split())
-            for tag in ("<user_query>", "</user_query>"):
-                text = text.replace(tag, " ")
-            text = " ".join(text.split())
+        )
+        clock += 2
+        if is_prompt:
+            stamped = _grok_stamp(_text_of(content))
+            if stamped is not None and stamped > clock:
+                clock = stamped
+        ts = _norm_ts(obj.get("timestamp")) or _iso(clock)
+        if is_prompt:
+            text = _grok_prompt(_text_of(content))
             if text:
                 yield _prompt("grok-build", run, ts, cwd, text)
             continue
@@ -332,7 +378,7 @@ def grok_payloads(path: Path) -> Iterator[dict[str, Any]]:
                     try:
                         args = json.loads(args)
                     except ValueError:
-                        args = {"command": args}
+                        args = {"command": args} if tool == "Shell" else {"patch": args}
                 yield _call("grok-build", run, ts, cwd, tool, use_id, args)
             elif block.get("type") == "tool_result":
                 use_id = str(block.get("tool_use_id") or "")

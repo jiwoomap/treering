@@ -140,3 +140,45 @@ def test_apply_refuses_a_skill_that_changed_since(tmp_path, demo, capsys):
     assert cli.main(["suggest", log, "--apply", "fix"]) == 0
     text = demo.read_text()
     assert "4. Tag it." in text and "<!-- treering fixes -->" in text
+
+
+def test_rule_card_says_what_was_written_and_offers_the_claude_md_line(tmp_path, monkeypatch):
+    from treering.hook import run_hook
+    from treering.ringlog import RingLog
+    from treering.suggest import suggest
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    log = tmp_path / "rings.jsonl"
+    for s, task in zip(
+        "abc", ["Fix the login page", "Add dark mode", "Speed up search"], strict=True
+    ):
+        event = {"session_id": s, "hook_event_name": "UserPromptSubmit", "cwd": str(tmp_path)}
+        run_hook({**event, "prompt": f"한국어로 답해줘. {task}"}, log)
+    data = suggest(RingLog(log).rings())
+    script = tmp_path / "rule.js"
+    script.write_text(
+        "const S = require(process.env.EXT + '/suggestions.js');"
+        "const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
+        "const s = data.suggestions[0];"
+        "console.log(JSON.stringify({html: S.suggestionsHtml(data, 'n', new Set([s.id])),"
+        " apply: S.applyState(s), confirm: S.confirmText(s), snippets: S.snippetsText(s),"
+        " args: S.applyArgs(s, 'LOG')}));"
+    )
+    done = subprocess.run(
+        ["node", str(script)],
+        input=json.dumps(data),
+        capture_output=True,
+        text=True,
+        env={**os.environ, "EXT": str(EXT)},
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    rule = data["suggestions"][0]
+    assert rule["kind"] == "rule"
+    assert '<span class="kind rule">rule</span>' in out["html"]
+    assert "한국어로 답해줘" in out["html"] and "3 sessions" in out["html"]
+    assert out["apply"] == {"ok": True, "label": "Add rule"}
+    assert out["args"] == ["suggest", "LOG", "--accept", rule["id"]]
+    assert "CLAUDE.md is not changed" in out["confirm"]
+    assert "+- 한국어로 답해줘" in out["snippets"]

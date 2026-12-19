@@ -1085,7 +1085,7 @@ class SuggestionsViewProvider {
       this.docs.set(left.path, "");
     }
     await vscode.commands.executeCommand("vscode.diff", left, right, `${name}: TreeRing suggestion ${s.id}`);
-    if (s.kind === "hook") await this.showSnippets(s);
+    if (s.kind === "hook" || s.kind === "rule") await this.showSnippets(s);
   }
 
   async showSnippets(s) {

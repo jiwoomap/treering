@@ -50,10 +50,22 @@ function skillBody(s) {
   return `<div class="muted">${escapeHtml(`${ev.session_count} sessions · ${ev.occurrences} runs · ${ev.succeeded} ok`)}</div><ol>${steps}</ol>`;
 }
 
+function instructionBody(s) {
+  const ev = s.evidence || {};
+  const counts = [`${ev.session_count} sessions`, ev.at_start ? `${ev.at_start} in the first request` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  const said = (ev.wordings || []).map((w) => `<li>${escapeHtml(w)}</li>`).join("");
+  const steps =
+    s.kind === "skill" ? `<ol>${(s.steps || []).map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>` : "";
+  return `<div class="muted">${escapeHtml(counts)}; you wrote:</div><ul class="said">${said}</ul>${steps}`;
+}
+
 // What Apply does for this suggestion, or why it is off.
 function applyState(s) {
   if (s.kind === "fix") return s.diff ? { ok: true, label: "Apply" } : { ok: false, why: "skill file not found" };
   if (s.kind === "hook") return { ok: true, label: "Add hook" };
+  if (s.kind === "rule") return { ok: true, label: "Add rule" };
   if (s.status === "update" && s.existing && s.existing.edited) {
     return { ok: false, why: "edited by hand: copy what you want from the diff" };
   }
@@ -61,8 +73,15 @@ function applyState(s) {
 }
 
 function card(s, fresh) {
-  const kind = s.kind === "fix" ? "fix" : s.kind === "hook" ? "hook" : s.status === "update" ? "update" : "skill";
-  const body = s.kind === "fix" ? fixBody(s) : s.kind === "hook" ? hookBody(s) : skillBody(s);
+  const kind = ["fix", "hook", "rule"].includes(s.kind) ? s.kind : s.status === "update" ? "update" : "skill";
+  const body =
+    s.kind === "fix"
+      ? fixBody(s)
+      : s.kind === "hook"
+        ? hookBody(s)
+        : s.kind === "rule" || s.source === "prompts"
+          ? instructionBody(s)
+          : skillBody(s);
   const apply = applyState(s);
   const id = escapeHtml(s.id);
   const target = s.target
@@ -114,7 +133,7 @@ body { margin: 0; padding: 6px 8px 40px; font-family: var(--vscode-font-family, 
 .title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; flex: 1 1 140px; }
 .card, li, .muted, .err { min-width: 0; overflow-wrap: anywhere; }
 .kind, .new { flex: none; font-size: 0.75em; padding: 0 6px; border-radius: 8px; border: 1px solid currentColor; }
-.kind.fix { color: #e5c07b; } .kind.hook { color: #61afef; } .kind.skill { color: #98c379; } .kind.update { color: #c678dd; }
+.kind.fix { color: #e5c07b; } .kind.hook { color: #61afef; } .kind.skill { color: #98c379; } .kind.update { color: #c678dd; } .kind.rule { color: #56b6c2; }
 .new { color: var(--vscode-charts-green, #89d185); }
 ul, ol { margin: 5px 0 3px; padding-left: 18px; }
 li { margin: 3px 0; overflow-wrap: anywhere; }
@@ -152,6 +171,20 @@ function proposedText(s) {
 }
 
 function snippetsText(s) {
+  if (s.kind === "rule") {
+    return [
+      "# TreeRing rule",
+      "",
+      `Apply writes ${s.target}, a rules file of its own that Claude Code reads in every session. Delete it to undo.`,
+      "",
+      `## Or instead: this line in ${s.claude_md || "CLAUDE.md"}, yours to add`,
+      "",
+      "```diff",
+      (s.rule_diff || "").trimEnd(),
+      "```",
+      "",
+    ].join("\n");
+  }
   if (s.kind !== "hook") return "";
   return [
     "# TreeRing check hook",
@@ -187,6 +220,7 @@ function confirmText(s) {
     const local = s.settings_target || ".claude/settings.local.json";
     return `Write the hook script ${s.target} and turn it on in ${local}? What is already in that file stays, and it is backed up first. CLAUDE.md is not changed.`;
   }
+  if (s.kind === "rule") return `Write the rule file ${s.target}? CLAUDE.md is not changed.`;
   if (s.status === "update") return `Rewrite ${s.target} with the updated steps?`;
   return `Write the new skill ${s.target}?`;
 }

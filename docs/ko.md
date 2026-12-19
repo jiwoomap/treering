@@ -85,6 +85,8 @@ Grok Build에서는 사이드바의 링 아이콘에서 같은 5개 뷰(**Graph*
 | `/release` 스킬이 한 번 돌 때 `CHANGELOG.md`를 세 번 읽고, 다음에 돌 때도 또 그래요 | **Fix skill 'release': 1 costly repeat, ~$0.22 spent on them** | 스킬의 `SKILL.md`에 "Avoid repeats" 줄이 붙은 모습: `CHANGELOG.md`는 한 번만 읽고 다시 쓰기 | 그 줄이 추가돼요. 직접 고친 스킬이면 덮어쓰지 않고 diff만 줘요 |
 | 한 프로젝트에서 에이전트가 `pytest`를 세션마다 두 번 넘게 직접 돌린 세션이 3개 쌓였어요 | **Run checks once at Stop: the agent ran them 24 times itself** | 에이전트가 끝날 때 한 번만 검사를 돌리는 Stop 훅 스크립트, 그 훅을 켜는 설정 한 줄, `CLAUDE.md` 규칙 | 스크립트를 쓰고 프로젝트의 `.claude/settings.local.json`에서 훅을 켜요. 이 파일은 내 컴퓨터에만 있고 커밋되지 않아요. 기존 내용은 그대로 두고, 먼저 백업해요. `CLAUDE.md` 규칙은 직접 붙여 넣어요 |
 | 같은 명령을 같은 순서로(`uv run pytest`, `ruff check`, `git commit`) 세 세션에서 쳤어요 | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | 그 단계를 담은 새 `SKILL.md` | 스킬 파일을 만들어요 |
+| 세 세션에서 "한국어로 답해줘"를 처음에 또 썼어요 | **Make it a rule: you wrote "한국어로 답해줘" in 3 sessions** | 그 문장을 담은 `.claude/rules/` 새 파일, 그리고 원하면 쓸 `CLAUDE.md` 한 줄 | 규칙 파일을 만들어요. `CLAUDE.md`는 직접 고쳐요 |
+| "PR 올리기 전에 lint 돌리고 CHANGELOG 고쳐"처럼 같은 절차를 세 세션에서 또 설명했어요 | **New skill '…': steps you explained in 3 sessions** | 그 단계를 순서대로 담은 새 `SKILL.md` | 스킬 파일을 만들어요 |
 
 *훅이 뭔가요?* 에이전트가 정해진 시점에 알아서 실행하는 명령이에요. 체크 훅은 에이전트가 답변을 끝낼 때마다(Stop) 테스트와 린트를 한 번 돌려요. 통과하면 아무 말도 하지 않고, 실패하면 실패한 부분만 에이전트에게 넘겨서 바로 고치게 해요. 그래서 "테스트 돌려줘"를 매번 시킬 필요가 없고, 에이전트가 테스트를 몇 번씩 다시 돌리며 토큰을 쓰는 일도 줄어요.
 

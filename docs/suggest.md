@@ -5,7 +5,7 @@ description: Design of `treering suggest`. TreeRing reads the ring log (reads, s
 
 # Suggestions (design)
 
-**Status:** shipped in 0.2.0: skill fixes, check hooks and new skills from repeated commands, in `treering suggest` and in the sidebar's **Suggestions** view, which shows new ones on its own when a session ends. Context, rules, permissions and model suggestions are planned.
+**Status:** shipped in 0.2.0: skill fixes, check hooks and new skills from repeated commands, in `treering suggest` and in the sidebar's **Suggestions** view, which shows new ones on its own when a session ends. Rules and skills from instructions you keep typing were added next. Context, permissions and model suggestions are planned.
 
 ## Why
 
@@ -18,7 +18,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 ## Principles
 
 1. **Evidence and cost first.** Every suggestion names the sessions it came from and how many times the pattern ran. A fix also says what the repeats cost: extra calls, the bytes they returned, the tokens and dollars that comes to. Counts a person can check in `treering summary --run <id>`.
-2. **Nothing changes until a person accepts, and a person's file is never overwritten.** `suggest` only reads the log. A skill a person wrote or edited gets a diff to apply (`git apply`); only a file TreeRing wrote and nobody touched since is rewritten by `--accept`. `CLAUDE.md` and the shared `.claude/settings.json` are never written: their changes are shown. The one settings file TreeRing does write is a project's `.claude/settings.local.json`, which is only the person's own (not committed), and only to turn on a check hook the person accepted: what is in it stays, the entry is added once, and the file is backed up first.
+2. **Nothing changes until a person accepts, and a person's file is never overwritten.** `suggest` only reads the log. A skill a person wrote or edited gets a diff to apply (`git apply`); only a file TreeRing wrote and nobody touched since is rewritten by `--accept`. `CLAUDE.md` and the shared `.claude/settings.json` are never written: their changes are shown. A rule you accept goes in a file of its own under `.claude/rules/`, which TreeRing writes once and never overwrites. The one settings file TreeRing does write is a project's `.claude/settings.local.json`, which is only the person's own (not committed), and only to turn on a check hook the person accepted: what is in it stays, the entry is added once, and the file is backed up first.
 3. **Few and good beats many.** Thresholds are set so that a suggestion is a habit, not chance; overlapping findings are merged, and the default shows the top five of each kind.
 4. **Local only.** Like the rest of TreeRing, suggestions are computed from the local log. No model call, no network.
 5. **The log stays the record.** Accepting a suggestion is a person's action. It is not written to the ring log by `suggest`; the hook records the agent's later use of the skill as usual, and the skill's next version shows up in `insights`.
@@ -28,7 +28,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | In scope | Out of scope (for now) |
 |---|---|
 | Patterns across sessions in one ring log | Patterns across machines or people |
-| Diffs to `SKILL.md`, new `SKILL.md`, a hook script turned on in `.claude/settings.local.json`, a `CLAUDE.md` rule | Editing the shared `.claude/settings.json` or `CLAUDE.md` |
+| Diffs to `SKILL.md`, new `SKILL.md`, a hook script turned on in `.claude/settings.local.json`, a `CLAUDE.md` rule, a new file in `.claude/rules/` | Editing the shared `.claude/settings.json` or `CLAUDE.md` |
 | Claude Code layout (`.claude/skills`, `.claude/settings.json`, `CLAUDE.md`); opencode and Grok Build where they share it | Agent-specific formats that TreeRing does not record yet |
 | The sidebar (VS Code, Grok Build), Claude Code in a terminal (a line under the answer, the status line, an opt-in system notification) and the CLI (`treering suggest`) | A separate background daemon |
 
@@ -39,12 +39,14 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | `fix` | Runs of a skill read the same file again, run the same step again, or rerun a step after it failed | Lines in the skill's "Avoid repeats" section, as a diff, each with its cost | shipped |
 | `hook` | The agent runs the same test or lint command itself again and again in a project | A Stop hook script, turned on in `.claude/settings.local.json`, and a `CLAUDE.md` rule | shipped |
 | `skill` | The same ordered shell steps in several sessions | A new `SKILL.md`, or an update of one TreeRing wrote | shipped |
+| `rule` | The same instruction in your requests in several sessions ("answer in Korean", "use pnpm, not npm") | A file in `.claude/rules/`, or a `CLAUDE.md` line shown as a diff | shipped |
+| `skill` (from requests) | The same steps explained in your requests in several sessions ("before a PR, run lint and fix the CHANGELOG") | A new `SKILL.md` with those steps | shipped |
 | `context` | The same set of files read at the start of requests in several sessions | `CLAUDE.md` section, or a context skill | planned |
-| `rule` | A file edited and edited back; the same failure outside any skill | `CLAUDE.md` rule | planned |
+| `rule` (from rework) | A file edited and edited back; the same failure outside any skill | `CLAUDE.md` rule | planned |
 | `permission` | A command approved by hand many times; a risky command run or denied | `permissions.allow` / `permissions.deny` snippet | planned |
 | `model` | Read-only or very short requests on an expensive model | A cheaper model for that kind of work, with the estimated saving | planned |
 
-The output lists fixes first, then hooks, then new skills.
+The output lists fixes first, then hooks, then rules, then new skills (from commands, then from requests).
 
 ## Skill fixes
 
@@ -360,6 +362,41 @@ Asked for when the request was like:
 
 The `description` is what makes an agent pick a skill, and only a person knows when this one applies, so the draft asks for it to be rewritten. The prompts of the requests where the sequence ran are there to help.
 
+## Instructions you repeat
+
+A person who opens a new session often starts by saying the same things again: "answer in Korean", "commit messages in English", "use pnpm, not npm", "run the tests with `pytest -q`", "before you open a PR, run lint and fix the CHANGELOG". Each time costs typing, and the agent reads it as new. The prompts are in the ring log (and in the agents' own history, see [From day one](#from-day-one-earlier-sessions)), so TreeRing finds the ones that come back.
+
+### What counts as one instruction
+
+1. **Sentences.** Each request is cut into sentences at `.`, `!`, `?`, and, for Korean typed without punctuation, after a request ending such as `해줘` or `해요`. A numbered or bulleted list of two or more items is one instruction with those items as its steps, also when the log keeps the request on one line (`1. … 2. …`).
+2. **Not the request itself.** A request that is one short sentence ("ship it", "run the tests") is the task, not an instruction added to one, and is left out. So are replies that only move the conversation on (`ok`, `continue`, `응 좋아`), slash commands, and sentences under 6 or over 160 characters or with fewer than two words.
+3. **The same instruction, worded a little differently.** Two sentences match when they are the same apart from case, quotes, spacing, end punctuation and polite filler ("please"), or when they are at least 85% alike character by character. Numbers must be the same: "fix issue 12" and "fix issue 13" are two requests.
+4. **A habit.** An instruction counts once per session; it is suggested when it appears in at least 3 sessions (`--min-sessions`) in the window (`--days`). The card says how many of those times it was in the session's first request.
+5. **A cut prompt.** Requests are stored cut to 200 characters; the last sentence of a cut one is not used.
+
+### Rule or skill
+
+An instruction that names steps in order becomes a **skill**: a list, or a sentence with `then`, `before`, `after`, `->`, `전에`, `다음에`, `후에`, `고 나서`. "Before X, do Y" and "X 전에 Y" put Y first. The steps are split in the order the request gives them, and the draft says to check that order. Everything else becomes a **rule**.
+
+- **Rule:** `--accept` writes `.claude/rules/<name>.md` in the project when every session was in one folder, else `~/.claude/rules/<name>.md`. Claude Code reads every file there in each session. The file holds the instruction, other wordings seen, and a marker line; delete the file to undo. `--show` also prints a `CLAUDE.md` diff (under a `## Standing instructions` heading, made if missing) for those who keep everything in one file. That diff only adds lines; pipe it to `git apply` from the folder, or copy the line.
+- **Skill:** a new `SKILL.md` under `.claude/skills/<name>/` (or `~/.claude/skills/`), with the steps, the request as you wrote it, and the same marker other skills from `suggest` carry.
+
+### Already covered
+
+An instruction is not suggested when it is already written down: in the folder's `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` or `.claude/rules/`, in `~/.claude/CLAUDE.md` or `~/.claude/rules/`, or in a skill `suggest` wrote. A line there that matches it the same way two wordings match counts. The output's first line says how many were covered.
+
+```text
+[rule-3f1c9a20] rule  4 sessions, 4 in the first request
+  you wrote: 한국어로 답해줘
+  you wrote: 한국어로 대답해줘
+  seen in: 6b1e2c3d (2026-12-12), 9a0f4e11 (2026-12-15), ...
+  writes:  /home/me/app/.claude/rules/instruction-3f1c.md
+  or:      a line in /home/me/app/CLAUDE.md (`--show` prints the diff)
+  see it:  treering suggest --show rule-3f1c9a20   keep it: treering suggest --accept rule-3f1c9a20
+```
+
+In the sidebar a rule is a `rule` card: **Diff** shows the rules file and, beside it, the `CLAUDE.md` line; **Add rule** writes the rules file after you confirm.
+
 ## Kept skills: versions and updates
 
 A skill that `suggest` wrote is an ordinary `SKILL.md` in a folder TreeRing already versions (`.claude/skills/*/SKILL.md`, `~/.claude/skills/*/SKILL.md`). From the next session on, `insights` shows it as `v1`, and every change to its content, by a person or by an update, is the next version (`v2`, `v3`, ...), the same content-hash versions every other skill gets. `suggest` does not keep a version counter of its own.
@@ -440,6 +477,7 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 
 - `src/treering/skillfix.py`: runs of a skill, repeats in a run, costs, the "Avoid repeats" block and its diff.
 - `src/treering/checkhook.py`: which steps are checks, the habit, the Stop hook script, the settings snippet and the `CLAUDE.md` rule.
+- `src/treering/instructions.py`: sentences in requests, matching wordings, rule or skill, what is already covered, the rules file and the `CLAUDE.md` diff.
 - `src/treering/suggest.py`: steps, sequences, ranking, drafts, the marker, matching kept skills, putting every kind together, `accept`.
 - `src/treering/notice.py`: the Stop notice, the status line count, the system notification and the state they share.
 - `src/treering/init.py`: the Stop hook entry and the status line wrap, and putting your own status line back on `--remove`.
@@ -448,6 +486,7 @@ A person can always edit or delete a kept skill. Deleting the marker line makes 
 - `tests/test_history.py`: each agent's history read into payloads, the 30-day window, a session the hook recorded not counted twice, `init` and `treering history`, and a skill suggested from three imported sessions.
 - `tests/test_notice.py`: the notice shown once and only as `systemMessage`, silent without a log or on errors, the system notification only when asked, the status line after your own, `init` wrapping and restoring a status line.
 - `tests/test_suggest.py`: normalization, thresholds, failures, scopes, the CLI, the no-overwrite rule, kept skills, updates with `v1 -> v2`, hand-edited files, skill fixes applied with `git apply`, the check hook's evidence and the hook script run for real (silent pass, short failure, skipped when nothing changed).
+- `tests/test_instructions.py`: sentences and lists, replies and one-line requests left out, steps from `before`/`전에`, matching wordings, three sessions, project or user scope, a rule already in `CLAUDE.md`, the rules file written once, the `CLAUDE.md` diff applied with `git apply`, a skill from steps typed again.
 - `integrations/vscode/suggestions.js` and `extension.js`: the Suggestions view, its buttons, the diff documents and the notification on a new suggestion.
 - `tests/test_sidebar_suggestions.py`: the view run in node with a stand-in editor: cards, badge, notification text, Diff, Apply only after the person confirms, Dismiss shared with the CLI, a changed skill refused.
 - `docs/media/suggest_feed.py`, `suggest.tape`, `suggestions_gif.py` and `terminal_png.py`: the demo log, the recording, the sidebar animation and the terminal picture on this page. In the animation the sidebar is the real Suggestions view and the last frame is the file `--apply` really wrote; the editor around it is drawn. In the terminal picture the frame is drawn and the words come from `treering notice` and `treering statusline` run on the demo log.

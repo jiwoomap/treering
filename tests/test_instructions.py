@@ -1,4 +1,5 @@
 import subprocess
+from pathlib import Path
 
 from treering import cli
 from treering.hook import run_hook
@@ -80,7 +81,7 @@ def test_same_instruction_in_three_sessions_becomes_a_rule(tmp_path, monkeypatch
     assert rule["evidence"]["session_count"] == 3
     assert rule["evidence"]["at_start"] == 3
     assert rule["text"] == "한국어로 답해줘"
-    assert rule["target"].startswith(f"{cwd}/.claude/rules/")
+    assert rule["target"].startswith(f"{Path(cwd).as_posix()}/.claude/rules/")
     assert "+## Standing instructions" in rule["rule_diff"]
     assert "+- 한국어로 답해줘" in rule["rule_diff"]
     assert rule["title"].startswith('Make it a rule: you wrote "한국어로 답해줘"')
@@ -133,7 +134,7 @@ def test_steps_explained_again_become_a_skill(tmp_path, monkeypatch):
     (skill,) = [s for s in data["suggestions"] if s.get("source") == "prompts"]
     assert skill["kind"] == "skill"
     assert skill["steps"] == ["run ruff", "update the CHANGELOG", "opening a PR"]
-    assert skill["target"] == f"{cwd}/.claude/skills/run-ruff-update-the/SKILL.md"
+    assert skill["target"] == f"{Path(cwd).as_posix()}/.claude/skills/run-ruff-update-the/SKILL.md"
     assert "1. run ruff" in skill["draft"] and "name: run-ruff-update-the" in skill["draft"]
     assert "from your requests" in render_suggestions(data)
     accept(skill)

@@ -169,6 +169,7 @@ def test_rule_card_says_what_was_written_and_offers_the_claude_md_line(tmp_path,
         input=json.dumps(data),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={**os.environ, "EXT": str(EXT)},
         timeout=60,
     )

@@ -711,6 +711,12 @@ def request_lines(request: dict[str, Any]) -> list[tuple[str, str, str]]:
     return lines
 
 
+def session_cost_label(session: dict[str, Any]) -> str:
+    text = session.get("cost_text") or ""
+    note = (session.get("cost") or {}).get("note")
+    return f"{text} ({note})" if text and note else text
+
+
 def render_summary(sessions: list[dict[str, Any]]) -> str:
     if not sessions:
         return "no sessions recorded in this window"
@@ -718,7 +724,7 @@ def render_summary(sessions: list[dict[str, Any]]) -> str:
     for session in sessions:
         span = session_span(session["start"], session["end"])
         requests = _count(len(session["requests"]), "request")
-        spent = f" · {session['cost_text']}" if session["cost_text"] else ""
+        spent = f" · {session_cost_label(session)}" if session["cost_text"] else ""
         models = session.get("models") or []
         single = f" · {models[0]['model']}" if len(models) == 1 else ""
         out.append(

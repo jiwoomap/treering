@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
@@ -716,8 +717,10 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
             add_wrapped("Hash-chained but not sealed. Run `treering seal` yourself.", "dim")
         if session.get("cost_text"):
             exact = (session.get("cost") or {}).get("exact")
-            note = "exact (agent store)" if exact else "estimated from sizes"
+            note = "exact (agent store)" if exact else "estimated"
             lines.append([(f"cost {session['cost_text']} ", _cost_style(session)), (note, "dim")])
+            if session["cost"].get("note"):
+                add_wrapped(session["cost"]["note"], "dim")
         used = session.get("models") or []
         if used:
             lines.append([("models:", "head")])
@@ -734,12 +737,11 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
             if node.get("text"):
                 add_wrapped(str(node["text"]), "head")
             if node.get("cost_text"):
-                how = (
-                    "counted by the agent"
-                    if (node.get("cost") or {}).get("exact")
-                    else "estimated from call sizes"
-                )
+                cost = node.get("cost") or {}
+                how = "counted by the agent" if cost.get("exact") else "estimated"
                 lines.append([(f"cost {node['cost_text']} ", "ask"), (how, "dim")])
+                if cost.get("note"):
+                    add_wrapped(cost["note"], "dim")
             for used in node.get("models") or []:
                 switched = node.get("switched") and used["model"] == node.get("main_model")
                 note = " · switched here" if switched else ""
@@ -813,6 +815,8 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
         add_wrapped(f"id: {session.get('run') or '-'}  ({span})", "dim")
         if session.get("cost_text"):
             lines.append([(f"cost {session['cost_text']}", _cost_style(session))])
+            if session["cost"].get("note"):
+                add_wrapped(session["cost"]["note"], "dim")
         phases = session.get("phases") or {}
         pct = session.get("pct") or {}
         if phases.get("total"):
@@ -838,6 +842,8 @@ def _inspector_lines(item: RowItem | None, width: int) -> list[list[Token]]:
             add_wrapped(str(req["prompt"]), "head")
         if req.get("cost_text"):
             lines.append([(f"cost {req['cost_text']}", _cost_style(req))])
+            if req["cost"].get("note"):
+                add_wrapped(req["cost"]["note"], "dim")
         if req.get("main_model"):
             note = " · switched here" if req.get("switched") else ""
             lines.append([(f"model {req['main_model']}", "model"), (note, "dim")])
@@ -1346,6 +1352,7 @@ def run(path: Path, poll: float = 0.5) -> None:
 
         state = UiState()
         last_stamp: tuple[int, int] | None = None
+        next_cost_refresh = 0.0
         rings: list[Ring] = []
         integrity: dict[str, Any] = {}
         g_sessions: list[dict[str, Any]] = []
@@ -1354,8 +1361,9 @@ def run(path: Path, poll: float = 0.5) -> None:
 
         def reload_log(force: bool = False) -> None:
             nonlocal last_stamp, rings, integrity, g_sessions, s_sessions, i_sessions
+            nonlocal next_cost_refresh
             stamp = _file_stamp(path)
-            if not force and stamp == last_stamp and rings:
+            if not force and stamp == last_stamp and rings and time.monotonic() < next_cost_refresh:
                 return
             latest = _rings(path)
             if latest is None:
@@ -1371,6 +1379,7 @@ def run(path: Path, poll: float = 0.5) -> None:
             g_sessions = graph_data(rings, days=0, last=8, integrity=integrity, newest_first=True)
             s_sessions = summarize(rings, days=0, last=8, newest_first=True)
             i_sessions = insights_data(rings, days=0, last=8, newest_first=True)
+            next_cost_refresh = time.monotonic() + 60
 
         reload_log(force=True)
         tab_names = [t[0] for t in TABS]

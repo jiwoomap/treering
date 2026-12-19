@@ -6,8 +6,10 @@ import json
 import os
 import sqlite3
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
+from math import isfinite
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -25,7 +27,7 @@ DAY_MS = 86_400_000
 USAGE_KEY = "aiSettings.enterprisePlanUsageSnapshot"
 EFFORT_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh", "max"})
 EFFORT_PARAM_IDS = frozenset({"effort", "reasoning_effort", "reasoning"})
-Billed = dict[str, dict[Any, dict[str, Any]]]
+Billed = dict[tuple[int, str], dict[str, Any]]
 
 
 def _connect_read_only(db: str | Path) -> sqlite3.Connection:
@@ -378,24 +380,23 @@ def _is_variant(category: str, model: str) -> bool:
 
 
 def _billed_by_model(billing: dict[tuple[int, str], dict[str, Any]], models: set[str]) -> Billed:
-    days: dict[Any, dict[str, Any]] = {}
-    whole: dict[Any, dict[str, Any]] = {}
+    days: Billed = {}
     for (day, category), entry in billing.items():
-        for model in models:
-            if not _is_variant(category, model):
-                continue
-            for group, key in ((days, (day, model)), (whole, model)):
-                bucket = group.setdefault(key, {"usd": 0.0, "tokens": 0, "complete": True})
-                bucket["usd"] += entry["usd"]
-                bucket["tokens"] += entry["tokens"]
-                bucket["complete"] = bucket["complete"] and entry["complete"]
-    return {"days": days, "models": whole}
+        matches = (model for model in models if _is_variant(category, model))
+        model = max(matches, key=len, default=None)
+        if model is None:
+            continue
+        bucket = days.setdefault((day, model), {"usd": 0.0, "tokens": 0, "complete": True})
+        bucket["usd"] += entry["usd"]
+        bucket["tokens"] += entry["tokens"]
+        bucket["complete"] = bucket["complete"] and entry["complete"]
+    return days
 
 
 def _billed_rate(billed: Billed, day: int, model: str) -> float | None:
-    for bucket in (billed["days"].get((day, model)), billed["models"].get(model)):
-        if bucket and bucket["tokens"]:
-            return bucket["usd"] / bucket["tokens"]
+    bucket = billed.get((day, model))
+    if bucket and bucket["tokens"]:
+        return bucket["usd"] / bucket["tokens"]
     return None
 
 
@@ -497,7 +498,9 @@ def _price_grok_build(session: dict[str, Any], billed: Billed) -> None:
                 call["usd"] = (shared + asked + answered) * rate
                 call["billed"] = (day, model)
                 continue
-            price = table_price(model) or ASSUMED_PRICE_PER_MTOK
+            price = table_price(model)
+            call["fallback"] = "list" if price else "assumed"
+            price = price or ASSUMED_PRICE_PER_MTOK
             micro_dollars = shared * price["cache_read"] + asked * price["output"]
             call["usd"] = (micro_dollars + answered * price["input"]) / 1_000_000
 
@@ -510,7 +513,9 @@ def _turn_usd(usage: dict[str, Any], billed: Billed) -> dict[str, Any]:
     rate = _billed_rate(billed, day, model)
     if rate is not None:
         return turn | {"usd": (fed + said) * rate, "billed": (day, model)}
-    price = table_price(model) or ASSUMED_PRICE_PER_MTOK
+    price = table_price(model)
+    turn["fallback"] = "list" if price else "assumed"
+    price = price or ASSUMED_PRICE_PER_MTOK
     read = usage.get("cache_read", 0)
     micro_dollars = max(fed - read, 0) * price["input"] + read * price["cache_read"]
     micro_dollars += said * price["output"]
@@ -527,6 +532,7 @@ def _use_reported_usage(session: dict[str, Any], billed: Billed) -> None:
             if not call.get("sub"):
                 call["usd"] = 0.0
                 call.pop("billed", None)
+                call.pop("fallback", None)
 
 
 def _cap_at_billed(sessions: list[dict[str, Any]], billed: Billed) -> None:
@@ -537,7 +543,7 @@ def _cap_at_billed(sessions: list[dict[str, Any]], billed: Billed) -> None:
                 if call.get("billed"):
                     groups.setdefault(call["billed"], []).append(call)
     for key, calls in groups.items():
-        bucket = billed["days"].get(key)
+        bucket = billed.get(key)
         total = sum(call["usd"] for call in calls)
         if bucket and bucket["complete"] and total > bucket["usd"]:
             for call in calls:
@@ -547,8 +553,14 @@ def _cap_at_billed(sessions: list[dict[str, Any]], billed: Billed) -> None:
 def price_sessions(sessions: list[dict[str, Any]]) -> None:
     grok_build = [s for s in sessions if s.get("agent") == "grok-build"]
     if grok_build:
-        calls = [c for s in grok_build for r in s["requests"] for c in r["_calls"]]
-        billed = _billed_by_model(cursor_billing(), {c["model"] for c in calls if c.get("model")})
+        models = {
+            item["model"]
+            for session in grok_build
+            for request in session["requests"]
+            for item in request["_calls"] + request["_usage"]
+            if item.get("model")
+        }
+        billed = _billed_by_model(cursor_billing(), models)
         for session in grok_build:
             _price_grok_build(session, billed)
             _use_reported_usage(session, billed)
@@ -661,28 +673,77 @@ def claude_prompts(session_id: str | None, base: Path | None = None) -> list[tup
     return prompts
 
 
+@dataclass(frozen=True)
+class ClaudeTotals:
+    """Session amounts reported by Claude Code, including background models."""
+
+    usd: float
+    models: dict[str, float]
+
+
+def _amount(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if isfinite(value) and value >= 0 else None
+
+
+def _claude_totals(state: dict[str, Any], turns: list[dict[str, Any]]) -> ClaudeTotals | None:
+    if not state or state.get("hasUnknownModelCost"):
+        return None
+    models: dict[str, float] = {}
+    usage = state.get("modelUsage") or {}
+    if isinstance(usage, dict):
+        for name, info in usage.items():
+            usd = _amount(info.get("costUSD")) if isinstance(info, dict) else None
+            model = short_model(name)
+            if usd is not None and model and model != "<synthetic>":
+                models[model] = models.get(model, 0.0) + usd
+    total = _amount(state.get("totalCostUSD"))
+    if total is None:
+        if not models or len(models) != len(usage) or any(t["model"] not in models for t in turns):
+            return None
+        total = sum(models.values())
+    return ClaudeTotals(total, models)
+
+
+def _allocate_claude_cost(turns: list[dict[str, Any]], totals: ClaudeTotals) -> None:
+    groups: dict[str | None, list[dict[str, Any]]] = {}
+    for turn in turns:
+        name = turn["model"]
+        groups.setdefault(name if name in totals.models else None, []).append(turn)
+    remaining = max(0.0, totals.usd - sum(totals.models.values()))
+    for model, group in groups.items():
+        target = totals.models[model] if model is not None else remaining
+        raw = sum(t["usd"] for t in group)
+        for turn in group:
+            turn["usd"] = target * turn["usd"] / raw if raw else target / len(group)
+
+
 def claude_turns(
     session_id: str | None, base: Path | None = None
-) -> tuple[list[dict[str, Any]], bool]:
-    """Read per-turn model, context, and cost data from a Claude Code transcript."""
+) -> tuple[list[dict[str, Any]], ClaudeTotals | None]:
+    """Separate estimated turn shares from the latest complete session totals."""
     path = _claude_transcript(session_id, base)
     if path is None:
-        return [], False
+        return [], None
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return [], False
+        return [], None
 
     by_id: dict[str, dict[str, Any]] = {}
-    cost_state: dict[str, Any] | None = None
+    cost_state: dict[str, Any] = {}
     for line in lines:
         try:
             obj = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(obj, dict):
+            continue
         kind = obj.get("type")
         if kind == "cost-state":
-            cost_state = obj
+            if obj.get("sessionId", session_id) == session_id:
+                cost_state = obj
             continue
         if kind != "assistant":
             continue
@@ -695,6 +756,9 @@ def claude_turns(
         if not mid or not ms:
             continue
         model = short_model(msg.get("model"))
+        if model == "<synthetic>":
+            continue
+        cost_state = {}
         inp = int(usage.get("input_tokens") or 0)
         out = int(usage.get("output_tokens") or 0)
         read = int(usage.get("cache_read_input_tokens") or 0)
@@ -715,46 +779,35 @@ def claude_turns(
         }
 
     turns = sorted(by_id.values(), key=lambda t: t["ms"])
-    if not turns:
-        return [], False
-
-    exact = False
-    if cost_state and not cost_state.get("hasUnknownModelCost"):
-        model_usage = cost_state.get("modelUsage") or {}
-        actual_by_model = {
-            short_model(name): float(info.get("costUSD") or 0.0)
-            for name, info in model_usage.items()
-            if isinstance(info, dict) and info.get("costUSD") is not None
-        }
-        models_in_turns = {t["model"] for t in turns if t["model"]}
-        if models_in_turns and models_in_turns.issubset(actual_by_model):
-            for model in models_in_turns:
-                group = [t for t in turns if t["model"] == model]
-                raw = sum(t["usd"] for t in group)
-                target = actual_by_model[model]
-                if raw > 0:
-                    scale = target / raw
-                    for turn in group:
-                        turn["usd"] *= scale
-                elif group:
-                    share = target / len(group)
-                    for turn in group:
-                        turn["usd"] = share
-            exact = True
-    return turns, exact
+    totals = _claude_totals(cost_state, turns)
+    if totals:
+        _allocate_claude_cost(turns, totals)
+    return turns, totals
 
 
-def _apply_turns(session: dict[str, Any], turns: list[dict[str, Any]], exact: bool) -> None:
+def _apply_turns(
+    session: dict[str, Any],
+    turns: list[dict[str, Any]],
+    exact: bool,
+    totals: ClaudeTotals | None = None,
+) -> None:
     requests = session["requests"]
     starts = [_ms(r["start"]) for r in requests]
+    assigned = 0.0
     for index, request in enumerate(requests):
         end = starts[index + 1] if index + 1 < len(starts) else float("inf")
         mine = [t for t in turns if starts[index] <= t["ms"] < end]
+        usd = sum(t["usd"] for t in mine)
+        assigned += usd
         request["cost"] = {
-            "usd": round(sum(t["usd"] for t in mine), 4),
+            "usd": round(usd, 4),
             "exact": exact,
             "context": max((t["context"] for t in mine), default=0),
         }
+        if not exact:
+            request["cost"]["note"] = (
+                "estimated share of Claude Code session cost" if totals else "estimated from tokens"
+            )
         own = [t for t in mine if t["session"] == session.get("run")] or mine
         request["models"] = by_model([(t["model"], t["usd"]) for t in mine], exact)
         request["main_model"] = main_model([(t["model"], t["usd"]) for t in own])
@@ -765,8 +818,25 @@ def _apply_turns(session: dict[str, Any], turns: list[dict[str, Any]], exact: bo
         request["sub_models"] = _by_subagent(
             [(t["session"], t["model"], t["usd"]) for t in inside], exact
         )
-    session["cost"] = {"usd": round(sum(t["usd"] for t in turns), 4), "exact": exact}
-    session["models"] = by_model([(t["model"], t["usd"]) for t in turns], exact)
+    total = totals.usd if totals else sum(t["usd"] for t in turns)
+    cost: dict[str, Any] = {"usd": round(total, 4), "exact": exact or totals is not None}
+    unassigned = round(total - assigned, 4)
+    if unassigned > 0:
+        cost["unassigned_usd"] = unassigned
+        reason = "before the first recorded request" if exact else "not attributed to requests"
+        label = money({"usd": unassigned, "exact": cost["exact"]})
+        cost["note"] = f"includes {label} {reason}" if label else f"some spend {reason}"
+    session["cost"] = cost
+    if totals and totals.models:
+        session["models"] = by_model(list(totals.models.items()), True)
+    else:
+        session["models"] = by_model([(t["model"], t["usd"]) for t in turns], exact)
+
+
+def _rate_note(fallbacks: set[str]) -> str:
+    if fallbacks:
+        return f"missing daily billing data; used {' and '.join(sorted(fallbacks))} rates"
+    return "estimated using the model's daily billed rate"
 
 
 def price_session(session: dict[str, Any], db: Path | None = None) -> None:
@@ -776,12 +846,13 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
         _apply_turns(session, turns, True)
         return
     if session.get("agent") == "claude-code":
-        cc_turns, exact = claude_turns(session.get("run"))
-        if cc_turns:
-            _apply_turns(session, cc_turns, exact)
+        cc_turns, totals = claude_turns(session.get("run"))
+        if cc_turns or totals:
+            _apply_turns(session, cc_turns, False, totals)
             return
     total, priced = 0.0, False
     spent: list[tuple[str, float]] = []
+    fallbacks: set[str] = set()
     for request in requests:
         calls = request["_calls"]
         preset = bool(calls) and all("usd" in c for c in calls)
@@ -804,8 +875,14 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
             request["cost"] = {"usd": round(usd, 4), "exact": False, "context": None}
             if turn:
                 request["cost"]["reported"] = True
+            if session.get("agent") == "grok-build":
+                sources = {item["fallback"] for item in calls + turn if item.get("fallback")}
+                request["cost"]["note"] = _rate_note(sources)
+                fallbacks.update(sources)
             total, priced = total + usd, True
     session["cost"] = {"usd": round(total, 4), "exact": False} if priced else None
+    if fallbacks:
+        session["cost"]["note"] = _rate_note(fallbacks)
     session["models"] = by_model(spent, False)
 
 

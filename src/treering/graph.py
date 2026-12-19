@@ -19,6 +19,7 @@ from treering.summary import (
     _size,
     agent_of,
     models_text,
+    session_cost_label,
     session_span,
     summarize,
     with_stored_requests,
@@ -318,7 +319,7 @@ def render_graph(
     blocks = []
     for session in sessions:
         span = session_span(session["start"], session["end"])
-        spent = f"  {session['cost_text']}" if session.get("cost_text") else ""
+        spent = f"  {session_cost_label(session)}" if session.get("cost_text") else ""
         used = session.get("models") or []
         model = models_text(used) if len(used) > 1 else session.get("model", "")
         model = f"  {model}" if model else ""

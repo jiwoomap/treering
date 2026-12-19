@@ -63,7 +63,10 @@ def test_opencode_sessions_use_the_agents_own_figures(tmp_path, monkeypatch):
     _opencode_db(cost.opencode_db(), "ses_demo", turns)
 
     (session,) = summarize(rings, newest_first=False)
-    assert session["cost"] == {"usd": 1.75, "exact": True} and session["cost_text"] == "$1.75"
+    assert session["cost"]["exact"] is True and session["cost_text"] == "$1.75"
+    assert session["cost"]["unassigned_usd"] == 1.0
+    assigned = sum(request["cost"]["usd"] for request in session["requests"])
+    assert session["cost"]["usd"] == assigned + session["cost"]["unassigned_usd"] == 1.75
     one, two = session["requests"]
     assert (one["cost"]["usd"], one["cost"]["exact"], one["cost_text"]) == (0.25, True, "$0.25")
     assert one["cost"]["context"] == 300_012 and two["cost_text"] == "$0.50"
@@ -71,6 +74,7 @@ def test_opencode_sessions_use_the_agents_own_figures(tmp_path, monkeypatch):
 
     text = render_summary([session])
     assert "2 requests · $1.75" in text
+    assert "includes $1.00 before the first recorded request" in text
     first_line = next(line for line in text.splitlines() if line.startswith('1. "first"'))
     assert first_line.endswith("1 call, $0.25)")
     assert "spend (API-equivalent)" in render_report(rings) and "$1.75" in render_report(rings)
@@ -605,6 +609,27 @@ def test_grok_build_reported_tokens_fall_back_to_list_prices(tmp_path, monkeypat
     (session,) = summarize(rings, newest_first=False)
     expected = (500_000 * 3.0 + 500_000 * 0.30 + 100_000 * 15.0) / 1_000_000
     assert abs(session["requests"][0]["cost"]["usd"] - expected) < 1e-4
+    assert "assumed rates" in session["cost"]["note"]
+
+
+def test_grok_build_reprices_stop_without_calls_when_daily_billing_arrives(tmp_path, monkeypatch):
+    log_path = tmp_path / "rings.jsonl"
+    _stop(log_path, input_tokens=1_000_000, output_tokens=0)
+    rings = RingLog(log_path).rings()
+    day = _ms(rings[0].ts) // DAY_MS * DAY_MS
+    billing = {(day - DAY_MS, "gem-1"): {"tokens": 1_000_000, "usd": 8, "complete": True}}
+    monkeypatch.setattr(cost, "cursor_billing", lambda: billing)
+    prices = {"input": 5, "output": 10, "cache_read": 1}
+    monkeypatch.setattr(cost, "table_price", lambda model: prices)
+
+    (before,) = summarize(rings)
+    assert before["cost_text"] == "~$5.00"
+    assert "list rates" in before["requests"][0]["cost"]["note"]
+
+    billing[day, "gem-1-high"] = {"tokens": 1_000_000, "usd": 2, "complete": False}
+    (after,) = summarize(rings)
+    assert after["cost_text"] == "~$2.00"
+    assert "daily billed rate" in after["requests"][0]["cost"]["note"]
 
 
 def test_claude_code_transcript_supplies_exact_cost_model_and_clean_prompts(tmp_path, monkeypatch):
@@ -709,8 +734,55 @@ def test_claude_code_transcript_supplies_exact_cost_model_and_clean_prompts(tmp_
     req_node = next(n for n in graph["nodes"] if n["kind"] == "request")
     call_node = next(n for n in graph["nodes"] if n["kind"] == "call")
     assert req_node["text"] == "했다"
-    assert req_node["cost_text"] == "$0.42"
+    assert req_node["cost_text"] == "~$0.42"
+    assert req_node["cost"]["exact"] is False
+    assert req_node["models"][0]["exact"] is False
     assert call_node["text"] == "확인했습니다"
+
+
+def test_claude_keeps_background_spend_separate_and_ignores_synthetic_turns(tmp_path, monkeypatch):
+    monkeypatch.setenv("TREERING_CLAUDE_DIR", str(tmp_path))
+    project = tmp_path / "projects" / "app"
+    project.mkdir(parents=True)
+    path = project / "cc.jsonl"
+    log = RingLog(tmp_path / "rings.jsonl")
+    rows = []
+    for index in (1, 2):
+        ts = f"2026-12-10T00:0{index}:00+00:00"
+        log.append(ts=ts, run_id="cc", module="claude-code", action="prompt", summary=str(index))
+        rows.append(
+            {
+                "type": "assistant",
+                "timestamp": ts,
+                "message": {
+                    "id": str(index),
+                    "model": "opus",
+                    "usage": {"input_tokens": index * 100_000},
+                },
+            }
+        )
+    rows.append(
+        {
+            "type": "cost-state",
+            "totalCostUSD": 3.25,
+            "modelUsage": {"opus": {"costUSD": 3}, "haiku": {"costUSD": 0.25}},
+        }
+    )
+    synthetic = {"id": "s", "model": "<synthetic>", "usage": {"input_tokens": 100}}
+    rows.append({"type": "assistant", "timestamp": ts, "message": synthetic})
+    path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    (session,) = summarize(log.rings(), days=0, newest_first=False)
+    assert session["cost_text"] == "$3.25"
+    assert session["cost"]["unassigned_usd"] == 0.25
+    assert session["models_text"] == "opus $3.00 · haiku $0.25"
+    assert [r["cost_text"] for r in session["requests"]] == ["~$1.00", "~$2.00"]
+    assert all(r["main_model"] == "opus" for r in session["requests"])
+
+    rows.append(rows[0] | {"message": rows[0]["message"] | {"id": "new"}})
+    path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    (resumed,) = summarize(log.rings(), days=0)
+    assert resumed["cost"]["exact"] is False
+    assert resumed["cost_text"] == "~$2.00"
 
 
 def test_effort_is_captured_from_state_and_shown_in_insights(tmp_path, monkeypatch):

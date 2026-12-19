@@ -3,6 +3,8 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from treering import cli, polls
 from treering.hook import run_hook
 from treering.ringlog import RingLog
@@ -139,6 +141,7 @@ def test_accept_writes_skill_and_script_and_not_twice(tmp_path, monkeypatch):
         raise AssertionError("accepted twice")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="poll.sh is bash")
 def test_poll_script_waits_and_prints_only_the_end(tmp_path):
     script = tmp_path / "poll.sh"
     script.write_text(polls.poll_script())
@@ -233,8 +236,6 @@ def test_long_commands_cut_by_the_hook_are_told_apart_by_hash(tmp_path):
 def test_sidebar_card_for_waits_and_checks(tmp_path):
     import json
     import shutil
-
-    import pytest
 
     if shutil.which("node") is None:
         pytest.skip("needs node")

@@ -558,22 +558,25 @@ def suggest(
     skill_dirs: list[Path] | None = None,
     state: Path | None = None,
 ) -> dict[str, Any]:
-    """Every suggestion from the log: fixes to skills in use first, then check hooks, then
-    new skills. `limit` applies to each kind."""
+    """Every suggestion from the log: fixes to skills in use first, then waits to move into
+    a script, then check hooks, then new skills. `limit` applies to each kind."""
     from treering.checkhook import hook_suggestions
+    from treering.polls import poll_suggestions, recheck_suggestions
     from treering.skillfix import FIX_MIN_SESSIONS, fix_suggestions
 
     registry = build_version_registry(rings)
     cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat() if days else ""
     rings = [r for r in rings if r.ts >= cutoff]
     fixes = fix_suggestions(rings, min(FIX_MIN_SESSIONS, min_sessions))
+    polls = poll_suggestions(rings, limit) + recheck_suggestions(rings, limit)
+    polls.sort(key=lambda s: s["usd"], reverse=True)
     hooks, hooks_kept = hook_suggestions(rings, min_sessions)
     skills, current, session_total = skill_suggestions(
         rings, registry, min_sessions, limit, skill_dirs
     )
     cap = limit or None
     turned_down = dismissed(state)
-    found = fixes[:cap] + hooks[:cap] + skills
+    found = fixes[:cap] + polls + hooks[:cap] + skills
     shown = [s for s in found if s["id"] not in turned_down]
     for s in shown:
         s["title"] = title(s)
@@ -594,6 +597,10 @@ def title(s: dict[str, Any]) -> str:
         n = len(s["findings"])
         usd = f", ~${s['usd']:.2f} spent on them" if s["usd"] >= 0.01 else ""
         return f"Fix skill '{s['name']}': {n} costly repeat{'s' if n != 1 else ''}{usd}"
+    if s["kind"] == "poll":
+        from treering.polls import title as poll_title
+
+        return poll_title(s)
     if s["kind"] == "hook":
         ev = s["evidence"]
         return f"Run checks once at Stop: the agent ran them {ev['runs']} times itself"
@@ -706,7 +713,8 @@ def render_suggestions(data: dict[str, Any]) -> str:
         head += f"; {data['imported_sessions']} of them from before TreeRing (`treering history`)"
     if not found:
         return (
-            f"{head}\n\nNo costly repeat in a skill, no check run again and again, and no "
+            f"{head}\n\nNo costly repeat in a skill, no wait checked again and again, no check "
+            "run again and again, and no "
             f"command sequence in {data['min_sessions']} or more sessions yet."
         )
     lines = [head]
@@ -716,6 +724,11 @@ def render_suggestions(data: dict[str, Any]) -> str:
             continue
         if s["kind"] == "hook":
             lines += _hook_lines(s)
+            continue
+        if s["kind"] == "poll":
+            from treering.polls import poll_lines
+
+            lines += poll_lines(s)
             continue
         ev = s["evidence"]
         label = f"skill '{s['name']}'"
@@ -782,6 +795,7 @@ def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
     - new skill: writes the draft, never over an existing file;
     - skill update or fix: rewrites the file only if TreeRing wrote it and nobody edited it
       since; a skill a person wrote or edited raises HandEdited (show the diff instead);
+    - poll: writes a wait skill and its poll.sh beside it, never over an existing file;
     - hook: writes the hook script, never over an existing file, and turns it on in the
       project's `.claude/settings.local.json` (merged, backed up). The CLAUDE.md rule is only
       shown.
@@ -795,6 +809,10 @@ def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
             raise HandEdited(f"{path} is a person's skill; apply the diff yourself")
         path.write_text(remark(suggestion["draft"]), encoding="utf-8")
         return path
+    if suggestion["kind"] == "poll":
+        from treering.polls import accept_poll
+
+        return accept_poll(suggestion, to)
     if suggestion["kind"] == "hook":
         from treering.checkhook import turn_on
 

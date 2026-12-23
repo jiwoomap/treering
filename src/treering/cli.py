@@ -485,6 +485,8 @@ def _suggest(args: argparse.Namespace) -> int:
             print(json.dumps(found, indent=2))
         elif found["kind"] == "hook":
             print(_paint_diff(_hook_text(found)), end="")
+        elif found["kind"] == "rule":
+            print(_paint_diff(_rule_text(found)), end="")
         elif found["kind"] == "poll":
             print(f"# {found['target']}\n{found['draft']}\n# {found['script_target']}")
             print(found["script"], end="")
@@ -555,6 +557,14 @@ def _hook_text(found: dict, script: bool = True, settings: bool = True) -> str:
         "# and this rule to CLAUDE.md, so the checks do not run twice:\n" + found["rule_diff"]
     )
     return "\n".join(parts)
+
+
+def _rule_text(found: dict) -> str:
+    return (
+        f"# --accept writes {found['target']}:\n{found['draft']}\n"
+        f"# or, instead, add this line to {found['claude_md']} yourself"
+        " (`--show <id> | git apply` from that folder):\n" + found["rule_diff"]
+    )
 
 
 def _is_person() -> bool:

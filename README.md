@@ -66,6 +66,7 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
     Accepting it writes `.claude/hooks/treering-checks.sh`, a Stop hook that runs `ruff` and `pytest` once when the agent finishes. If they pass, the agent hears nothing (0 tokens). If one fails, it gets only the failing command and its last 20 lines, so it can fix it. Accepting also turns it on in the project's `.claude/settings.local.json`, your own settings file that is not committed (what is in it stays; it is backed up first). You also get a `CLAUDE.md` rule ("don't run these yourself") to paste yourself.
 - **Waits and rechecks in a script.** Each "is CI done yet?" look and each "check it again" costs a whole model turn, which reads the whole conversation again. When the agent keeps polling the same command, or you keep asking for the same check, TreeRing shows what the repeats cost and drafts a skill with a script that does the repeating, so the agent calls it once and reads only the result.
 - **New skills.** A sequence of shell commands you keep repeating in the same order becomes a `SKILL.md` draft.
+- **Rules from what you keep typing.** An instruction you write again in new sessions ("answer in Korean", "use pnpm, not npm") becomes a file in `.claude/rules/` (or a `CLAUDE.md` line); steps you keep explaining become a skill.
 
 **What happens, and what you get.** Some examples:
 
@@ -76,6 +77,7 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
 | The agent runs `gh pr checks 12` five times while CI runs | **Wait in one call: `gh pr checks <n>` was checked 5 times (4 extra turns, ~$0.48)** | A `wait-gh-pr-checks` skill and its `poll.sh` | Writes both; the agent runs the script once and it waits |
 | You ask "check the status again" in 6 requests and the agent writes the same `kubectl` and `aws` commands each time | **Save a check you keep asking for: run 6 times in one session, ~$2.25** | A `check-kubectl-aws` skill and its `check.sh` | Writes both; "check again" becomes one script call |
 | You type the same commands in the same order (`uv run pytest`, `ruff check`, `git commit`) in 3 sessions | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | A new `SKILL.md` with those steps | Writes the skill |
+| You start 3 sessions with "answer in Korean" | **Make it a rule: you wrote "answer in Korean" in 3 sessions** | A new `.claude/rules/` file with that line, and the `CLAUDE.md` line if you prefer it there | Writes the rules file (`CLAUDE.md` you edit yourself) |
 
 *What's a hook?* A command your agent runs on its own at a set moment. The check hook runs at Stop, each time the agent finishes an answer: it runs your tests and linters once, says nothing if they pass, and hands the agent only the failure if one fails, so it fixes it right away. You no longer ask for the tests, and the agent no longer pays to run them over and over.
 

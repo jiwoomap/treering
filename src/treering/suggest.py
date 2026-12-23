@@ -559,8 +559,10 @@ def suggest(
     state: Path | None = None,
 ) -> dict[str, Any]:
     """Every suggestion from the log: fixes to skills in use first, then waits to move into
-    a script, then check hooks, then new skills. `limit` applies to each kind."""
+    a script, then check hooks, then rules from instructions a person keeps writing, then new
+    skills. `limit` applies to each kind."""
     from treering.checkhook import hook_suggestions
+    from treering.instructions import instruction_suggestions
     from treering.polls import poll_suggestions, recheck_suggestions
     from treering.skillfix import FIX_MIN_SESSIONS, fix_suggestions
 
@@ -574,9 +576,14 @@ def suggest(
     skills, current, session_total = skill_suggestions(
         rings, registry, min_sessions, limit, skill_dirs
     )
+    rules, asked_skills, instructions_kept = instruction_suggestions(
+        rings, min_sessions, limit, skill_dirs
+    )
+    taken = {sk["id"] for sk in skills}
+    asked_skills = [sk for sk in asked_skills if sk["id"] not in taken]
     cap = limit or None
     turned_down = dismissed(state)
-    found = fixes[:cap] + polls + hooks[:cap] + skills
+    found = fixes[:cap] + polls + hooks[:cap] + rules[:cap] + skills + asked_skills[:cap]
     shown = [s for s in found if s["id"] not in turned_down]
     for s in shown:
         s["title"] = title(s)
@@ -585,6 +592,7 @@ def suggest(
         "min_sessions": min_sessions,
         "already_kept": current,
         "hooks_kept": hooks_kept,
+        "instructions_kept": instructions_kept,
         "dismissed": len(found) - len(shown),
         "sessions": session_total,
         "suggestions": shown,
@@ -604,8 +612,15 @@ def title(s: dict[str, Any]) -> str:
     if s["kind"] == "hook":
         ev = s["evidence"]
         return f"Run checks once at Stop: the agent ran them {ev['runs']} times itself"
+    if s["kind"] == "rule":
+        n = s["evidence"]["session_count"]
+        text = s["text"] if len(s["text"]) <= 48 else s["text"][:47] + "…"
+        return f'Make it a rule: you wrote "{text}" in {n} sessions'
     if s.get("status") == "update":
         return f"Update skill '{s['name']}': the steps changed"
+    if s.get("source") == "prompts":
+        n = s["evidence"]["session_count"]
+        return f"New skill '{s['name']}': steps you explained in {n} sessions"
     seen = s["evidence"]["session_count"]
     return f"New skill '{s['name']}': {len(s['steps'])} steps seen in {seen} sessions"
 
@@ -697,6 +712,28 @@ def _hook_lines(s: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _instruction_lines(s: dict[str, Any]) -> list[str]:
+    ev = s["evidence"]
+    start = f", {ev['at_start']} in the first request" if ev["at_start"] else ""
+    label = "rule" if s["kind"] == "rule" else f"skill '{s['name']}' from your requests"
+    lines = ["", f"[{s['id']}] {label}  {ev['session_count']} sessions{start}"]
+    lines += [f"  you wrote: {w}" for w in ev["wordings"]]
+    if s["kind"] == "skill":
+        lines += [f"  {i}. {step}" for i, step in enumerate(s["steps"], 1)]
+    shown = ev["sessions"][-SESSIONS_SHOWN:]
+    more = len(ev["sessions"]) - len(shown)
+    seen = ", ".join(f"{str(x['run'] or '?')[:8]} ({_day(x['start'])})" for x in shown)
+    lines.append(f"  seen in: {seen}{f' +{more} more' if more else ''}")
+    lines.append(f"  writes:  {s['target']}")
+    if s["kind"] == "rule":
+        lines.append(f"  or:      a line in {s['claude_md']} (`--show` prints the diff)")
+    lines.append(
+        f"  see it:  treering suggest --show {s['id']}   "
+        f"keep it: treering suggest --accept {s['id']}"
+    )
+    return lines
+
+
 def render_suggestions(data: dict[str, Any]) -> str:
     found = data["suggestions"]
     span = f"last {data['days']} days" if data["days"] else "whole log"
@@ -709,13 +746,16 @@ def render_suggestions(data: dict[str, Any]) -> str:
         head += f"; {n} skill{'s' if n != 1 else ''} you kept still match{'' if n != 1 else 'es'}"
     if data.get("hooks_kept"):
         head += f"; check hook in place in {data['hooks_kept']} project(s)"
+    if data.get("instructions_kept"):
+        n = data["instructions_kept"]
+        head += f"; {n} instruction{'s' if n != 1 else ''} you repeat already in a rule or skill"
     if data.get("imported_sessions"):
         head += f"; {data['imported_sessions']} of them from before TreeRing (`treering history`)"
     if not found:
         return (
             f"{head}\n\nNo costly repeat in a skill, no wait checked again and again, no check "
-            "run again and again, and no "
-            f"command sequence in {data['min_sessions']} or more sessions yet."
+            "run again and again, and no command sequence or instruction in "
+            f"{data['min_sessions']} or more sessions yet."
         )
     lines = [head]
     for s in found:
@@ -724,6 +764,9 @@ def render_suggestions(data: dict[str, Any]) -> str:
             continue
         if s["kind"] == "hook":
             lines += _hook_lines(s)
+            continue
+        if s["kind"] == "rule" or s.get("source") == "prompts":
+            lines += _instruction_lines(s)
             continue
         if s["kind"] == "poll":
             from treering.polls import poll_lines
@@ -795,6 +838,8 @@ def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
     - new skill: writes the draft, never over an existing file;
     - skill update or fix: rewrites the file only if TreeRing wrote it and nobody edited it
       since; a skill a person wrote or edited raises HandEdited (show the diff instead);
+    - rule: writes a file of its own in `.claude/rules/`, never over an existing one; the
+      CLAUDE.md line is only shown;
     - poll: writes a wait skill and its poll.sh beside it, never over an existing file;
     - hook: writes the hook script, never over an existing file, and turns it on in the
       project's `.claude/settings.local.json` (merged, backed up). The CLAUDE.md rule is only
@@ -825,6 +870,13 @@ def accept(suggestion: dict[str, Any], to: str | None = None) -> Path:
         path.write_text(suggestion["draft"], encoding="utf-8")
         path.chmod(0o755)
         suggestion["turned_on"] = str(turn_on(root) or "")
+        return path
+    if suggestion["kind"] == "rule":
+        path = Path(suggestion["target"]).expanduser()
+        if path.exists():
+            raise FileExistsError(f"{path} already exists; not overwriting it")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(suggestion["draft"], encoding="utf-8")
         return path
     if suggestion.get("status") == "update":
         path = Path(suggestion["existing"]["path"]).expanduser()

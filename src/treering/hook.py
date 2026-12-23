@@ -195,6 +195,25 @@ def clean_prompt(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def prompt_source(text: str) -> str:
+    """Who a raw prompt came from: "person", "relay" (another agent's note) or
+    "notification" (a harness event). Read it before `clean_prompt` takes the wrapper off."""
+    body = _LEADING_UPLOAD.sub("", _NOISE_TAG.sub("", text).strip()).strip()
+    human = bool(_tag_values(body, "message", r'\bfrom="human"'))
+    if body.startswith("<relay"):
+        # The same choice as clean_prompt: a note wins over a person's message beside it.
+        return "person" if human and not _tag_values(body, "note") else "relay"
+    if body.startswith(("<agent-message", "<cross-session-message")):
+        return "relay"
+    if body.startswith("<task-notification"):
+        return "notification"
+    if body.startswith("<wake") and "<message" in body:
+        trigger = re.search(r'<message\b[^>]*\btrigger="true"[^>]*>', body)
+        if trigger and 'from="' in trigger.group(0) and 'from="human"' not in trigger.group(0):
+            return "notification"
+    return "person"
+
+
 def summarize(tool_input: Any) -> str:
     if isinstance(tool_input, dict):
         for k in SUMMARY_KEYS:
@@ -582,6 +601,7 @@ def run_hook(
             "action": "prompt",
             "summary": clean_prompt(prompt)[:SUMMARY_LIMIT],
             "input_hash": _sha(prompt),
+            "prompt_from": prompt_source(prompt),
         }
         if cursor:
             stdout = json.dumps({"continue": True})

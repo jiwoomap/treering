@@ -1,3 +1,4 @@
+import json
 import subprocess
 from pathlib import Path
 
@@ -287,3 +288,45 @@ def test_notes_from_a_harness_are_not_the_person():
     for start in ('<relay from="coordinator"> ', "[task] ", "<agent-message> "):
         assert find_repeats([ring(s, f"{start}commit and push") for s in "abc"], 3) == []
     assert len(find_repeats([ring(s, "commit and push") for s in "abc"], 3)) == 1
+
+
+RELAY = '<relay from="coordinator"><note>commit and push the work</note></relay>'
+
+
+def test_notes_from_another_agent_do_not_count_as_yours(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    log = tmp_path / "rings.jsonl"
+    for s in "abc":
+        _prompt(log, s, RELAY)
+    assert {r.payload["prompt_from"] for r in _rings(log)} == {"relay"}
+    assert find_repeats(_rings(log), 3) == []
+    for s in "def":
+        _prompt(log, s, "commit and push")
+    (found,) = find_repeats(_rings(log), 3)
+    assert [s["run"] for s in found["sessions"]] == ["d", "e", "f"]
+
+
+def test_older_rings_are_looked_up_in_the_transcripts(tmp_path, monkeypatch):
+    monkeypatch.setenv("TREERING_CLAUDE_DIR", str(tmp_path / "claude"))
+    log = tmp_path / "rings.jsonl"
+    folder = tmp_path / "claude" / "projects" / "-app"
+    folder.mkdir(parents=True)
+    entries = {
+        "a": {"type": "user", "message": {"content": RELAY}},
+        "b": {"type": "user", "message": {"content": [{"type": "text", "text": RELAY}]}},
+        # A note that arrived while the agent was at work.
+        "c": {"type": "queue-operation", "operation": "enqueue", "content": RELAY},
+        "d": {"type": "attachment", "attachment": {"type": "queued_command", "prompt": RELAY}},
+    }
+    for s, entry in entries.items():
+        (folder / f"{s}.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        _prompt(log, s, RELAY)
+    for s in "efg":  # typed; no transcript left
+        _prompt(log, s, "commit and push")
+
+    def old(ring):
+        payload = {k: v for k, v in ring.payload.items() if k != "prompt_from"}
+        return Ring(ring.seq, ring.prev_hash, ring.hash, payload, ring.seal)
+
+    (found,) = find_repeats([old(r) for r in _rings(log)], 3)
+    assert [s["run"] for s in found["sessions"]] == ["e", "f", "g"]

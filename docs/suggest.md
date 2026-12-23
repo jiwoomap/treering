@@ -407,7 +407,8 @@ A person who opens a new session often starts by saying the same things again: "
 3. **The same instruction, worded a little differently.** Two sentences match when they are the same apart from case, quotes, spacing, end punctuation and polite filler ("please"), or when they are at least 85% alike character by character. Numbers must be the same: "fix issue 12" and "fix issue 13" are two requests.
 4. **A habit.** An instruction counts once per session; it is suggested when it appears in at least 3 sessions (`--min-sessions`) in the window (`--days`). The card says how many of those times it was in the session's first request.
 5. **Two requests known by meaning.** "Commit and push" (`커밋 푸시 해줘`, `커밋하고 푸시해줘`, "commit it and push") and "answer simply" (`쉽게 알려줘`, `간단하게 설명해줘`, "explain it in simple terms") are worded differently each time, so all their wordings count as one, also when they are the whole request. "Don't commit and push" and "did you commit and push?" do not count. Commit and push always becomes a skill to call, never a rule, so the agent does not push without being asked.
-6. **A cut prompt.** Requests are stored cut to 200 characters; the last sentence of a cut one is not used.
+6. **Only what a person wrote.** A note another agent sent into a session (a project's Claude, a subagent) and a harness notification are prompts too, but not yours, so they do not count. The hook records who a prompt came from (`prompt_from`: `person`, `relay` or `notification`). For older rings TreeRing looks the prompt up by its hash in Claude Code's transcript; if the transcript is gone, the prompt counts as yours.
+7. **A cut prompt.** Requests are stored cut to 200 characters; the last sentence of a cut one is not used.
 
 ### Rule or skill
 

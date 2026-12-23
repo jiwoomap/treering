@@ -104,8 +104,7 @@ _NEGATED = re.compile(
     re.I,
 )
 _ASKING = re.compile(r"줄래|주세요|\b(?:can|could|would|will) you\b", re.I)
-# Stored prompts that a harness or another agent sent, not the person. The hook unwraps most
-# relayed notes before it stores them, so those cannot be told apart here.
+# How older rings, without `prompt_from`, show a prompt that a harness or another agent sent.
 _NOT_TYPED = (
     "<relay",
     "<task-notification",
@@ -251,12 +250,21 @@ def _split_steps(text: str) -> list[str]:
     return [p.strip(" ,;") for p in parts if p and p.strip(" ,;")]
 
 
+def _typed(ring: Ring) -> bool:
+    """A prompt a person wrote, as far as its ring tells."""
+    if ring.action != "prompt":
+        return False
+    if ring.payload.get("prompt_from"):
+        return ring.payload["prompt_from"] == "person"
+    return not str(ring.payload.get("summary") or "").lstrip().startswith(_NOT_TYPED)
+
+
 def _session_units(rings: list[Ring]) -> list[dict[str, Any]]:
     sessions: dict[str | None, dict[str, Any]] = {}
     for ring in rings:
-        prompt = str(ring.payload.get("summary") or "")
-        if ring.action != "prompt" or prompt.lstrip().startswith(_NOT_TYPED):
+        if not _typed(ring):
             continue
+        prompt = str(ring.payload.get("summary") or "")
         session = sessions.setdefault(
             ring.run_id,
             {"run": ring.run_id, "agent": agent_of(ring), "prompts": 0, "units": []},
@@ -303,7 +311,32 @@ def similar(a: str, b: str) -> bool:
 
 
 def find_repeats(rings: list[Ring], min_sessions: int) -> list[dict[str, Any]]:
-    """Instructions written in `min_sessions` or more sessions, most sessions first."""
+    """Instructions a person wrote in `min_sessions` or more sessions, most sessions first.
+
+    Older rings do not say who wrote a prompt; Claude Code's transcripts do. They are read
+    only for the sessions of an instruction that would be suggested."""
+    from treering.history import sent_by_agents
+
+    rings = [r for r in rings if _typed(r)]
+    unsure = {
+        r.run_id for r in rings if not r.payload.get("prompt_from") and agent_of(r) == "claude-code"
+    }
+    while True:
+        found = _repeats(rings, min_sessions)
+        look = unsure & {s["run"] for f in found for s in f["sessions"]}
+        if not look:
+            return found
+        unsure -= look
+        sent = {run: sent_by_agents(run) for run in look}
+        rings = [
+            r
+            for r in rings
+            if r.payload.get("prompt_from")
+            or r.payload.get("input_hash") not in sent.get(r.run_id, ())
+        ]
+
+
+def _repeats(rings: list[Ring], min_sessions: int) -> list[dict[str, Any]]:
     clusters: list[dict[str, Any]] = []
     for session in _session_units(rings):
         for unit in session["units"]:

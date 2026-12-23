@@ -4,7 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 from treering.cli import main
-from treering.hook import clean_prompt, clean_tool_summary, run_hook, summarize
+from treering.hook import clean_prompt, clean_tool_summary, prompt_source, run_hook, summarize
 from treering.ringlog import RingLog, generate_root_key, init_key_file
 
 _IDS = itertools.count()
@@ -135,3 +135,19 @@ def test_clean_prompt_unwraps_claude_code_envelopes(tmp_path):
         log_path,
     )
     assert RingLog(log_path).rings()[0].payload["summary"] == "배포해줘"
+
+
+def test_prompt_source_says_who_wrote_it():
+    human = '<message trigger="true" from="human">ship it</message>'
+    for text, source in [
+        ("commit and push", "person"),
+        (f"<wake>{human}</wake>", "person"),
+        (f'<relay from="coordinator"></relay><wake>{human}</wake>', "person"),
+        ('<wake><message trigger="true" from="system">start</message></wake>', "notification"),
+        ('<relay from="coordinator"><note>ship it</note></relay>', "relay"),
+        ("<system-reminder>x</system-reminder>\n<relay><note>ship it</note></relay>", "relay"),
+        ("<agent-message>done</agent-message>", "relay"),
+        ("<task-notification><summary>done</summary></task-notification>", "notification"),
+        ("what does <relay> mean here?", "person"),
+    ]:
+        assert prompt_source(text) == source, text

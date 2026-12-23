@@ -24,15 +24,22 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from treering.cost import AUTOMATED_PREFIX, _clean_prompt, _connect_read_only, claude_dir
+from treering.cost import (
+    AUTOMATED_PREFIX,
+    _claude_transcript,
+    _clean_prompt,
+    _connect_read_only,
+    claude_dir,
+)
 from treering.cost import opencode_db as _opencode_db
-from treering.hook import SUMMARY_LIMIT, _byte_size, _sha, clean_prompt, summarize
+from treering.hook import SUMMARY_LIMIT, _byte_size, _sha, clean_prompt, prompt_source, summarize
 from treering.ringlog import Ring, RingLog
 
 DEFAULT_DAYS = 30
 AGENTS = ("claude", "opencode", "grok-build")
 SUFFIX = ".history.jsonl"
 MAX_NESTING = 8
+_SENT_TAGS = ("<relay", "<wake", "<task-notification", "<agent-message", "<cross-session-message")
 # Grok Build transcripts name tools as the agent's API does; the hook sees these names.
 GROK_TOOLS = {
     "run_terminal_cmd": "Shell", "run_terminal_command": "Shell", "shell": "Shell",
@@ -100,10 +107,12 @@ def _result(module: str, run: str, ts: str, cwd: str, tool: str, use_id: str, ou
     return payload
 
 
-def _prompt(module: str, run: str, ts: str, cwd: str, text: str) -> dict[str, Any]:
+def _prompt(module: str, run: str, ts: str, cwd: str, text: str,
+            source: str = "person") -> dict[str, Any]:  # fmt: skip
     return {
         "module": module, "action": "prompt", "run_id": run, "ts": ts, "cwd": cwd,
         "summary": text[:SUMMARY_LIMIT], "input_hash": _sha(text),
+        "prompt_from": source,
     }  # fmt: skip
 
 
@@ -165,9 +174,48 @@ def claude_payloads(path: Path) -> Iterator[dict[str, Any]]:
             continue
         if obj.get("isMeta") or obj.get("isSidechain") or obj.get("isCompactSummary"):
             continue
-        text = clean_prompt(_text_of(content))
+        raw = _text_of(content)
+        text = clean_prompt(raw)
         if text and not text.startswith(AUTOMATED_PREFIX):
-            yield _prompt("claude-code", run, ts, cwd, text)
+            yield _prompt("claude-code", run, ts, cwd, text, prompt_source(raw))
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict | list):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _strings(item)
+
+
+def sent_by_agents(run_id: str | None, base: Path | None = None) -> set[str]:
+    """`input_hash` of every prompt in a Claude Code session that no person wrote, for rings
+    written before the hook recorded `prompt_from`. A note that arrives while the agent works
+    is not a `user` entry but a queued one or an attachment, so every text counts."""
+    path = _claude_transcript(run_id, base)
+    if path is None:
+        return set()
+    found: set[str] = set()
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if not any(tag in line for tag in _SENT_TAGS):
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict) or obj.get("type") == "assistant":
+                    continue
+                message = obj.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                for text in (*_strings(obj), _text_of(content)):
+                    if any(tag in text for tag in _SENT_TAGS) and prompt_source(text) != "person":
+                        # The hook hashes the text as sent, the history import the clean one.
+                        found |= {_sha(text), _sha(text.strip()), _sha(clean_prompt(text))}
+    except OSError:
+        return found
+    return found
 
 
 # opencode ---------------------------------------------------------------------------------

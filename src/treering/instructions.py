@@ -70,6 +70,8 @@ INTENTS: tuple[dict[str, Any], ...] = (
         "pattern": re.compile(
             r"(?:쉽게|쉬운\s?말로|간단하게|간단히|간략하게|간략히|짧게)(?:\s+\S+){0,2}?\s*"
             r"(?:알려|(?:설명|말|답|대답|얘기|이야기|요약)\s?해)" + _KO_ASK + r"|"
+            r"(?:알기|이해하기|읽기)\s?쉽게\s*(?:좀\s*)?써" + _KO_ASK + r"|"
+            r"(?:간단하게|간단히|짧게)\s*몇\s?줄(?:만|로)|"
             r"\b(?:explain|answer|tell me|describe)\b(?:\s+\S+){0,4}?\s+"
             r"(?:simply|briefly|in (?:simple|plain) (?:terms|words|english|language))\b|"
             r"\bkeep (?:it|your answers?|the answers?|answers) (?:short|simple|brief)\b",
@@ -97,10 +99,21 @@ INTENTS: tuple[dict[str, Any], ...] = (
 )
 _NEGATED = re.compile(
     r"지\s?(?:마|말|않)|말고|금지|안\s?(?:돼|되|했)|"
-    r"\b(?:don['’]?t|do not|didn['’]?t|never|without|not)\b",
+    r"\b(?:don['’]?t|do not|didn['’]?t|never|without|not|avoid|skip)\b|"
+    r"\bno\s+(?=commit|push|git\b)",
     re.I,
 )
 _ASKING = re.compile(r"줄래|주세요|\b(?:can|could|would|will) you\b", re.I)
+# Stored prompts that a harness or another agent sent, not the person. The hook unwraps most
+# relayed notes before it stores them, so those cannot be told apart here.
+_NOT_TYPED = (
+    "<relay",
+    "<task-notification",
+    "<agent-message",
+    "[task",
+    "[monitor]",
+    "[coordinator",
+)
 _HANGUL = re.compile(r"[가-힣]")
 
 
@@ -241,13 +254,13 @@ def _split_steps(text: str) -> list[str]:
 def _session_units(rings: list[Ring]) -> list[dict[str, Any]]:
     sessions: dict[str | None, dict[str, Any]] = {}
     for ring in rings:
-        if ring.action != "prompt":
+        prompt = str(ring.payload.get("summary") or "")
+        if ring.action != "prompt" or prompt.lstrip().startswith(_NOT_TYPED):
             continue
         session = sessions.setdefault(
             ring.run_id,
             {"run": ring.run_id, "agent": agent_of(ring), "prompts": 0, "units": []},
         )
-        prompt = str(ring.payload.get("summary") or "")
         for unit in [u for u in units(prompt) if not _is_intent(u)] + intents(prompt):
             unit.update(
                 ts=ring.ts,

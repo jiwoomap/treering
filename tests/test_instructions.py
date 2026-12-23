@@ -4,7 +4,7 @@ from pathlib import Path
 from treering import cli
 from treering.hook import run_hook
 from treering.instructions import find_repeats, intents, steps_in, units, with_rule
-from treering.ringlog import RingLog
+from treering.ringlog import Ring, RingLog
 from treering.suggest import accept, render_suggestions, suggest
 
 CWD = "/home/u/app"
@@ -200,6 +200,7 @@ def test_known_requests_are_found_in_any_wording():
         "이제 커밋 푸시 하고 배포해줘",
         "커밋 푸시",
         "commit and push",
+        "no, commit and push",
         "Looks good, commit the changes and push",
         "can you commit & push?",
     ]:
@@ -209,6 +210,8 @@ def test_known_requests_are_found_in_any_wording():
         "간단하게 설명해줘",
         "차이를 쉽게 좀 설명해 주세요",
         "explain this in simple terms",
+        "좀더 알기 쉽게 써줘",
+        "간단하게 몇줄만 넘 길다",
         "Fix the bug. Keep it short.",
     ]:
         assert keys(prompt) == ["plain-answers"], prompt
@@ -219,6 +222,8 @@ def test_known_requests_are_found_in_any_wording():
         "커밋 푸시 된거야?",
         "커밋 푸시 하고 있어?",
         "don't commit and push yet",
+        "Read only: no commit/push, no settings changes",
+        "코드 쉽게 써줘",
         "커밋만 해줘",
         "쉽게 말고 자세히 설명해줘",
         "쉽게 고칠 수 있어?",
@@ -272,3 +277,13 @@ def test_plain_answers_in_other_words_become_one_rule(tmp_path, monkeypatch):
     (app / "CLAUDE.md").write_text("- 짧게 답해줘\n", encoding="utf-8")
     data = suggest(_rings(log), limit=5)
     assert data["suggestions"] == [] and data["instructions_kept"] == 1
+
+
+def test_notes_from_a_harness_are_not_the_person():
+    def ring(run, text):
+        payload = {"ts": "2026-12-07T10:00:00+00:00", "module": "claude-code", "run_id": run}
+        return Ring(1, "h", "p", {**payload, "action": "prompt", "summary": text})
+
+    for start in ('<relay from="coordinator"> ', "[task] ", "<agent-message> "):
+        assert find_repeats([ring(s, f"{start}commit and push") for s in "abc"], 3) == []
+    assert len(find_repeats([ring(s, "commit and push") for s in "abc"], 3)) == 1

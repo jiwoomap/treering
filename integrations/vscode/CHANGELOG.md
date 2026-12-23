@@ -2,6 +2,14 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.4.0
+
+- **Scripts for checks you keep asking for.** When you ask "check it again" in three or more requests of a session and the agent runs the same commands each time, `treering suggest` drafts a check skill with a `check.sh` that runs them in one call. When an agent looks at the same thing again and again while it waits (`gh pr checks`, a health URL, a log), it drafts a wait skill with a `poll.sh` that does the looking and prints only the end. Long commands are stored cut to 200 characters; for those the script starts as a stub the agent fills in once.
+- **Rules and skills from instructions you keep typing.** An instruction you write in three or more sessions ("answer in Korean", "use pnpm, not npm") becomes a rule file in `.claude/rules/`; one that lists steps becomes a skill. `CLAUDE.md` is only shown as a diff, never written, and what is already written down there is not suggested.
+- "Commit and push" and "explain it simply" are recognized in any wording, English or Korean. Commit and push only ever becomes a skill to call, never a rule, so nothing is pushed without being asked.
+- **Only what you wrote counts.** The hook now records who a prompt came from (`prompt_from`), so notes from another agent and harness notifications are not taken for your requests. Older prompts are looked up in Claude Code's transcripts.
+- The Suggestions view has cards for the new kinds: `check`, `wait` and `rule`.
+
 ## 0.3.1
 
 - **Claude Code session costs match Claude Code.** The session total is read from the latest complete `cost-state` in the local transcript, background models included. Each request shows its estimated share of that total, marked `~`, and spend before the first recorded request stays in the session total and is shown separately (`cost.unassigned_usd` in JSON).

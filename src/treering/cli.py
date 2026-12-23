@@ -487,6 +487,9 @@ def _suggest(args: argparse.Namespace) -> int:
             print(_paint_diff(_hook_text(found)), end="")
         elif found["kind"] == "rule":
             print(_paint_diff(_rule_text(found)), end="")
+        elif found["kind"] == "poll":
+            print(f"# {found['target']}\n{found['draft']}\n# {found['script_target']}")
+            print(found["script"], end="")
         else:
             print(_paint_diff(found.get("diff") or found["draft"]), end="")
         return 0
@@ -512,6 +515,10 @@ def _suggest(args: argparse.Namespace) -> int:
         how = f"turned it on in {on}" if on else "it was already on in this project's settings"
         print(f"wrote {path}; {how}")
         print(_hook_text(found, script=False, settings=False), end="")
+        return 0
+    if found["kind"] == "poll":
+        script = path.parent / "poll.sh"
+        print(f"wrote {path} and {script}; the agent can use it as /{found['name']}")
         return 0
     updated = found["kind"] == "fix" or found.get("status") == "update"
     print(f"{'updated' if updated else 'wrote'} {path}")

@@ -8,6 +8,7 @@ const { readCalls, countStops } = require("./rings");
 const S = require("./suggestions");
 
 const POLL_MS = 1000;
+const COST_REFRESH_MS = 60000;
 
 function logPath() {
   const configured = vscode.workspace.getConfiguration("treering").get("logPath");
@@ -198,7 +199,8 @@ function costChip(item) {
   if (!item.cost_text) return "";
   const usd = item.cost ? item.cost.usd : 0;
   const level = usd >= 5 ? "high" : usd >= 1 ? "mid" : "low";
-  return `<span class="cost ${level}">${escapeHtml(item.cost_text)}</span>`;
+  const title = item.cost?.note ? ` title="${escapeHtml(item.cost.note)}"` : "";
+  return `<span class="cost ${level}"${title}>${escapeHtml(item.cost_text)}</span>`;
 }
 
 function changeBadges(changes) {
@@ -274,10 +276,8 @@ function rowTip(node) {
       lines.push(`<div class="muted">request · ${escapeHtml(node.time)}</div>`, `<div>${escapeHtml(node.text)}</div>`);
     }
     if (node.cost_text) {
-      const how = node.cost.exact
-        ? "as counted by the agent itself"
-        : "estimated from the size of what went in and out";
-      lines.push(`<div class="ask">cost ${escapeHtml(node.cost_text)} <span class="muted">${how}</span></div>`);
+      const how = node.cost.note || (node.cost.exact ? "as counted by the agent itself" : "estimated");
+      lines.push(`<div class="ask">cost ${escapeHtml(node.cost_text)} <span class="muted">${escapeHtml(how)}</span></div>`);
     }
     for (const used of node.models || []) {
       const note = node.switched && used.model === node.main_model ? " · switched to this model here" : "";
@@ -648,6 +648,7 @@ function insightsTip(req) {
   }
   if (req.cost_text) {
     lines.push(`<div class="ask">cost ${escapeHtml(req.cost_text)}</div>`);
+    if (req.cost?.note) lines.push(`<div class="muted">${escapeHtml(req.cost.note)}</div>`);
   }
   const usedModels = req.models && req.models.length
     ? req.models
@@ -1128,16 +1129,31 @@ function activate(context) {
   const files = new FilesViewProvider();
   const filesRegistration = vscode.window.registerWebviewViewProvider("treering.files", files);
   let summaryLoading = false;
-  const refreshSummary = async (file) => {
-    if (summaryLoading) return;
+  let summaryPending = false;
+  let lastCostRefresh = 0;
+  const refreshSummary = async (file, costsOnly = false) => {
+    if (summaryLoading) {
+      if (!costsOnly) summaryPending = true;
+      return;
+    }
     summaryLoading = true;
+    lastCostRefresh = Date.now();
     try {
-      const sessions = await loadSummary(file);
-      files.update(sessions || []);
-      graph.update((await loadGraph(file)) || []);
-      insights.update((await loadInsights(file)) || []);
+      if (!costsOnly) files.update((await loadSummary(file)) || []);
+      const sessions = await loadGraph(file);
+      if (!costsOnly || (sessions && JSON.stringify(sessions) !== JSON.stringify(graph.sessions))) {
+        graph.update(sessions || []);
+      }
+      const payload = await loadInsights(file);
+      if (!costsOnly || (payload && JSON.stringify(payload) !== JSON.stringify(insights.payload))) {
+        insights.update(payload || []);
+      }
     } finally {
       summaryLoading = false;
+      if (summaryPending) {
+        summaryPending = false;
+        refreshSummary(logPath());
+      }
     }
   };
   const suggestions = new SuggestionsViewProvider(context);
@@ -1208,7 +1224,16 @@ function activate(context) {
     } catch {
       stamp = `missing:${file}`;
     }
-    if (!force && stamp === lastStamp) return;
+    if (!force && stamp === lastStamp) {
+      if (
+        Date.now() - lastCostRefresh >= COST_REFRESH_MS &&
+        (graph.view?.visible || insights.view?.visible) &&
+        graph.sessions.some((s) => s.agent === "grok-build" || (s.agent === "claude-code" && !s.cost?.exact))
+      ) {
+        refreshSummary(file, true);
+      }
+      return;
+    }
     lastStamp = stamp;
     const calls = readCalls(file);
     live.update(calls);

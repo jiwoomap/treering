@@ -37,6 +37,8 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | Kind | Pattern in the log | What it produces | Status |
 |---|---|---|---|
 | `fix` | Runs of a skill read the same file again, run the same step again, or rerun a step after it failed | Lines in the skill's "Avoid repeats" section, as a diff, each with its cost | shipped |
+| `poll` (wait) | The agent runs the same look (`gh pr checks 12`, `curl …/health`, `tail` of a log) again and again while it waits, with nothing edited in between | A wait skill with `poll.sh`, a script that does the looking and sleeping and prints only the end | shipped |
+| `poll` (recheck) | A person asks "check it again" in three or more requests of a session, and the agent writes out the same commands each time | A check skill with `check.sh`, the saved commands, run in one call | shipped |
 | `hook` | The agent runs the same test or lint command itself again and again in a project | A Stop hook script, turned on in `.claude/settings.local.json`, and a `CLAUDE.md` rule | shipped |
 | `skill` | The same ordered shell steps in several sessions | A new `SKILL.md`, or an update of one TreeRing wrote | shipped |
 | `rule` | The same instruction in your requests in several sessions ("answer in Korean", "use pnpm, not npm") | A file in `.claude/rules/`, or a `CLAUDE.md` line shown as a diff | shipped |
@@ -46,7 +48,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 | `permission` | A command approved by hand many times; a risky command run or denied | `permissions.allow` / `permissions.deny` snippet | planned |
 | `model` | Read-only or very short requests on an expensive model | A cheaper model for that kind of work, with the estimated saving | planned |
 
-The output lists fixes first, then hooks, then rules, then new skills (from commands, then from requests).
+The output lists fixes first, then waits and rechecks, then hooks, then rules, then new skills (from commands, then from requests).
 
 ## Skill fixes
 
@@ -162,6 +164,38 @@ The hook runs each check the way the project runs it, not the way one machine di
     ```
 
 What it saves is the output the agent read: the evidence line says how many check runs and how many tokens of output that was. Projects with short test output save little; the threshold keeps the suggestion to projects where the agent keeps reading it. Once the script exists, `suggest` counts the project as having the hook and stops suggesting it.
+
+## Waits and rechecks in a script
+
+Every look an agent takes is a whole model turn, and every turn reads the whole conversation again. A one-line answer such as "checks still pending" costs the same as any other turn: on a long session that is often more than ten cents a look. Ten looks at a CI run, or a person typing "check again" six times in an afternoon, pay for the context ten or six times over for a few lines of news. A script can do the repeating instead: the agent calls it once and reads only the end.
+
+### Waits: the agent polls
+
+A **streak** is the same call, in one session, run `POLL_MIN_RUNS` (3) times or more with:
+
+- nothing edited in between (an edit makes the next run a check of the edit, which the check hook covers),
+- at most 3 other calls between two runs, and at most 20 minutes,
+- signs of waiting: the result changed along the way, the agent slept (`sleep 30 && …`), or the runs were spaced 15 s or more apart. A file read three times with the same result is a reread for `fix`, not a wait.
+
+The call is a shell command, or a read of a log-like file (`.log`, `.out`, `.txt`, `.jsonl`, under `/tmp/` or `logs/`). Tests and linters are left to the check hook. Leading `sleep N &&` is dropped. Commands are matched across sessions with numbers and ids as placeholders (`gh pr checks <n>`); a command the hook cut at 200 characters is matched by the hash of its whole input, so two long commands that start alike stay apart.
+
+A command becomes a suggestion when it was polled in 2 streaks, or 5 times in one. **Cost**: the first look is needed; each later look cost the model turns from the moment the previous result came back to the moment the agent asked for the next look. For Claude Code (transcript) and opencode (its DB) those are the real turns; for Grok Build, which reports cost per request, each extra look gets its share of the request's cost (marked "estimated").
+
+The skill, `wait-<tool>` (for example `wait-gh-pr-checks`), holds `poll.sh` and tells the agent to run it once:
+
+```bash
+bash .claude/skills/wait-gh-pr-checks/poll.sh --while 'pending|queued|in_progress|waiting' -- gh pr checks 12
+```
+
+`poll.sh` runs the command every 15 s (`--every`), quietly, and stops `--until-change` (the output or exit status differs from the first run; the default), `--until-ok` (exit 0; chosen when the polls failed until the last one worked), `--until REGEX` or `--while REGEX` (chosen for commands with known "not done" words: `gh pr checks`, `gh run view`, `kubectl get`). It prints the last 40 lines and one status line, and exits with the command's status, or 124 after `--timeout` (540 s, under Claude Code's 10-minute limit for one shell call).
+
+### Rechecks: a person asks again
+
+When the same call runs in 3 or more requests of one session, in requests that edit nothing, it is a check a person keeps asking for ("status again?"). The calls that come back together in those requests form one check. The suggestion is a skill, `check-<tools>`, with `check.sh` holding those commands, so "check again" becomes one call to a script instead of the agent writing the same long commands out and running them one by one. Its cost is what the repeated requests cost (estimated: it includes the answer, which the person still gets).
+
+The hook keeps only the first 200 characters of a command. When a command was cut, `check.sh` starts as a stub that lists how each command began, and the skill tells the agent to write the whole commands into it the first time it uses it (it has them in its context then).
+
+Both kinds are written by `--accept` (or **Add skill** in the sidebar) as the skill and its script, never over a file that is there. Once the skill exists, `suggest` stops suggesting it. In Claude Code the skill is also a slash command: `/wait-gh-pr-checks`, `/check-kubectl-sqs`.
 
 ## From day one: earlier sessions
 

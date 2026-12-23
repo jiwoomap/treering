@@ -64,6 +64,7 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
     ```
 
     Accepting it writes `.claude/hooks/treering-checks.sh`, a Stop hook that runs `ruff` and `pytest` once when the agent finishes. If they pass, the agent hears nothing (0 tokens). If one fails, it gets only the failing command and its last 20 lines, so it can fix it. Accepting also turns it on in the project's `.claude/settings.local.json`, your own settings file that is not committed (what is in it stays; it is backed up first). You also get a `CLAUDE.md` rule ("don't run these yourself") to paste yourself.
+- **Waits and rechecks in a script.** Each "is CI done yet?" look and each "check it again" costs a whole model turn, which reads the whole conversation again. When the agent keeps polling the same command, or you keep asking for the same check, TreeRing shows what the repeats cost and drafts a skill with a script that does the repeating, so the agent calls it once and reads only the result.
 - **New skills.** A sequence of shell commands you keep repeating in the same order becomes a `SKILL.md` draft.
 - **Rules from what you keep typing.** An instruction you write again in new sessions ("answer in Korean", "use pnpm, not npm") becomes a file in `.claude/rules/` (or a `CLAUDE.md` line); steps you keep explaining become a skill.
 
@@ -73,6 +74,8 @@ TreeRing reads the log and suggests changes that would have saved tokens. It onl
 |---|---|---|---|
 | Your `/release` skill reads `CHANGELOG.md` three times in a run, and does it again in the next run | **Fix skill 'release': 1 costly repeat, ~$0.22 spent on them** | Lines added to the skill's `SKILL.md`, under "Avoid repeats": read `CHANGELOG.md` once and reuse it | Adds those lines (if you edited the skill yourself, you get a diff to apply instead) |
 | The agent runs `pytest` two or more times itself in each of 3 sessions in a project | **Run checks once at Stop: the agent ran them 24 times itself** | A Stop hook script that runs your checks once when the agent finishes, the settings entry that turns it on, and a `CLAUDE.md` rule | Writes the script and turns it on in `.claude/settings.local.json` (only yours, not committed; what's there stays, backed up first). The `CLAUDE.md` rule you add yourself |
+| The agent runs `gh pr checks 12` five times while CI runs | **Wait in one call: `gh pr checks <n>` was checked 5 times (4 extra turns, ~$0.48)** | A `wait-gh-pr-checks` skill and its `poll.sh` | Writes both; the agent runs the script once and it waits |
+| You ask "check the status again" in 6 requests and the agent writes the same `kubectl` and `aws` commands each time | **Save a check you keep asking for: run 6 times in one session, ~$2.25** | A `check-kubectl-aws` skill and its `check.sh` | Writes both; "check again" becomes one script call |
 | You type the same commands in the same order (`uv run pytest`, `ruff check`, `git commit`) in 3 sessions | **New skill 'pytest-ruff-git-commit': 3 steps seen in 3 sessions** | A new `SKILL.md` with those steps | Writes the skill |
 | You start 3 sessions with "answer in Korean" | **Make it a rule: you wrote "answer in Korean" in 3 sessions** | A new `.claude/rules/` file with that line, and the `CLAUDE.md` line if you prefer it there | Writes the rules file (`CLAUDE.md` you edit yourself) |
 
@@ -103,4 +106,4 @@ How each kind is found, the thresholds and the cost estimate: [Suggestions](http
 
 **[jiwoomap.github.io/treering](https://jiwoomap.github.io/treering/)**: [Get started](https://jiwoomap.github.io/treering/start/) · [What you can look at](https://jiwoomap.github.io/treering/views/) · [The record and its limits](https://jiwoomap.github.io/treering/record/) · [Suggestions](https://jiwoomap.github.io/treering/suggest/) · [How it works](https://jiwoomap.github.io/treering/design/) · [FAQ](https://jiwoomap.github.io/treering/faq/) · [한국어](https://jiwoomap.github.io/treering/ko/)
 
-Early prototype (v0.3.0). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).
+Early prototype (v0.3.1). [Apache-2.0](LICENSE). To cite it, use [`CITATION.cff`](CITATION.cff).

@@ -210,9 +210,11 @@ How the `↯` mark is decided:
 
 Each request and session carries a dollar figure, shown at the end of its line in `summary` and `graph` and as a small chip in the sidebar (grey under $1, amber from $1, red from $5).
 
-- **opencode**: exact. opencode stores tokens and cost per message on your machine; TreeRing reads those numbers and splits them by request. When a long session makes every turn re-read a large context, that shows up as waste too (`every turn re-reads 640k tokens of context`).
-- **Grok Build**: an estimate marked `~`. When a turn ends, Grok Build's `stop` hook reports the tokens the main agent used in it, and TreeRing prices those at the rate you were billed for that model that day (the spend and token totals behind your plan's usage page). Subagents and turns recorded before this hook was attached have no reported tokens, so TreeRing falls back to what Grok Build keeps on your machine: the context size at the start of each request, with each call charged for the context it re-read. A model missing from the usage data falls back to opencode's price list (models.dev) when that is installed, then to an assumed mid-tier price. A model's total for a finished day is never shown above what was billed for it. In that fallback, calls that ran one after another count as separate turns, so a request that batches many edits reads high.
-- **Claude Code**: an estimate marked `~`, worked out from the size of what each call put into and took out of the conversation at an assumed mid-tier price. Its hooks do not report tokens, so treat it as an order of magnitude.
+- **opencode**: TreeRing reads the cost per message from opencode. Spending before the first recorded request stays in the session total and is shown separately, not charged to that request.
+- **Grok Build**: `~` marks an estimate. TreeRing uses the main agent's `stop` token counts and that day's average billed rate for the model. Without reported tokens it estimates from context and call sizes. If that day's rate is missing, it uses the local opencode price list (models.dev) or an assumed rate, never another day's rate. The visible sidebar rechecks local usage data every minute even if the ring log hasn't changed.
+- **Claude Code**: TreeRing reads the latest complete `cost-state` from the local transcript. The session total includes background models. Request amounts are estimated shares based on token usage, marked `~`. Without a current total, the session is also estimated from tokens or, if unavailable, call sizes.
+
+Hover over a cost chip for details. In JSON, `cost.unassigned_usd` is the portion of the session total that cannot be attributed to a recorded request.
 
 Estimates under $0.05 are not shown.
 
@@ -226,4 +228,4 @@ When the agent reports which model it used, TreeRing keeps it and splits the cos
 - **request**: a `model` line when a request used more than one model, and a `⇄ model` marker on the request where the model changed from the one before.
 - **subagent**: the branch label carries the model the subagent ran on and what it cost, so a cheap helper model is not mixed up with the main one.
 
-opencode gives exact figures per model from its own store. Grok Build reports the model on each hook event, so its split is an estimate. Claude Code's hooks do not report the model, so nothing is shown there.
+opencode supplies per-message costs. Grok Build's model split is estimated. Claude Code supplies model names and session-level model totals through its local transcript when available.

@@ -44,6 +44,26 @@ function hookBody(s) {
   return `<div class="muted">${escapeHtml(cost)}; silent on pass, short on failure</div><ul>${steps}</ul>`;
 }
 
+function pollBody(s) {
+  const ev = s.evidence || {};
+  if (s.mode === "recheck") {
+    const calls = (s.calls || []).map((c) => `<li><code>${escapeHtml(c)}</code></li>`).join("");
+    const asked = (ev.prompts || []).map((p) => `<div class="muted">asked: ${escapeHtml(p)}</div>`).join("");
+    const cost = [`${ev.requests} requests in one session`, money(ev.usd) && `${money(ev.usd)} for the repeats (estimated)`]
+      .filter(Boolean)
+      .join(" · ");
+    return `<div class="muted">${escapeHtml(cost)}; saved as one script</div><ul>${calls}</ul>${asked}`;
+  }
+  const cost = [
+    `${ev.runs} looks in ${ev.streaks} waits`,
+    `${ev.extra} extra turns`,
+    money(ev.usd) && `${money(ev.usd)}${ev.exact ? "" : " (estimated)"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return `<div class="muted">${escapeHtml(cost)}; a script waits ${escapeHtml(s.stop_words || "")}</div><ul><li><code>${escapeHtml(s.label || s.key)}</code></li></ul>`;
+}
+
 function skillBody(s) {
   const steps = (s.steps || []).map((step) => `<li><code>${escapeHtml(step)}</code></li>`).join("");
   const ev = s.evidence || {};
@@ -66,6 +86,7 @@ function applyState(s) {
   if (s.kind === "fix") return s.diff ? { ok: true, label: "Apply" } : { ok: false, why: "skill file not found" };
   if (s.kind === "hook") return { ok: true, label: "Add hook" };
   if (s.kind === "rule") return { ok: true, label: "Add rule" };
+  if (s.kind === "poll") return { ok: true, label: "Add skill" };
   if (s.status === "update" && s.existing && s.existing.edited) {
     return { ok: false, why: "edited by hand: copy what you want from the diff" };
   }
@@ -73,15 +94,20 @@ function applyState(s) {
 }
 
 function card(s, fresh) {
-  const kind = ["fix", "hook", "rule"].includes(s.kind) ? s.kind : s.status === "update" ? "update" : "skill";
+  const kind =
+    s.kind === "poll"
+      ? s.mode === "recheck" ? "check" : "wait"
+      : ["fix", "hook", "rule"].includes(s.kind) ? s.kind : s.status === "update" ? "update" : "skill";
   const body =
     s.kind === "fix"
       ? fixBody(s)
       : s.kind === "hook"
         ? hookBody(s)
-        : s.kind === "rule" || s.source === "prompts"
-          ? instructionBody(s)
-          : skillBody(s);
+        : s.kind === "poll"
+          ? pollBody(s)
+          : s.kind === "rule" || s.source === "prompts"
+            ? instructionBody(s)
+            : skillBody(s);
   const apply = applyState(s);
   const id = escapeHtml(s.id);
   const target = s.target
@@ -133,7 +159,7 @@ body { margin: 0; padding: 6px 8px 40px; font-family: var(--vscode-font-family, 
 .title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; flex: 1 1 140px; }
 .card, li, .muted, .err { min-width: 0; overflow-wrap: anywhere; }
 .kind, .new { flex: none; font-size: 0.75em; padding: 0 6px; border-radius: 8px; border: 1px solid currentColor; }
-.kind.fix { color: #e5c07b; } .kind.hook { color: #61afef; } .kind.skill { color: #98c379; } .kind.update { color: #c678dd; } .kind.rule { color: #56b6c2; }
+.kind.fix { color: #e5c07b; } .kind.hook { color: #61afef; } .kind.skill { color: #98c379; } .kind.update { color: #c678dd; } .kind.rule, .kind.wait, .kind.check { color: #56b6c2; }
 .new { color: var(--vscode-charts-green, #89d185); }
 ul, ol { margin: 5px 0 3px; padding-left: 18px; }
 li { margin: 3px 0; overflow-wrap: anywhere; }
@@ -167,6 +193,7 @@ function notificationText(data, ids) {
 // The right side of the diff editor, and for a hook the snippets a person pastes by hand.
 function proposedText(s) {
   if (s.kind === "hook") return s.draft || "";
+  if (s.kind === "poll") return `${s.draft || ""}\n<!-- ${s.script_target} -->\n${s.script || ""}`;
   return s.draft || "";
 }
 
@@ -221,6 +248,7 @@ function confirmText(s) {
     return `Write the hook script ${s.target} and turn it on in ${local}? What is already in that file stays, and it is backed up first. CLAUDE.md is not changed.`;
   }
   if (s.kind === "rule") return `Write the rule file ${s.target}? CLAUDE.md is not changed.`;
+  if (s.kind === "poll") return `Write the skill ${s.target} and its script ${s.script_target}? Nothing else changes.`;
   if (s.status === "update") return `Rewrite ${s.target} with the updated steps?`;
   return `Write the new skill ${s.target}?`;
 }

@@ -2,6 +2,13 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.3.1
+
+- **Claude Code session costs match Claude Code.** The session total is read from the latest complete `cost-state` in the local transcript, background models included. Each request shows its estimated share of that total, marked `~`, and spend before the first recorded request stays in the session total and is shown separately (`cost.unassigned_usd` in JSON).
+- **Grok Build uses only that day's billed rate.** A model's billed rate from another day is no longer borrowed, and a billing line counts once, for the closest model name. When the day's rate is missing, the hover says whether the list price (models.dev) or an assumed rate was used.
+- opencode: spending before the first recorded request is now called out in the session total instead of going unexplained.
+- Hover a cost chip for how it was worked out. The visible sidebar and `treering ui` recheck costs every minute even when the ring log has not changed.
+
 ## 0.3.0
 
 - **Suggestions from day one.** `treering init` (and `treering history`) reads the agents' own earlier sessions (Claude Code transcripts, opencode's database, Grok Build agent transcripts) from the last 30 days, so the Suggestions view has something to find on a new install. The imported sessions sit next to the ring log, are used only for suggestions, and never enter reports, summaries or `verify`. No model call, no network.

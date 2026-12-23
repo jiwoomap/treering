@@ -60,6 +60,49 @@ _STEP_SPLIT = re.compile(
 )
 _SLUG_BAD = re.compile(r"[^a-z0-9-]+")
 
+# Requests whose wording changes each time but whose meaning does not. They count even when
+# they are the whole request, so each pattern takes only the request itself, not talk about it.
+_KO_ASK = r"(?:\s?(?:줘|주세요|줄래|주라|달라|봐|라)|(?=\s*(?:$|[.!~])))"
+INTENTS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "plain-answers",
+        "name": "plain-answers",
+        "pattern": re.compile(
+            r"(?:쉽게|쉬운\s?말로|간단하게|간단히|간략하게|간략히|짧게)(?:\s+\S+){0,2}?\s*"
+            r"(?:알려|(?:설명|말|답|대답|얘기|이야기|요약)\s?해)" + _KO_ASK + r"|"
+            r"\b(?:explain|answer|tell me|describe)\b(?:\s+\S+){0,4}?\s+"
+            r"(?:simply|briefly|in (?:simple|plain) (?:terms|words|english|language))\b|"
+            r"\bkeep (?:it|your answers?|the answers?|answers) (?:short|simple|brief)\b",
+            re.I,
+        ),
+    },
+    {
+        # Always a skill, never a rule: a rule would have the agent push without being asked.
+        "key": "commit-push",
+        "name": "commit-push",
+        "pattern": re.compile(
+            r"커밋\s*(?:을|를)?\s*(?:하고|이랑|과|및|후에?|한\s?(?:다음|뒤)에?|[,/&+])?\s*"
+            r"푸[시쉬]\s*(?:를|까지|도)?\s*(?:좀\s*)?"
+            r"(?:해"
+            + _KO_ASK
+            + r"|하자|하고(?!\s*있)|부탁(?:해요?|드려요)?|ㄱ+|(?=\s*(?:$|[.!~])))|"
+            r"\bcommit\b(?:\s+(?:it|this|that|them|all|everything|(?:the|your|my) changes))?"
+            r"\s*(?:,?\s*(?:and|then|and then)\s|[,&+/]|\s)\s*push\b",
+            re.I,
+        ),
+        "steps": {"ko": ["커밋", "푸시"], "en": ["commit", "push"]},
+        "note": "Use it only when the person asks to commit and push. "
+        "Commit only the files this work changed.",
+    },
+)
+_NEGATED = re.compile(
+    r"지\s?(?:마|말|않)|말고|금지|안\s?(?:돼|되|했)|"
+    r"\b(?:don['’]?t|do not|didn['’]?t|never|without|not)\b",
+    re.I,
+)
+_ASKING = re.compile(r"줄래|주세요|\b(?:can|could|would|will) you\b", re.I)
+_HANGUL = re.compile(r"[가-힣]")
+
 
 def normalize(text: str) -> str:
     """One wording as it is compared: case, quotes, spacing and end punctuation left out."""
@@ -78,8 +121,7 @@ def _is_instruction(text: str) -> bool:
     return not all(w in ACK for w in words)
 
 
-def units(prompt: str) -> list[dict[str, Any]]:
-    """The instructions one prompt holds: each sentence, and each list of 2+ items as one."""
+def _lines(prompt: str) -> list[str]:
     text = _inline_lists(_TAG.sub(" ", prompt))
     if text.lstrip().startswith("/"):
         return []  # a slash command: the skill or command already exists
@@ -88,6 +130,47 @@ def units(prompt: str) -> list[dict[str, Any]]:
         # The stored prompt was cut: its last sentence is not whole.
         last = _SENTENCE.split(lines[-1].strip())
         lines[-1] = " ".join(last[:-1])
+    return lines
+
+
+def _intent_in(sentence: str) -> tuple[dict[str, Any], str] | None:
+    """The known request a sentence makes, and the words that make it."""
+    if len(sentence) > MAX_CHARS or _NEGATED.search(sentence):
+        return None
+    if sentence.rstrip().endswith("?") and not _ASKING.search(sentence):
+        return None  # "커밋 푸시 했어?" asks about it, it does not ask for it
+    for intent in INTENTS:
+        m = intent["pattern"].search(sentence)
+        if m:
+            return intent, " ".join(m.group(0).split()).strip(" ,.!~")
+    return None
+
+
+def intents(prompt: str) -> list[dict[str, Any]]:
+    """The known requests in a prompt, also when one is the whole prompt."""
+    out = []
+    for line in _lines(prompt):
+        for sentence in _SENTENCE.split(line.strip()):
+            hit = _intent_in(sentence)
+            if hit is None:
+                continue
+            intent, words = hit
+            steps = intent.get("steps", {}).get("ko" if _HANGUL.search(words) else "en")
+            out.append({"text": words, "steps": steps or [words], "intent": intent})
+    return out
+
+
+def _is_intent(unit: dict[str, Any]) -> bool:
+    """A sentence that says little more than a known request is counted as that request."""
+    hit = _intent_in(unit["text"])
+    if hit is None or len(unit["steps"]) > 2:
+        return False
+    return len(normalize(hit[1])) >= 0.6 * len(normalize(unit["text"]))
+
+
+def units(prompt: str) -> list[dict[str, Any]]:
+    """The instructions one prompt holds: each sentence, and each list of 2+ items as one."""
+    lines = _lines(prompt)
     out: list[dict[str, Any]] = []
     items: list[str] = []
 
@@ -165,7 +248,7 @@ def _session_units(rings: list[Ring]) -> list[dict[str, Any]]:
             {"run": ring.run_id, "agent": agent_of(ring), "prompts": 0, "units": []},
         )
         prompt = str(ring.payload.get("summary") or "")
-        for unit in units(prompt):
+        for unit in [u for u in units(prompt) if not _is_intent(u)] + intents(prompt):
             unit.update(
                 ts=ring.ts,
                 cwd=str(ring.payload.get("cwd") or ""),
@@ -212,9 +295,23 @@ def find_repeats(rings: list[Ring], min_sessions: int) -> list[dict[str, Any]]:
     for session in _session_units(rings):
         for unit in session["units"]:
             norm = normalize(unit["text"])
-            cluster = next((c for c in clusters if similar(c["norm"], norm)), None)
+            intent = unit.get("intent")
+            cluster = next(
+                (
+                    c
+                    for c in clusters
+                    if c["intent"] is intent and (intent or similar(c["norm"], norm))
+                ),
+                None,
+            )
             if cluster is None:
-                cluster = {"norm": norm, "wordings": Counter(), "steps": {}, "sessions": {}}
+                cluster = {
+                    "norm": norm,
+                    "intent": intent,
+                    "wordings": Counter(),
+                    "steps": {},
+                    "sessions": {},
+                }
                 clusters.append(cluster)
             cluster["wordings"][unit["text"]] += 1
             cluster["steps"].setdefault(unit["text"], unit["steps"])
@@ -242,6 +339,7 @@ def find_repeats(rings: list[Ring], min_sessions: int) -> list[dict[str, Any]]:
                 "text": text,
                 "norm": normalize(text),
                 "steps": c["steps"][text],
+                "intent": c["intent"],
                 "wordings": [w for w, _ in c["wordings"].most_common(3)],
                 "sessions": runs,
                 "times": sum(s["times"] for s in runs),
@@ -270,7 +368,9 @@ def memory_files(cwd: str) -> list[Path]:
     return [f for f in files if f.is_file()]
 
 
-def _covered(norm: str, suggestion_id: str, files: list[Path]) -> bool:
+def _covered(
+    norm: str, suggestion_id: str, files: list[Path], intent: dict[str, Any] | None = None
+) -> bool:
     for path in files:
         try:
             text = path.read_text(encoding="utf-8")
@@ -284,6 +384,9 @@ def _covered(norm: str, suggestion_id: str, files: list[Path]) -> bool:
         for line in text.splitlines():
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)
             if line.strip() and similar(norm, normalize(line)):
+                return True
+            hit = _intent_in(line) if intent else None
+            if hit and hit[0] is intent:
                 return True
     return False
 
@@ -337,10 +440,11 @@ def render_procedure(s: dict[str, Any]) -> str:
 
     ev = s["evidence"]
     name = s["name"]
+    note = f"{s['note']} " if s.get("note") else ""
     lines = [
         "---",
         f"name: {name}",
-        f"description: {s['text']} You wrote this in {ev['session_count']} sessions; "
+        f"description: {s['text']}. {note}You wrote this in {ev['session_count']} sessions; "
         "edit this line to say when to use it.",
         "---",
         "",
@@ -390,7 +494,9 @@ def instruction_suggestions(
         cwds = sorted({s["cwd"] for s in runs})
         scope, root = _scope(cwds)
         procedure = len(rep["steps"]) >= 2
-        digest = hashlib.sha1(rep["norm"].encode()).hexdigest()[:8]
+        intent = rep["intent"]
+        # A known request keeps its id when another wording becomes the most common one.
+        digest = hashlib.sha1((intent["key"] if intent else rep["norm"]).encode()).hexdigest()[:8]
         evidence = {
             "session_count": len(runs),
             "times": rep["times"],
@@ -402,7 +508,9 @@ def instruction_suggestions(
             "wordings": rep["wordings"],
         }
         if procedure:
-            sid = "skill-" + hashlib.sha1("\n".join(rep["steps"]).encode()).hexdigest()[:8]
+            sid = "skill-" + (
+                digest if intent else hashlib.sha1("\n".join(rep["steps"]).encode()).hexdigest()[:8]
+            )
             dirs = skill_dirs or [root.expanduser() / ".claude" / "skills"]
             kept = kept_skills([*dirs, Path("~/.claude/skills")])
             if any(k["steps"] == rep["steps"] or k.get("id") == sid for k in kept):
@@ -413,9 +521,12 @@ def instruction_suggestions(
                 continue
             if limit and len(skills) >= limit:
                 continue
-            name = slug(" ".join(rep["steps"]), f"steps-{digest[:4]}")
+            name = intent["name"] if intent else slug(" ".join(rep["steps"]), f"steps-{digest[:4]}")
             base = dirs[0] if skill_dirs else (root / ".claude" / "skills")
             target = base / name / "SKILL.md"
+            if intent and target.expanduser().exists():
+                covered += 1  # a skill for this request is already there, whoever wrote it
+                continue
             if target.expanduser().exists():
                 name = f"{name}-2"
                 target = base / name / "SKILL.md"
@@ -427,6 +538,7 @@ def instruction_suggestions(
                 "name": name,
                 "text": rep["text"],
                 "steps": rep["steps"],
+                "note": (intent or {}).get("note", ""),
                 "scope": scope,
                 "target": target.as_posix(),
                 "evidence": {**evidence, "prompts": rep["wordings"]},
@@ -436,12 +548,12 @@ def instruction_suggestions(
             continue
         sid = f"rule-{digest}"
         files = memory_files(cwds[0] if scope == "project" else "")
-        if _covered(rep["norm"], sid, files):
+        if _covered(rep["norm"], sid, files, intent):
             covered += 1
             continue
         if limit and len(rules) >= limit:
             continue
-        name = slug(rep["text"], f"instruction-{digest[:4]}")
+        name = intent["name"] if intent else slug(rep["text"], f"instruction-{digest[:4]}")
         rules_dir = root / ".claude" / "rules"
         target = rules_dir / f"{name}.md"
         if target.expanduser().exists():

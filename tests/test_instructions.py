@@ -3,7 +3,7 @@ from pathlib import Path
 
 from treering import cli
 from treering.hook import run_hook
-from treering.instructions import find_repeats, steps_in, units, with_rule
+from treering.instructions import find_repeats, intents, steps_in, units, with_rule
 from treering.ringlog import RingLog
 from treering.suggest import accept, render_suggestions, suggest
 
@@ -187,3 +187,88 @@ def test_a_numbered_list_typed_again_becomes_a_skill(tmp_path, monkeypatch):
     (skill,) = [s for s in suggest(_rings(log))["suggestions"] if s.get("source") == "prompts"]
     assert skill["steps"] == ["run the tests", "bump the version", "push the tag"]
     assert skill["title"] == f"New skill '{skill['name']}': steps you explained in 3 sessions"
+
+
+def test_known_requests_are_found_in_any_wording():
+    def keys(prompt):
+        return [i["intent"]["key"] for i in intents(prompt)]
+
+    for prompt in [
+        "커밋 푸시 해줘",
+        "커밋푸시해줘",
+        "커밋하고 푸시까지 해줘",
+        "이제 커밋 푸시 하고 배포해줘",
+        "커밋 푸시",
+        "commit and push",
+        "Looks good, commit the changes and push",
+        "can you commit & push?",
+    ]:
+        assert keys(prompt) == ["commit-push"], prompt
+    for prompt in [
+        "이게 뭔지 쉽게 알려줘",
+        "간단하게 설명해줘",
+        "차이를 쉽게 좀 설명해 주세요",
+        "explain this in simple terms",
+        "Fix the bug. Keep it short.",
+    ]:
+        assert keys(prompt) == ["plain-answers"], prompt
+    for prompt in [
+        "커밋 푸시 하지마",
+        "커밋하고 푸시는 하지 말아줘",
+        "커밋 푸시 했어?",
+        "커밋 푸시 된거야?",
+        "커밋 푸시 하고 있어?",
+        "don't commit and push yet",
+        "커밋만 해줘",
+        "쉽게 말고 자세히 설명해줘",
+        "쉽게 고칠 수 있어?",
+        "코드를 간단하게 고쳐줘",
+        "/commit and push",
+    ]:
+        assert keys(prompt) == [], prompt
+
+
+def test_commit_and_push_asked_again_becomes_a_skill_never_a_rule(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    log = tmp_path / "rings.jsonl"
+    cwd = str(tmp_path / "app")
+    _prompt(log, "s1", "커밋 푸시 해줘", cwd)
+    _prompt(log, "s2", "커밋 푸시 해줘. 로그인 버그도 고쳐줘", cwd)
+    _prompt(log, "s3", "좋아 이제 커밋하고 푸시해줘", cwd)
+    data = suggest(_rings(log), limit=5)
+    (skill,) = data["suggestions"]
+    assert (skill["kind"], skill["source"], skill["name"]) == ("skill", "prompts", "commit-push")
+    assert skill["steps"] == ["커밋", "푸시"]
+    assert skill["evidence"]["session_count"] == 3
+    assert "Use it only when the person asks to commit and push." in skill["draft"]
+    accept(skill)
+    assert suggest(_rings(log), limit=5)["suggestions"] == []
+
+
+def test_a_commit_push_skill_already_there_is_enough(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    log = tmp_path / "rings.jsonl"
+    cwd = tmp_path / "app"
+    own = cwd / ".claude" / "skills" / "commit-push" / "SKILL.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("---\nname: commit-push\n---\nmine\n", encoding="utf-8")
+    for s in "abc":
+        _prompt(log, s, "commit and push", str(cwd))
+    data = suggest(_rings(log), limit=5)
+    assert data["suggestions"] == [] and data["instructions_kept"] == 1
+
+
+def test_plain_answers_in_other_words_become_one_rule(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    log = tmp_path / "rings.jsonl"
+    app = tmp_path / "app"
+    app.mkdir()
+    _prompt(log, "s1", "이 PR이 뭔지 쉽게 알려줘", str(app))
+    _prompt(log, "s2", "차이가 뭐야 간단하게 설명해줘", str(app))
+    _prompt(log, "s3", "결과를 쉽게 알려줘. 테스트도 돌려줘", str(app))
+    (rule,) = suggest(_rings(log), limit=5)["suggestions"]
+    assert (rule["kind"], rule["name"], rule["text"]) == ("rule", "plain-answers", "쉽게 알려줘")
+    assert "이 PR" not in rule["draft"]  # only the instruction, not what it was asked about
+    (app / "CLAUDE.md").write_text("- 짧게 답해줘\n", encoding="utf-8")
+    data = suggest(_rings(log), limit=5)
+    assert data["suggestions"] == [] and data["instructions_kept"] == 1

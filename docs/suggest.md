@@ -406,7 +406,8 @@ A person who opens a new session often starts by saying the same things again: "
 2. **Not the request itself.** A request that is one short sentence ("ship it", "run the tests") is the task, not an instruction added to one, and is left out. So are replies that only move the conversation on (`ok`, `continue`, `응 좋아`), slash commands, and sentences under 6 or over 160 characters or with fewer than two words.
 3. **The same instruction, worded a little differently.** Two sentences match when they are the same apart from case, quotes, spacing, end punctuation and polite filler ("please"), or when they are at least 85% alike character by character. Numbers must be the same: "fix issue 12" and "fix issue 13" are two requests.
 4. **A habit.** An instruction counts once per session; it is suggested when it appears in at least 3 sessions (`--min-sessions`) in the window (`--days`). The card says how many of those times it was in the session's first request.
-5. **A cut prompt.** Requests are stored cut to 200 characters; the last sentence of a cut one is not used.
+5. **Two requests known by meaning.** "Commit and push" (`커밋 푸시 해줘`, `커밋하고 푸시해줘`, "commit it and push") and "answer simply" (`쉽게 알려줘`, `간단하게 설명해줘`, "explain it in simple terms") are worded differently each time, so all their wordings count as one, also when they are the whole request. "Don't commit and push" and "did you commit and push?" do not count. Commit and push always becomes a skill to call, never a rule, so the agent does not push without being asked.
+6. **A cut prompt.** Requests are stored cut to 200 characters; the last sentence of a cut one is not used.
 
 ### Rule or skill
 

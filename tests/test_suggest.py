@@ -112,7 +112,8 @@ def test_sequence_in_three_sessions_becomes_one_skill(tmp_path):
 def test_plain_git_sequences_are_not_suggested(tmp_path):
     log_path = tmp_path / "rings.jsonl"
     for s in ("s1", "s2", "s3"):
-        run_hook(_event("UserPromptSubmit", s, prompt="commit and push"), log_path)
+        # Not "commit and push": asking for it in words is a request of its own (instructions.py).
+        run_hook(_event("UserPromptSubmit", s, prompt="ship it"), log_path)
         _bash(log_path, s, "git add -A", f"{s}-1")
         _bash(log_path, s, f'git commit -m "change {s}"', f"{s}-2")
         _bash(log_path, s, "git push", f"{s}-3")

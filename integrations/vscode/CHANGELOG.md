@@ -2,6 +2,13 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.5.0
+
+- **Codex sessions.** `treering init` now attaches to OpenAI Codex, CLI and desktop app, through `~/.codex/hooks.json`. Prompts, commands with their results, patches (listed by file) and subagents land in the same log. Codex does not run a new hook until you trust it: type `/hooks` in Codex, or open **Settings > Hooks** in the desktop app.
+- **Codex costs from your own account.** The session total is the dollar amount your Codex account reports for the conversation, asked through Codex's own sign-in. This goes over the network and sends only the conversation's id; `treering codex-usage --off` stops it. Where the account has no amount, the cost is estimated (`~`) from tokens at OpenAI's prices, with the higher rates for long input and Fast mode.
+- With `--enforce`, a rule that asks denies the call in Codex, because Codex runs a call its hook only asks about. The rules also cover Codex's sign-in file, hooks and config.
+- opencode: an `apply_patch` call is listed by the files it changes.
+
 ## 0.4.0
 
 - **Scripts for checks you keep asking for.** When you ask "check it again" in three or more requests of a session and the agent runs the same commands each time, `treering suggest` drafts a check skill with a `check.sh` that runs them in one call. When an agent looks at the same thing again and again while it waits (`gh pr checks`, a health URL, a log), it drafts a wait skill with a `poll.sh` that does the looking and prints only the end. Long commands are stored cut to 200 characters; for those the script starts as a stub the agent fills in once.

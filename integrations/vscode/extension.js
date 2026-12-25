@@ -1228,7 +1228,7 @@ function activate(context) {
       if (
         Date.now() - lastCostRefresh >= COST_REFRESH_MS &&
         (graph.view?.visible || insights.view?.visible) &&
-        graph.sessions.some((s) => s.agent === "grok-build" || (s.agent === "claude-code" && !s.cost?.exact))
+        graph.sessions.some((s) => s.agent === "grok-build" || s.agent === "codex" || (s.agent === "claude-code" && !s.cost?.exact))
       ) {
         refreshSummary(file, true);
       }

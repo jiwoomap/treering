@@ -1,4 +1,4 @@
-"""`treering init`: attach the hook to Claude Code, Grok Build and opencode in one command."""
+"""`treering init`: attach the hook to every coding agent on this machine in one command."""
 
 from __future__ import annotations
 
@@ -21,6 +21,16 @@ INSTALL_HINT = "uv tool install treering"
 EPHEMERAL_MARKERS = ("/archive-v", "/builds-v", "/.cache/uv/", "/uv/cache/")
 TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 HOOK_EVENTS = (*TOOL_EVENTS, "UserPromptSubmit", "SubagentStart", "SubagentStop")
+# Codex reads the same three-level shape as Claude Code but has no PostToolUseFailure: a
+# failed command arrives as a PostToolUse.
+CODEX_HOOK_EVENTS = (
+    "PreToolUse",
+    "PostToolUse",
+    "UserPromptSubmit",
+    "SubagentStart",
+    "SubagentStop",
+    "Stop",
+)
 CURSOR_HOOK_EVENTS = (
     "preToolUse",
     "postToolUse",
@@ -65,6 +75,12 @@ class Plan:
         if self.scope == "project":
             return self.cwd / ".claude" / "settings.local.json"
         return Path(os.environ.get("CLAUDE_CONFIG_DIR", self.home / ".claude")) / "settings.json"
+
+    @property
+    def codex_hooks(self) -> Path:
+        if self.scope == "project":
+            return self.cwd / ".codex" / "hooks.json"
+        return Path(os.environ.get("CODEX_HOME", self.home / ".codex")) / "hooks.json"
 
     @property
     def cursor_hooks(self) -> Path:
@@ -225,6 +241,32 @@ def install_claude(path: Path, pre: list[str], post: list[str]) -> None:
             group = {"matcher": "*", **group}
         hooks.setdefault(event, []).append(group)
     _write_json(path, settings)
+
+
+def install_codex(path: Path, pre: list[str], post: list[str]) -> None:
+    settings = _read_settings(path)
+    _strip_ours(settings)
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise InitError(f"{path}: `hooks` is not an object; left untouched")
+    for event in CODEX_HOOK_EVENTS:
+        argv = [*(pre if event == "PreToolUse" else post), "--module", "codex"]
+        handler = {"type": "command", "command": cursor_command(argv), "timeout": 10}
+        group: dict[str, Any] = {"hooks": [handler]}
+        if event in TOOL_EVENTS:
+            group = {"matcher": "*", **group}
+        hooks.setdefault(event, []).append(group)
+    _write_json(path, settings)
+
+
+def remove_codex(path: Path) -> bool:
+    if not path.exists():
+        return False
+    settings = _read_settings(path)
+    if not _strip_ours(settings):
+        return False
+    _write_json(path, settings)
+    return True
 
 
 def _split_command(cmd: str) -> list[str]:
@@ -392,12 +434,14 @@ def remove_cursor(path: Path) -> bool:
 
 INSTALLERS = {
     "claude": install_claude,
+    "codex": install_codex,
     "opencode": install_opencode,
     "grok-build": install_cursor,
     "cursor": install_cursor,
 }
 REMOVERS = {
     "claude": remove_claude,
+    "codex": remove_codex,
     "opencode": remove_opencode,
     "grok-build": remove_cursor,
     "cursor": remove_cursor,
@@ -410,6 +454,8 @@ def detect_agents(home: Path) -> list[str]:
     config = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
     if claude.exists() or shutil.which("claude"):
         found.append("claude")
+    if Path(os.environ.get("CODEX_HOME", home / ".codex")).exists() or shutil.which("codex"):
+        found.append("codex")
     if (config / "opencode").exists() or shutil.which("opencode"):
         found.append("opencode")
     if (home / ".cursor").exists() or find_cursor_cli():
@@ -421,6 +467,7 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
     lines: list[str] = []
     targets = {
         "claude": plan.claude_settings,
+        "codex": plan.codex_hooks,
         "opencode": plan.opencode_plugin,
         "grok-build": plan.cursor_hooks,
         "cursor": plan.cursor_hooks,
@@ -443,6 +490,13 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
         lines.append(f"{label:<10} hook installed in {targets[agent]}")
         if agent == "claude":
             lines += install_claude_extras(targets[agent], plan)
+        if agent == "codex":
+            lines.append(
+                "          Codex runs a new hook only after you trust it: open Codex, type"
+            )
+            lines.append(
+                "          `/hooks` (in the app: Settings > Hooks) and trust the treering ones"
+            )
         if agent in ("cursor", "grok-build") and plan.sidebar:
             lines.append(install_sidebar())
     lines.append(f"log       {plan.log_path}")

@@ -1,6 +1,6 @@
 ---
 title: TreeRing — see what your coding agent actually did
-description: TreeRing records every tool call and request your coding agent makes in a tamper-evident log and reads it back as a summary, a git-style graph and a sidebar, with waste and cost per request. For Claude Code, Grok Build and opencode.
+description: TreeRing records every tool call and request your coding agent makes in a tamper-evident log and reads it back as a summary, a git-style graph and a sidebar, with waste and cost per request. For Claude Code, Codex, Grok Build and opencode.
 hide:
   - navigation
   - toc
@@ -25,7 +25,7 @@ hide:
 
 <pre class="tr-hero__install"><code>uv tool install treering &amp;&amp; treering init</code></pre>
 
-Works with **Claude Code**, **Grok Build** and **opencode** on macOS, Linux and Windows. The sidebar extension is on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering).
+Works with **Claude Code**, **Codex**, **Grok Build** and **opencode** on macOS, Linux and Windows. The sidebar extension is on [Open VSX](https://open-vsx.org/extension/jiwoomap/treering) and the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering).
 
 </div>
 <div class="tr-hero__shot"><img src="media/graph.gif" alt="newest request on top, cost chips, a subagent branch whose external curl|bash is flagged and marked as 220 KB of waste, then hover cards explaining each"></div>

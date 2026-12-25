@@ -14,9 +14,19 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from treering.codex import codex_responses
+from treering.codex_usage import reported_usd
+
 BYTES_PER_TOKEN = 4
 BASE_CONTEXT_TOKENS = 20_000
 ASSUMED_PRICE_PER_MTOK = {"input": 3.0, "output": 15.0, "cache_read": 0.30}
+CACHE_WRITE_RATE = 1.25  # of the input price, when no price is listed
+# Codex's `service_tier`: the mode it is listed under, and what it multiplies the price by.
+FASTER_TIERS = {
+    "priority": ("fast", 2.0),
+    "fast": ("fast", 2.0),
+    "ultrafast": ("ultrafast", 6.0),
+}
 BIG_CONTEXT_TOKENS = 200_000
 MIN_ESTIMATE_SHOWN = 0.05
 MAX_NESTING = 8
@@ -436,6 +446,46 @@ def table_price(model: str) -> dict[str, float] | None:
     return _price_table(str(path), stamp).get(model)
 
 
+@lru_cache(maxsize=2)
+def _openai_listings(path: str, stamp: float) -> dict[str, dict[str, Any]]:
+    try:
+        listed = json.loads(Path(path).read_text(encoding="utf-8"))["openai"]["models"]
+        return {short_model(name): model for name, model in listed.items()}
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return {}
+
+
+def openai_price(model: str, context: int = 0, tier: str = "") -> dict[str, float]:
+    """OpenAI's own price for one response: its long-context rate when the input is over the
+    model's limit, times what a faster `tier` costs."""
+    path = price_table_path()
+    try:
+        listing = _openai_listings(str(path), path.stat().st_mtime).get(model) or {}
+    except OSError:
+        listing = {}
+    try:
+        cost = listing["cost"]
+        base = float(cost["input"])
+        long = [t for t in cost.get("tiers") or [] if context > t["tier"]["size"]]
+        rate = max(long, key=lambda t: t["tier"]["size"], default=cost)
+        price = {f: float(rate[f]) for f in ("input", "output")}
+        for field, share in (("cache_read", 0.1), ("cache_write", CACHE_WRITE_RATE)):
+            price[field] = float(rate.get(field) or price["input"] * share)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        listing, price = {}, dict(table_price(model) or ASSUMED_PRICE_PER_MTOK)
+        price.setdefault("cache_write", price["input"] * CACHE_WRITE_RATE)
+        base = price["input"]
+    faster = FASTER_TIERS.get(tier)
+    if faster is None:
+        return price
+    mode, times = faster
+    try:
+        times = float(listing["experimental"]["modes"][mode]["cost"]["input"]) / base
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        pass
+    return {field: usd * times for field, usd in price.items()}
+
+
 def _turns(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     turns: list[list[dict[str, Any]]] = []
     busy_until = 0.0
@@ -565,8 +615,46 @@ def price_sessions(sessions: list[dict[str, Any]]) -> None:
             _price_grok_build(session, billed)
             _use_reported_usage(session, billed)
         _cap_at_billed(grok_build, billed)
-    for session in sessions:
+    unpriced = _price_codex([s for s in sessions if s.get("agent") == "codex"])
+    for session in [s for s in sessions if s.get("agent") != "codex"] + unpriced:
         price_session(session)
+
+
+def _price_codex(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Price Codex sessions from their tokens, or from what the person's Codex account reports
+    where it does. Returns the sessions that have no tokens to go by."""
+    turns_of = [(session, codex_turns(session.get("run"))) for session in sessions]
+    tokens: dict[str, int] = {}
+    estimated: dict[str, float] = {}
+    for turn in (t for _, turns in turns_of for t in turns):
+        thread = turn["session"]
+        if not turn["plan"]:  # an API key has no account to ask
+            continue
+        tokens[thread] = tokens.get(thread, 0) + turn["tokens"]
+        estimated[thread] = estimated.get(thread, 0.0) + turn["usd"]
+    reported = reported_usd(tokens) if tokens else {}
+    unpriced = []
+    for session, turns in turns_of:
+        if not turns:
+            unpriced.append(session)
+            continue
+        for turn in turns:
+            thread = turn["session"]
+            if thread in reported and estimated[thread]:
+                turn["usd"] *= reported[thread] / estimated[thread]
+        _apply_turns(session, turns, False)
+        costs = [r["cost"] for r in session["requests"]]
+        for cost in (session["cost"], *costs):
+            cost["counted"] = True
+        if all(turn["session"] in reported for turn in turns):
+            for cost in costs:
+                cost["note"] = "estimated share of what your Codex account reports"
+            rest = session["cost"].get("note")
+            note = "as reported by your Codex account"
+            session["cost"] |= {"exact": True, "note": f"{note}; {rest}" if rest else note}
+            if len(session["models"]) == 1:
+                session["models"] = by_model([(t["model"], t["usd"]) for t in turns], True)
+    return unpriced
 
 
 def by_model(pairs: list[tuple[str, float]], exact: bool) -> list[dict[str, Any]]:
@@ -785,6 +873,37 @@ def claude_turns(
     return turns, totals
 
 
+def codex_turns(session_id: str | None, base: Path | None = None) -> list[dict[str, Any]]:
+    """Each model response of a Codex session and its subagents, priced from its tokens."""
+    turns = []
+    for response in codex_responses(session_id, base):
+        usage, model = response["usage"], short_model(response["model"])
+        sent, cached = usage["input"], usage["cached"]  # `input` counts the cached ones too
+        # Codex credits have no charge for writing the cache; an API key pays for it.
+        written = 0 if response["plan"] else usage["written"]
+        price = openai_price(model, sent, response["tier"])
+        turns.append(
+            {
+                "ms": _ms(response["ts"]),
+                "usd": (
+                    max(sent - cached - written, 0) * price["input"]
+                    + cached * price["cache_read"]
+                    + written * price["cache_write"]
+                    + usage["output"] * price["output"]
+                )
+                / 1_000_000,
+                "context": sent,
+                "tokens": sent + usage["output"],
+                "plan": response["plan"],
+                "model": model,
+                "effort": response["effort"],
+                "session": response["thread"],
+            }
+        )
+    turns.sort(key=lambda t: t["ms"])
+    return turns
+
+
 def _apply_turns(
     session: dict[str, Any],
     turns: list[dict[str, Any]],
@@ -895,7 +1014,9 @@ def money(cost: dict[str, Any] | None) -> str:
     if not cost:
         return ""
     usd = cost["usd"]
-    if not cost["exact"] and usd < MIN_ESTIMATE_SHOWN:
+    # Priced from the agent's own token counts, a small amount is not a guess.
+    counted = cost.get("counted") and usd > 0
+    if not cost["exact"] and not counted and usd < MIN_ESTIMATE_SHOWN:
         return ""
     if usd < 0.005:
         return "<$0.01"

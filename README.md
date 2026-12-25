@@ -8,7 +8,7 @@
 [![Open VSX downloads](https://img.shields.io/open-vsx/dt/jiwoomap/treering?label=downloads&logo=vscodium&color=A60EE5)](https://open-vsx.org/extension/jiwoomap/treering)
 [![VS Code Marketplace](https://vsmarketplacebadges.dev/version-short/jiwoomap.treering.svg?label=VS%20Code%20Marketplace&color=007ACC)](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering)
 
-**TreeRing** records what your coding agent actually did. Attach it to **Claude Code**, **opencode** or **Grok Build** and every request and tool call becomes a ring in a tamper-evident log on your machine, which you read back as a report, a graph, a terminal dashboard or an editor sidebar.
+**TreeRing** records what your coding agent actually did. Attach it to **Claude Code**, **Codex**, **opencode** or **Grok Build** and every request and tool call becomes a ring in a tamper-evident log on your machine, which you read back as a report, a graph, a terminal dashboard or an editor sidebar.
 
 ![treering ui: live Graph, Summary, Flagged, Live and Insights tabs with subagent branches, phase bar charts, friction diagnosis and a row inspector](https://raw.githubusercontent.com/jiwoomap/treering/main/docs/media/ui.gif)
 
@@ -22,7 +22,7 @@ treering report            # after a few sessions
 
 Works on macOS, Linux and Windows. On Windows, attach with `treering init` (the hook line it writes runs in PowerShell and Git Bash alike); the marketplace plugins run a shell script (`treering-hook.sh`), which needs Git Bash on the PATH.
 
-Restart your agent (in Grok Build: **Developer: Reload Window**), use it as usual, then run `treering report`, `treering graph` or `treering ui`. Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
+Restart your agent (in Grok Build: **Developer: Reload Window**; in Codex: type `/hooks`, or open Settings > Hooks in the app, and trust the TreeRing hooks, which do not run until you do), use it as usual, then run `treering report`, `treering graph` or `treering ui`. Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
 
 **Editor sidebar**: one click, no setup. It reads the log through the CLI above.
 

@@ -143,10 +143,12 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--disable", action="append", default=[], help="rule id to switch off")
     h.add_argument("--observe", action="store_true", help="log what rules would do; block nothing")
 
-    i = sub.add_parser("init", help="attach the hook to Claude Code, Grok Build and opencode")
+    i = sub.add_parser(
+        "init", help="attach the hook to Claude Code, Codex, Grok Build and opencode"
+    )
     i.add_argument(
         "--agent",
-        choices=["auto", "claude", "opencode", "grok-build", "cursor", "all"],
+        choices=["auto", "claude", "codex", "opencode", "grok-build", "cursor", "all"],
         default="auto",
         help="which agent to attach to (default: every one found on this machine)",
     )
@@ -184,6 +186,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Claude Code: also show new suggestions as a system notification",
     )
+
+    cu = sub.add_parser(
+        "codex-usage", help="price Codex by what your own Codex account reports, or not"
+    )
+    switch = cu.add_mutually_exclusive_group()
+    switch.add_argument("--on", action="store_true", help="ask Codex, over the network (default)")
+    switch.add_argument("--off", action="store_true", help="stop, and forget what was fetched")
 
     sub.add_parser("rules", help="list the default policy pack")
 
@@ -349,6 +358,8 @@ def main(argv: list[str] | None = None) -> int:
         return _sidebar(args)
     if args.cmd == "ui":
         return _ui(args)
+    if args.cmd == "codex-usage":
+        return _codex_usage(args)
     if args.cmd == "rules":
         from treering.policy import DEFAULT_RULES
 
@@ -603,6 +614,24 @@ def _protect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _codex_usage(args: argparse.Namespace) -> int:
+    from treering import codex_usage
+
+    if args.on and not codex_usage.binaries():
+        print("treering codex-usage: Codex was not found on this machine", file=sys.stderr)
+        return 1
+    if args.on or args.off:
+        codex_usage.set_on(args.on)
+    if codex_usage.is_on():
+        print(
+            "codex-usage on: Codex costs come from your Codex account, asked through Codex's own "
+            "sign-in\nuntil it answers, and for what it does not know, they are estimated (~)"
+        )
+    else:
+        print("codex-usage off: Codex costs are estimated from tokens at OpenAI's API prices")
+    return 0
+
+
 def _sidebar(args: argparse.Namespace) -> int:
     from treering import sidebar
 
@@ -678,13 +707,16 @@ def _init(args: argparse.Namespace) -> int:
         statusline=not args.no_statusline,
         os_notify=args.os_notify,
     )
-    agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "grok-build"]}.get(
-        args.agent, [args.agent]
-    )
+    agents = {
+        "auto": init.detect_agents(home),
+        "all": ["claude", "codex", "opencode", "grok-build"],
+    }.get(args.agent, [args.agent])
     try:
         select_rules(args.disable)
         if not agents:
-            raise init.InitError("found no Claude Code, opencode or Grok Build; pass --agent")
+            raise init.InitError(
+                "found no Claude Code, Codex, opencode or Grok Build; pass --agent"
+            )
         lines = init.run(plan, agents, remove=args.remove)
     except (init.InitError, ValueError) as e:
         print(f"treering init: {e}", file=sys.stderr)

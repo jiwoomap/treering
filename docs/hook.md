@@ -1,6 +1,6 @@
 ---
-title: Attach the hook by hand — Claude Code, opencode and the Grok Build plugin
-description: Wire treering hook into Claude Code settings or an opencode plugin by hand, read and anchor the rings, and what the hook records and never blocks on.
+title: Attach the hook by hand — Claude Code, Codex, opencode and the Grok Build plugin
+description: Wire treering hook into Claude Code settings, Codex hooks or an opencode plugin by hand, read and anchor the rings, and what the hook records and never blocks on.
 ---
 
 # Attach the hook by hand
@@ -49,6 +49,29 @@ treering verify ~/.treering/rings.jsonl --key <root> --anchors ~/Dropbox/anchors
 What each ring records: the session id (as `run_id`), tool name, a short summary (the command, file path, URL…), a SHA-256 of the full input, the decision, and for `PostToolUse` a hash of the output. Full inputs and outputs are **not** stored — the hash is enough to prove later what was passed, without leaking it into the log. `--deny` / `--ask` are plain regexes over the summary; without them the hook is observe-only, which is the recommended first week. Parallel tool calls are serialised with a file lock so the seal ratchet never skips.
 
 The hook is deterministic and never consults a model (principle 4). It also never blocks the agent on its own failure: if it cannot write the log it prints to stderr and exits 1, which Claude Code treats as a warning, not a denial.
+
+## Codex
+
+`treering init --agent codex` writes this for you. By hand, in `~/.codex/hooks.json` (all projects) or `.codex/hooks.json` (this project, once Codex trusts it):
+
+```json
+{
+  "hooks": {
+    "PreToolUse":       [{ "matcher": "*", "hooks": [{ "type": "command", "command": "treering hook --policy default --observe --module codex", "timeout": 10 }] }],
+    "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "command": "treering hook --module codex", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "treering hook --module codex", "timeout": 10 }] }],
+    "SubagentStart":    [{ "hooks": [{ "type": "command", "command": "treering hook --module codex", "timeout": 10 }] }],
+    "SubagentStop":     [{ "hooks": [{ "type": "command", "command": "treering hook --module codex", "timeout": 10 }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "treering hook --module codex", "timeout": 10 }] }]
+  }
+}
+```
+
+Then type `/hooks` in Codex (**Settings > Hooks** in the desktop app) and trust them; until then they do not run. What differs from Claude Code:
+
+- **`ask` blocks.** Codex does not support `ask` from a hook: it runs the call anyway. So under `--enforce` a rule that wants a human denies the call.
+- **Results come from the transcript.** The hook input has no exit code, so TreeRing looks it up in the session's file under `~/.codex/sessions`. When it is not there, the ring leaves the result out.
+- **Hosted tools are not seen.** Codex runs no hook for its own web search. A call that Codex itself rejects, such as a patch that does not apply, has no result ring.
 
 ## opencode
 

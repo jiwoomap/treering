@@ -20,7 +20,7 @@ The habit that costs most is the one inside a skill you already have. A skill sa
 1. **Evidence and cost first.** Every suggestion names the sessions it came from and how many times the pattern ran. A fix also says what the repeats cost: extra calls, the bytes they returned, the tokens and dollars that comes to. Counts a person can check in `treering summary --run <id>`.
 2. **Nothing changes until a person accepts, and a person's file is never overwritten.** `suggest` only reads the log. A skill a person wrote or edited gets a diff to apply (`git apply`); only a file TreeRing wrote and nobody touched since is rewritten by `--accept`. `CLAUDE.md` and the shared `.claude/settings.json` are never written: their changes are shown. A rule you accept goes in a file of its own under `.claude/rules/`, which TreeRing writes once and never overwrites. The one settings file TreeRing does write is a project's `.claude/settings.local.json`, which is only the person's own (not committed), and only to turn on a check hook the person accepted: what is in it stays, the entry is added once, and the file is backed up first.
 3. **Few and good beats many.** Thresholds are set so that a suggestion is a habit, not chance; overlapping findings are merged, and the default shows the top five of each kind.
-4. **Local only.** Like the rest of TreeRing, suggestions are computed from the local log. No model call, no network.
+4. **Local only.** Suggestions are computed from the local log. No model call, no network.
 5. **The log stays the record.** Accepting a suggestion is a person's action. It is not written to the ring log by `suggest`; the hook records the agent's later use of the skill as usual, and the skill's next version shows up in `insights`.
 
 ## Scope

@@ -23,6 +23,7 @@ PATH_KEYS = ("file_path", "filePath", "target_file", "notebook_path", "path")
 
 HOME_SECRETS = (
     ".aws/credentials",
+    ".codex/auth.json",
     ".config/gcloud",
     ".config/gh/hosts.yml",
     "AppData/Roaming/gcloud",
@@ -83,6 +84,7 @@ _PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to):
 SSH_NOT_KEYS = frozenset({"config", "known_hosts", "known_hosts.old", "authorized_keys"})
 _AGENT_CONFIG = re.compile(
     r"/\.claude/settings(?:\.local)?\.json$|/(?:\.config/opencode|\.opencode)/plugins?/"
+    r"|/\.codex/(?:hooks\.json|config\.toml)$"
 )
 
 
@@ -313,6 +315,14 @@ DEFAULT_RULES: tuple[Rule, ...] = (
 RULE_IDS = tuple(r.id for r in DEFAULT_RULES)
 
 
+def patch_paths(tool_input: Any) -> list[str]:
+    """The files an apply_patch call names: opencode sends the patch as `patchText`, Codex as
+    `command`."""
+    fields = tool_input if isinstance(tool_input, dict) else {}
+    text = str(fields.get("patchText") or fields.get("command") or "")
+    return list(dict.fromkeys(p.strip() for p in _PATCH_PATH.findall(text)))
+
+
 def select_rules(disabled: Iterable[str] = ()) -> tuple[Rule, ...]:
     off = set(disabled)
     unknown = off - set(RULE_IDS)
@@ -342,7 +352,7 @@ def classify(
     else:
         kind = "read" if name in READ_TOOLS else "write" if name in WRITE_TOOLS else "other"
         raw_paths = [str(fields[k]) for k in PATH_KEYS if fields.get(k)]
-        raw_paths += _PATCH_PATH.findall(str(fields.get("patchText", "")))
+        raw_paths += patch_paths(tool_input)
     return Call(
         kind,
         command,

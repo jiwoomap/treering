@@ -26,7 +26,7 @@ from treering.cost import (
     opencode_prompts,
     price_sessions,
 )
-from treering.hook import clean_prompt, clean_tool_summary
+from treering.hook import PATCH_JOIN, clean_prompt, clean_tool_summary
 from treering.policy import READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS
 from treering.ringlog import RUN_ID, TS, Ring
 
@@ -46,6 +46,7 @@ _CLAUDE_PROMPT_SLACK_MS = 10_000
 _ENVELOPE_PREFIXES = ("<wake", "<relay", "<task-notification", '@"')
 FILE_READ_TOOLS = frozenset({"read", "view", "notebookread"})
 FILE_EDIT_TOOLS = frozenset({"write", "edit", "multiedit", "notebookedit", "delete"})
+_MORE_FILES = re.compile(r"\+\d+ more")
 _ENVELOPE_TAGS = ("<command-name>", "<system-reminder>", "<local-command-caveat>")
 
 
@@ -55,6 +56,12 @@ def agent_of(ring: Ring) -> str:
     if ring.module == "cursor":
         return "grok-build"
     return ring.module
+
+
+def session_agent(rings: list[Ring]) -> str:
+    """The agent of one session. Codex running a hook written for Claude Code was once logged
+    as Claude Code, so a session with any Codex ring is Codex's from its start."""
+    return "codex" if any(r.module == "codex" for r in rings) else agent_of(rings[0])
 
 
 def _needs_prompt_cleanup(text: str) -> bool:
@@ -221,6 +228,9 @@ def _add_call(request: dict[str, Any], ring: Ring, result: Ring | None) -> None:
     )
     if kind in READ_TOOLS:
         _add_unique(request["read"], summary)
+    elif kind == "apply_patch":
+        for path in patched_files(summary) or [summary]:
+            _add_unique(request["edited"], path)
     elif kind in WRITE_TOOLS:
         _add_unique(request["edited"], summary)
     elif kind in SHELL_TOOLS:
@@ -418,6 +428,14 @@ def _count_file(
         entry["edits"] += 1
 
 
+def patched_files(summary: str) -> list[str]:
+    """The paths in an apply_patch summary (`a.py, b.py, +3 more`). Rings from before the
+    hook listed paths hold the patch itself and name none."""
+    if summary.lstrip().startswith(("{", "***")):
+        return []
+    return [p for p in summary.split(PATCH_JOIN) if p and not _MORE_FILES.fullmatch(p)]
+
+
 def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Per file across the whole session: reads, requests that read it, and edits.
 
@@ -432,6 +450,8 @@ def find_files(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 touched = [(path, not edit, True) for path, edit in shell_files(call["summary"])]
             elif call["tool"] in FILE_READ_TOOLS:
                 touched = [(call["summary"], True, False)]
+            elif call["tool"] == "apply_patch":
+                touched = [(path, False, False) for path in patched_files(call["summary"])]
             elif call["tool"] in FILE_EDIT_TOOLS:
                 touched = [(call["summary"], False, False)]
             else:
@@ -528,7 +548,7 @@ def summarize(
         session = sessions.setdefault(
             ring.run_id,
             {
-                "agent": agent_of(ring),
+                "agent": session_agent(by_run_rings[ring.run_id]),
                 "run": ring.run_id,
                 "start": ring.ts,
                 "model": "",

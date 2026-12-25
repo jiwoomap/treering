@@ -278,3 +278,66 @@ def test_detects_codex(tmp_path, monkeypatch):
     assert init.detect_agents(tmp_path) == []
     (tmp_path / ".codex").mkdir()
     assert init.detect_agents(tmp_path) == ["codex"]
+
+
+PRICED = {
+    "cost": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "tiers": [
+            {
+                "input": 16,
+                "output": 60,
+                "cache_read": 0.8,
+                "cache_write": 20,
+                "tier": {"type": "context", "size": 272_000},
+            }
+        ],
+    },
+    "experimental": {"modes": {"fast": {"cost": {"input": 20, "output": 100}}}},
+}
+
+
+@pytest.fixture
+def prices(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    table = tmp_path / "cache" / "opencode" / "models.json"
+    table.parent.mkdir(parents=True)
+    reseller = {"models": {"gpt-6.2-sol": {"cost": {"input": 99, "output": 99}}}}
+    openai = {"models": {"gpt-6.2-sol": PRICED}}
+    table.write_text(json.dumps({"openai": openai, "a": reseller, "b": reseller}))
+
+
+def spent(base, tokens, tier="default", plan="ent26"):
+    settings = {"type": "thread_settings_applied", "thread_settings": {"service_tier": tier}}
+    limits = {"type": "token_count", "info": None, "rate_limits": {"plan_type": plan}}
+    row = record(RUN, tokens, "2026-12-25T12:00:01.000Z")
+    context = line("turn_context", {"model": "gpt-6.2-sol"})
+    rollout(base, RUN, context, line("event_msg", settings), row, line("event_msg", limits))
+    return codex_turns(RUN, base)[0]["usd"] * 1e6
+
+
+def test_codex_is_priced_at_openais_own_rate(tmp_path, prices):
+    assert spent(tmp_path, usage(1000, 400, 50)) == pytest.approx(600 * 8 + 400 * 0.4 + 50 * 40)
+
+
+def test_long_input_costs_more_for_the_whole_response(tmp_path, prices):
+    at_limit = spent(tmp_path, usage(272_000, 0, 10))
+    assert at_limit == pytest.approx(272_000 * 8 + 10 * 40)
+    over = spent(tmp_path, usage(272_001, 1, 10))
+    assert over == pytest.approx(272_000 * 16 + 0.8 + 10 * 60)
+
+
+@pytest.mark.parametrize(("tier", "times"), [("priority", 2.5), ("ultrafast", 6), ("flex", 1)])
+def test_faster_modes_multiply_the_price(tmp_path, prices, tier, times):
+    normal = spent(tmp_path, usage(1000, 400, 50))
+    assert spent(tmp_path, usage(1000, 400, 50), tier) == pytest.approx(normal * times)
+
+
+def test_only_an_api_key_pays_for_cache_writes(tmp_path, prices):
+    tokens = usage(1000, 400, 50) | {"cache_write_input_tokens": 500}
+    api = spent(tmp_path, tokens, plan=None)
+    assert api == pytest.approx(100 * 8 + 500 * 10 + 400 * 0.4 + 50 * 40)
+    assert spent(tmp_path, tokens) == pytest.approx(600 * 8 + 400 * 0.4 + 50 * 40)

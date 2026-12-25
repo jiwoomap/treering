@@ -19,6 +19,13 @@ from treering.codex import codex_responses
 BYTES_PER_TOKEN = 4
 BASE_CONTEXT_TOKENS = 20_000
 ASSUMED_PRICE_PER_MTOK = {"input": 3.0, "output": 15.0, "cache_read": 0.30}
+CACHE_WRITE_RATE = 1.25  # of the input price, when no price is listed
+# Codex's `service_tier`: the mode it is listed under, and what it multiplies the price by.
+FASTER_TIERS = {
+    "priority": ("fast", 2.0),
+    "fast": ("fast", 2.0),
+    "ultrafast": ("ultrafast", 6.0),
+}
 BIG_CONTEXT_TOKENS = 200_000
 MIN_ESTIMATE_SHOWN = 0.05
 MAX_NESTING = 8
@@ -438,6 +445,46 @@ def table_price(model: str) -> dict[str, float] | None:
     return _price_table(str(path), stamp).get(model)
 
 
+@lru_cache(maxsize=2)
+def _openai_listings(path: str, stamp: float) -> dict[str, dict[str, Any]]:
+    try:
+        listed = json.loads(Path(path).read_text(encoding="utf-8"))["openai"]["models"]
+        return {short_model(name): model for name, model in listed.items()}
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return {}
+
+
+def openai_price(model: str, context: int = 0, tier: str = "") -> dict[str, float]:
+    """OpenAI's own price for one response: its long-context rate when the input is over the
+    model's limit, times what a faster `tier` costs."""
+    path = price_table_path()
+    try:
+        listing = _openai_listings(str(path), path.stat().st_mtime).get(model) or {}
+    except OSError:
+        listing = {}
+    try:
+        cost = listing["cost"]
+        base = float(cost["input"])
+        long = [t for t in cost.get("tiers") or [] if context > t["tier"]["size"]]
+        rate = max(long, key=lambda t: t["tier"]["size"], default=cost)
+        price = {f: float(rate[f]) for f in ("input", "output")}
+        for field, share in (("cache_read", 0.1), ("cache_write", CACHE_WRITE_RATE)):
+            price[field] = float(rate.get(field) or price["input"] * share)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        listing, price = {}, dict(table_price(model) or ASSUMED_PRICE_PER_MTOK)
+        price.setdefault("cache_write", price["input"] * CACHE_WRITE_RATE)
+        base = price["input"]
+    faster = FASTER_TIERS.get(tier)
+    if faster is None:
+        return price
+    mode, times = faster
+    try:
+        times = float(listing["experimental"]["modes"][mode]["cost"]["input"]) / base
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        pass
+    return {field: usd * times for field, usd in price.items()}
+
+
 def _turns(calls: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     turns: list[list[dict[str, Any]]] = []
     busy_until = 0.0
@@ -792,14 +839,17 @@ def codex_turns(session_id: str | None, base: Path | None = None) -> list[dict[s
     turns = []
     for response in codex_responses(session_id, base):
         usage, model = response["usage"], short_model(response["model"])
-        price = table_price(model) or ASSUMED_PRICE_PER_MTOK
         sent, cached = usage["input"], usage["cached"]  # `input` counts the cached ones too
+        # Codex credits have no charge for writing the cache; an API key pays for it.
+        written = 0 if response["plan"] else usage["written"]
+        price = openai_price(model, sent, response["tier"])
         turns.append(
             {
                 "ms": _ms(response["ts"]),
                 "usd": (
-                    max(sent - cached, 0) * price["input"]
+                    max(sent - cached - written, 0) * price["input"]
                     + cached * price["cache_read"]
+                    + written * price["cache_write"]
                     + usage["output"] * price["output"]
                 )
                 / 1_000_000,

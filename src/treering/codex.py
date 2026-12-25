@@ -17,6 +17,7 @@ TAIL_BYTES = 1 << 20
 TOKEN_FIELDS = {
     "input_tokens": "input",
     "cached_input_tokens": "cached",
+    "cache_write_input_tokens": "written",
     "output_tokens": "output",
 }
 
@@ -113,7 +114,8 @@ def _file_responses(path: Path, thread: str) -> list[dict[str, Any]]:
     `token_count` events, which repeat the last count when nothing new was used."""
     records: list[dict[str, Any]] = []
     counted: list[dict[str, Any]] = []
-    model = effort = ""
+    model = effort = tier = ""
+    plan = False
     total: Any = None
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -121,7 +123,12 @@ def _file_responses(path: Path, thread: str) -> list[dict[str, Any]]:
         return []
     for entry, payload in _entries(lines):
         kind = entry.get("type")
-        seen = {"ts": str(entry.get("timestamp") or ""), "thread": thread, "effort": effort}
+        seen = {
+            "ts": str(entry.get("timestamp") or ""),
+            "thread": thread,
+            "effort": effort,
+            "tier": tier,
+        }
         if kind == "turn_context":
             model = str(payload.get("model") or model)
             effort = str(payload.get("effort") or "").lower()
@@ -132,7 +139,14 @@ def _file_responses(path: Path, thread: str) -> list[dict[str, Any]]:
             usage = _tokens(payload.get("usage"))
             if usage:
                 records.append(seen | {"model": payload.get("model") or model, "usage": usage})
+        elif kind == "event_msg" and payload.get("type") == "thread_settings_applied":
+            settings = payload.get("thread_settings")
+            if isinstance(settings, dict):
+                tier = str(settings.get("service_tier") or "").lower()
         elif kind == "event_msg" and payload.get("type") == "token_count":
+            limits = payload.get("rate_limits")
+            if isinstance(limits, dict) and limits.get("plan_type"):
+                plan = True
             info = payload.get("info")
             if not isinstance(info, dict) or info.get("total_token_usage") == total:
                 continue
@@ -140,9 +154,11 @@ def _file_responses(path: Path, thread: str) -> list[dict[str, Any]]:
             usage = _tokens(info.get("last_token_usage"))
             if usage:
                 counted.append(seen | {"model": model, "usage": usage})
-    return records or counted
+    # The plan is only named after the first response, and holds for the whole file.
+    return [r | {"plan": plan} for r in records or counted]
 
 
 def codex_responses(session_id: str | None, base: Path | None = None) -> list[dict[str, Any]]:
-    """Every model response in the session: `ts`, `thread`, `model`, `effort` and `usage`."""
+    """Every model response in the session: `ts`, `thread`, `model`, `effort`, `usage`,
+    `tier` (the speed it ran at) and `plan` (signed in with ChatGPT, not an API key)."""
     return [r for path, thread in rollouts(session_id, base) for r in _file_responses(path, thread)]

@@ -58,6 +58,12 @@ def agent_of(ring: Ring) -> str:
     return ring.module
 
 
+def session_agent(rings: list[Ring]) -> str:
+    """The agent of one session. Codex running a hook written for Claude Code was once logged
+    as Claude Code, so a session with any Codex ring is Codex's from its start."""
+    return "codex" if any(r.module == "codex" for r in rings) else agent_of(rings[0])
+
+
 def _needs_prompt_cleanup(text: str) -> bool:
     stripped = text.lstrip()
     return stripped.startswith(_ENVELOPE_PREFIXES) or any(tag in stripped for tag in _ENVELOPE_TAGS)
@@ -542,7 +548,7 @@ def summarize(
         session = sessions.setdefault(
             ring.run_id,
             {
-                "agent": agent_of(ring),
+                "agent": session_agent(by_run_rings[ring.run_id]),
                 "run": ring.run_id,
                 "start": ring.ts,
                 "model": "",

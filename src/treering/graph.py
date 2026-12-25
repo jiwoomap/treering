@@ -17,8 +17,8 @@ from treering.summary import (
     _clock,
     _result_key,
     _size,
-    agent_of,
     models_text,
+    session_agent,
     session_cost_label,
     session_span,
     summarize,
@@ -236,7 +236,7 @@ def graph_data(
     ordered = sorted(sessions.values(), key=lambda session: session[-1].ts)
     shown = [
         {
-            "agent": agent_of(s[0]),
+            "agent": session_agent(s),
             "run": s[0].run_id,
             "start": s[0].ts,
             "end": s[-1].ts,

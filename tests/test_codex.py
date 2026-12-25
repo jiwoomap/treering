@@ -9,6 +9,7 @@ from treering import init
 from treering.codex import codex_responses, exit_code, rollouts
 from treering.context import snapshot_context
 from treering.cost import codex_turns
+from treering.graph import graph_data
 from treering.hook import SUMMARY_LIMIT, run_hook, summarize_patch
 from treering.policy import DEFAULT_RULES, evaluate
 from treering.ringlog import RingLog
@@ -101,6 +102,15 @@ def test_codex_running_a_claude_code_hook_is_still_codex(tmp_path, sign):
     assert out["permissionDecision"] == "deny"
     run_hook(call, log, module="codex")  # both hooks attached: recorded once
     assert [r.payload["module"] for r in RingLog(log).rings()] == ["codex"]
+
+
+def test_session_logged_as_claude_code_before_is_shown_as_codex(tmp_path):
+    log = tmp_path / "rings.jsonl"
+    for module in ("claude-code", "codex"):
+        RingLog(log).append(action="prompt", run_id=RUN, module=module, summary="hi")
+    rings = RingLog(log).rings()
+    assert summarize(rings, days=0)[0]["agent"] == "codex"
+    assert graph_data(rings, days=0)[0]["agent"] == "codex"
 
 
 def test_app_generated_prompt_is_not_the_persons(tmp_path):

@@ -622,12 +622,14 @@ def price_sessions(sessions: list[dict[str, Any]]) -> None:
 
 def _price_codex(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Price Codex sessions from their tokens, or from what the person's Codex account reports
-    where `codex-usage` is on. Returns the sessions that have no tokens to go by."""
+    where it does. Returns the sessions that have no tokens to go by."""
     turns_of = [(session, codex_turns(session.get("run"))) for session in sessions]
     tokens: dict[str, int] = {}
     estimated: dict[str, float] = {}
     for turn in (t for _, turns in turns_of for t in turns):
         thread = turn["session"]
+        if not turn["plan"]:  # an API key has no account to ask
+            continue
         tokens[thread] = tokens.get(thread, 0) + turn["tokens"]
         estimated[thread] = estimated.get(thread, 0.0) + turn["usd"]
     reported = reported_usd(tokens) if tokens else {}
@@ -892,6 +894,7 @@ def codex_turns(session_id: str | None, base: Path | None = None) -> list[dict[s
                 / 1_000_000,
                 "context": sent,
                 "tokens": sent + usage["output"],
+                "plan": response["plan"],
                 "model": model,
                 "effort": response["effort"],
                 "session": response["thread"],

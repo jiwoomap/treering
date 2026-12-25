@@ -188,10 +188,10 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     cu = sub.add_parser(
-        "codex-usage", help="price Codex by what your own Codex account reports (off by default)"
+        "codex-usage", help="price Codex by what your own Codex account reports, or not"
     )
     switch = cu.add_mutually_exclusive_group()
-    switch.add_argument("--on", action="store_true", help="ask Codex, over the network")
+    switch.add_argument("--on", action="store_true", help="ask Codex, over the network (default)")
     switch.add_argument("--off", action="store_true", help="stop, and forget what was fetched")
 
     sub.add_parser("rules", help="list the default policy pack")

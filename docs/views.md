@@ -212,14 +212,18 @@ Each request and session carries a dollar figure, shown at the end of its line i
 
 - **opencode**: TreeRing reads the cost per message from opencode. Spending before the first recorded request stays in the session total and is shown separately, not charged to that request.
 - **Grok Build**: `~` marks an estimate. TreeRing uses the main agent's `stop` token counts and that day's average billed rate for the model. Without reported tokens it estimates from context and call sizes. If that day's rate is missing, it uses the local opencode price list (models.dev) or an assumed rate, never another day's rate. The visible sidebar rechecks local usage data every minute even if the ring log hasn't changed.
-- **Codex**: estimated, marked `~`, from the token counts of each model response in `~/.codex/sessions`, subagents included, at OpenAI's own prices in the local opencode price list (models.dev), or an assumed rate. Long input (over 272,000 tokens for current models) and Fast mode are charged at their higher rates; writing the cache is charged only with an API key, since Codex credits have no such charge. `treering codex-usage --on` replaces the estimate with what your Codex account reports, see below.
+- **Codex**: the dollar amount your own Codex account reports for the conversation, see below. Where there is none, an estimate marked `~` from the token counts of each model response in `~/.codex/sessions`, subagents included, at OpenAI's own prices in the local opencode price list (models.dev), or an assumed rate. Long input (over 272,000 tokens for current models) and Fast mode are charged at their higher rates; writing the cache is charged only with an API key, since Codex credits have no such charge.
 - **Claude Code**: TreeRing reads the latest complete `cost-state` from the local transcript. The session total includes background models. Request amounts are estimated shares based on token usage, marked `~`. Without a current total, the session is also estimated from tokens or, if unavailable, call sizes.
 
-### Codex: use your account's own amounts
+### Codex: your account's own amounts
 
-`treering codex-usage --on` asks Codex for the dollar amount of each conversation (`account/usage/read` in `codex app-server`), so discounts in your agreement that Codex applies there are included. It goes over the network with Codex's own sign-in; TreeRing never reads your credentials, and sends only the conversation's id. It is the only part of TreeRing's views that uses the network, so it is off until you turn it on, and `--off` also forgets the amounts.
+TreeRing asks Codex for the dollar amount of each conversation (`account/usage/read` in `codex app-server`), so discounts in your agreement that Codex applies there are included. OpenAI may still count your invoice differently.
 
-The views don't wait for the answer: a new conversation shows an estimate first, and the account's amount once it covers the same tokens, usually within a minute or two. The session total then has no `~`; requests are shares of it and keep theirs. Conversations your account has no dollar amount for, such as those on a flat plan, stay estimated. OpenAI may still count your invoice differently.
+- **Network**: this goes to OpenAI with Codex's own sign-in. TreeRing never reads your credentials, and sends only the conversation's id. `treering codex-usage --off` stops it and forgets the amounts; `--on` starts it again.
+- **Timing**: the views don't wait for the answer. A new conversation shows an estimate first, and the account's amount once it covers the same tokens, usually within a minute or two. The session total then has no `~`; requests are shares of it and keep theirs.
+- **Fallback**: offline, with an API key, or on a flat plan without dollar amounts, the estimate stays.
+
+### Reading the figures
 
 Hover over a cost chip for details. In JSON, `cost.unassigned_usd` is the portion of the session total that cannot be attributed to a recorded request.
 

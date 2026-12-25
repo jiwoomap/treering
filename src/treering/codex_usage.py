@@ -1,9 +1,9 @@
-"""What the person's own Codex account says a thread cost, for `treering codex-usage --on`.
+"""What the person's own Codex account says a thread cost.
 
 Codex can answer this itself: `codex app-server` has `account/usage/read`, which uses Codex's
-own sign-in, so TreeRing never sees a token. It goes over the network, which nothing else in
-TreeRing does, so it is off until the person turns it on, and the views never wait for it: they
-show what was fetched before and start a fetch in the background for what is missing.
+own sign-in, so TreeRing never sees a token. It goes over the network, so `treering codex-usage
+--off` stops it, and the views never wait for it: they show what was fetched before, the
+estimate for the rest, and start a fetch in the background for what is missing.
 """
 
 from __future__ import annotations
@@ -34,12 +34,12 @@ def usage_file() -> Path:
 
 
 def is_on() -> bool:
-    return bool(load_state(usage_file()).get("on"))
+    return not load_state(usage_file()).get("off")
 
 
 def set_on(on: bool) -> None:
     """Off also forgets what was fetched."""
-    save_state(usage_file(), {"on": True, "threads": _threads()} if on else {"on": False})
+    save_state(usage_file(), {"threads": _threads()} if on else {"off": True})
 
 
 def _threads() -> dict[str, dict[str, Any]]:
@@ -52,7 +52,8 @@ def _threads() -> dict[str, dict[str, Any]]:
 def binaries() -> list[str]:
     """The app's own copy first: it is the one that is kept up to date and signed in."""
     if os.environ.get("TREERING_CODEX_BIN"):
-        return [os.environ["TREERING_CODEX_BIN"]]
+        chosen = shutil.which(os.environ["TREERING_CODEX_BIN"])
+        return [chosen] if chosen else []
     inside = "Contents/Resources/codex-cli/bin/codex"
     found = [str(Path("/Applications") / app / inside) for app in APPS]
     found = [path for path in found if os.access(path, os.X_OK)]
@@ -132,7 +133,7 @@ def fetch(threads: Iterable[str]) -> int:
         if found:
             break
     state = load_state(usage_file())
-    if found and state.get("on"):
+    if found and not state.get("off"):
         known = _threads()
         for thread, reported in found.items():
             known[thread] = known.get(thread, {}) | reported
@@ -144,7 +145,7 @@ def reported_usd(tokens: dict[str, int]) -> dict[str, float]:
     """What the account reports for each thread, given the tokens its rollout file adds up to.
     An amount for another token count is out of date, so it is left out and fetched again."""
     state = load_state(usage_file())
-    if not state.get("on"):
+    if state.get("off") or not binaries():
         return {}
     known, now = _threads(), time.time()
     fresh: dict[str, float] = {}

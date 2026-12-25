@@ -37,6 +37,7 @@ def own_cache(tmp_path, monkeypatch):
 @pytest.fixture
 def later(monkeypatch):
     asked = []
+    monkeypatch.setenv("TREERING_CODEX_BIN", sys.executable)
     monkeypatch.setattr(codex_usage, "_fetch_later", asked.append)
     return asked
 
@@ -48,15 +49,18 @@ def server(tmp_path, monkeypatch, micros):
     monkeypatch.setenv("TREERING_CODEX_BIN", str(path))
 
 
-def test_nothing_is_asked_until_turned_on(later):
+def test_nothing_is_asked_when_off_or_without_codex(monkeypatch, later):
+    set_on(False)
     assert reported_usd({RUN: 1050}) == {}
-    assert later == [] and not usage_file().exists()
+    set_on(True)
+    monkeypatch.setenv("TREERING_CODEX_BIN", "no-such-codex")
+    assert reported_usd({RUN: 1050}) == {}
+    assert later == []
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for Codex is a script")
 def test_the_accounts_amount_is_used_once_it_covers_the_same_tokens(tmp_path, monkeypatch, later):
     server(tmp_path, monkeypatch, 451_833)
-    set_on(True)
     assert reported_usd({RUN: 1050}) == {}
     assert later == [[RUN]]
     assert fetch([RUN, "unknown"]) == 1
@@ -72,20 +76,17 @@ def test_the_accounts_amount_is_used_once_it_covers_the_same_tokens(tmp_path, mo
 @pytest.mark.parametrize("micros", [None, 0])
 def test_a_plan_without_dollar_amounts_stays_estimated(tmp_path, monkeypatch, micros):
     server(tmp_path, monkeypatch, micros)
-    set_on(True)
     assert fetch([RUN]) == 0
 
 
 def test_a_missing_codex_is_not_an_error(tmp_path, monkeypatch):
     monkeypatch.setenv("TREERING_CODEX_BIN", str(tmp_path / "none"))
-    set_on(True)
     assert fetch([RUN]) == 0
 
 
 def test_an_unanswered_thread_is_asked_less_and_less_then_left(monkeypatch, later):
     now = [1_000_000.0]
     monkeypatch.setattr(codex_usage.time, "time", lambda: now[0])
-    set_on(True)
     for _ in range(500):
         reported_usd({RUN: 1050})
         now[0] += 30
@@ -94,7 +95,8 @@ def test_an_unanswered_thread_is_asked_less_and_less_then_left(monkeypatch, late
     assert len(later) == codex_usage.MAX_TRIES + 1
 
 
-def test_session_shows_the_accounts_amount(tmp_path, monkeypatch, later):
+@pytest.mark.parametrize("plan", ["ent26", None])
+def test_session_shows_the_accounts_amount(tmp_path, monkeypatch, later, plan):
     monkeypatch.setenv("TREERING_CODEX_DIR", str(tmp_path / "codex-home"))
     folder = tmp_path / "codex-home" / "sessions" / "2099" / "01" / "01"
     folder.mkdir(parents=True)
@@ -103,6 +105,7 @@ def test_session_shows_the_accounts_amount(tmp_path, monkeypatch, later):
     lines = [
         ("session_meta", {"id": RUN, "session_id": RUN}),
         ("token_usage_record", record),
+        ("event_msg", {"type": "token_count", "rate_limits": {"plan_type": plan}}),
     ]
     stamp = "2099-01-01T00:00:00.000Z"
     text = "".join(
@@ -113,26 +116,27 @@ def test_session_shows_the_accounts_amount(tmp_path, monkeypatch, later):
     log = tmp_path / "rings.jsonl"
     event = {"hook_event_name": "UserPromptSubmit", "session_id": RUN, "turn_id": "t"}
     run_hook(event | {"prompt": "hi", "cwd": "/w"}, log, module="codex")
-    set_on(True)
 
     def shown():
         session = summarize(RingLog(log).rings(), days=0)[0]
         return session["cost_text"], session["requests"][0]["cost_text"], session["cost"]
 
     assert shown()[2]["exact"] is False
-    codex_usage.save_state(
-        usage_file(), {"on": True, "threads": {RUN: {"usd": 0.45, "tokens": 1050}}}
-    )
+    assert later == ([[RUN]] if plan else [])
+    codex_usage.save_state(usage_file(), {"threads": {RUN: {"usd": 0.45, "tokens": 1050}}})
     session, request, cost = shown()
+    if not plan:
+        assert not cost["exact"]
+        return
     assert (session, request) == ("$0.45", "~$0.45")
     assert cost["exact"] and cost["note"] == "as reported by your Codex account"
 
 
 def test_switch(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("TREERING_CODEX_BIN", "codex")
+    monkeypatch.setenv("TREERING_CODEX_BIN", sys.executable)
     assert main(["codex-usage"]) == 0
-    assert "codex-usage off" in capsys.readouterr().out
-    assert main(["codex-usage", "--on"]) == 0
-    assert codex_usage.is_on()
+    assert "codex-usage on" in capsys.readouterr().out
     assert main(["codex-usage", "--off"]) == 0
     assert not codex_usage.is_on()
+    assert main(["codex-usage", "--on"]) == 0
+    assert codex_usage.is_on()

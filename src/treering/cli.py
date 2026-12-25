@@ -187,6 +187,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Claude Code: also show new suggestions as a system notification",
     )
 
+    cu = sub.add_parser(
+        "codex-usage", help="price Codex by what your own Codex account reports (off by default)"
+    )
+    switch = cu.add_mutually_exclusive_group()
+    switch.add_argument("--on", action="store_true", help="ask Codex, over the network")
+    switch.add_argument("--off", action="store_true", help="stop, and forget what was fetched")
+
     sub.add_parser("rules", help="list the default policy pack")
 
     hi = sub.add_parser(
@@ -351,6 +358,8 @@ def main(argv: list[str] | None = None) -> int:
         return _sidebar(args)
     if args.cmd == "ui":
         return _ui(args)
+    if args.cmd == "codex-usage":
+        return _codex_usage(args)
     if args.cmd == "rules":
         from treering.policy import DEFAULT_RULES
 
@@ -602,6 +611,24 @@ def _protect(args: argparse.Namespace) -> int:
         print(f"treering protect: {e}", file=sys.stderr)
         return 1
     print("\n".join(lines))
+    return 0
+
+
+def _codex_usage(args: argparse.Namespace) -> int:
+    from treering import codex_usage
+
+    if args.on and not codex_usage.binaries():
+        print("treering codex-usage: Codex was not found on this machine", file=sys.stderr)
+        return 1
+    if args.on or args.off:
+        codex_usage.set_on(args.on)
+    if codex_usage.is_on():
+        print(
+            "codex-usage on: Codex costs come from your Codex account, asked through Codex's own "
+            "sign-in\nuntil it answers, and for what it does not know, they are estimated (~)"
+        )
+    else:
+        print("codex-usage off: Codex costs are estimated from tokens at OpenAI's API prices")
     return 0
 
 

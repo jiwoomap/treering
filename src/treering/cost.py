@@ -15,6 +15,7 @@ from statistics import median
 from typing import Any
 
 from treering.codex import codex_responses
+from treering.codex_usage import reported_usd
 
 BYTES_PER_TOKEN = 4
 BASE_CONTEXT_TOKENS = 20_000
@@ -614,8 +615,44 @@ def price_sessions(sessions: list[dict[str, Any]]) -> None:
             _price_grok_build(session, billed)
             _use_reported_usage(session, billed)
         _cap_at_billed(grok_build, billed)
-    for session in sessions:
+    unpriced = _price_codex([s for s in sessions if s.get("agent") == "codex"])
+    for session in [s for s in sessions if s.get("agent") != "codex"] + unpriced:
         price_session(session)
+
+
+def _price_codex(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Price Codex sessions from their tokens, or from what the person's Codex account reports
+    where `codex-usage` is on. Returns the sessions that have no tokens to go by."""
+    turns_of = [(session, codex_turns(session.get("run"))) for session in sessions]
+    tokens: dict[str, int] = {}
+    estimated: dict[str, float] = {}
+    for turn in (t for _, turns in turns_of for t in turns):
+        thread = turn["session"]
+        tokens[thread] = tokens.get(thread, 0) + turn["tokens"]
+        estimated[thread] = estimated.get(thread, 0.0) + turn["usd"]
+    reported = reported_usd(tokens) if tokens else {}
+    unpriced = []
+    for session, turns in turns_of:
+        if not turns:
+            unpriced.append(session)
+            continue
+        for turn in turns:
+            thread = turn["session"]
+            if thread in reported and estimated[thread]:
+                turn["usd"] *= reported[thread] / estimated[thread]
+        _apply_turns(session, turns, False)
+        costs = [r["cost"] for r in session["requests"]]
+        for cost in (session["cost"], *costs):
+            cost["counted"] = True
+        if all(turn["session"] in reported for turn in turns):
+            for cost in costs:
+                cost["note"] = "estimated share of what your Codex account reports"
+            rest = session["cost"].get("note")
+            note = "as reported by your Codex account"
+            session["cost"] |= {"exact": True, "note": f"{note}; {rest}" if rest else note}
+            if len(session["models"]) == 1:
+                session["models"] = by_model([(t["model"], t["usd"]) for t in turns], True)
+    return unpriced
 
 
 def by_model(pairs: list[tuple[str, float]], exact: bool) -> list[dict[str, Any]]:
@@ -854,6 +891,7 @@ def codex_turns(session_id: str | None, base: Path | None = None) -> list[dict[s
                 )
                 / 1_000_000,
                 "context": sent,
+                "tokens": sent + usage["output"],
                 "model": model,
                 "effort": response["effort"],
                 "session": response["thread"],
@@ -927,13 +965,6 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
         cc_turns, totals = claude_turns(session.get("run"))
         if cc_turns or totals:
             _apply_turns(session, cc_turns, False, totals)
-            return
-    if session.get("agent") == "codex":
-        codex = codex_turns(session.get("run"))
-        if codex:
-            _apply_turns(session, codex, False)
-            for cost in (session["cost"], *(r["cost"] for r in requests)):
-                cost["counted"] = True
             return
     total, priced = 0.0, False
     spent: list[tuple[str, float]] = []

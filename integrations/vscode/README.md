@@ -7,8 +7,8 @@ know which files it read, which commands it ran, or why this session cost three 
 yesterday's on a similar prompt. Switch models and the gap gets worse: was the expensive model
 doing better work, or just more work (extra reads, bigger dumps into context, more tool calls)?
 
-TreeRing answers that by recording **every tool call** from **Claude Code**, **Grok Build**, and
-**opencode** on your machine. This extension is the viewer: **Graph**, **Insights**, **Files**,
+TreeRing answers that by recording **every tool call** from **Claude Code**, **Codex**,
+**Grok Build**, and **opencode** on your machine. This extension is the viewer: **Graph**, **Insights**, **Files**,
 **Flagged**, and **Live** update as the agent works—what was read, edited, and run; what looked
 risky; what looked wasteful; and what it cost per request and per model.
 
@@ -78,7 +78,8 @@ A suggestion shows up when the editor starts and each time the agent finishes. A
 ## How it works
 
 - **Hooks, not a proxy.** TreeRing attaches to agent hooks. Nothing is intercepted on the
-  network; traffic does not leave your machine for auditing.
+  network; traffic does not leave your machine for auditing. The one request TreeRing makes is for
+  Codex costs: it asks your own Codex account, and `treering codex-usage --off` stops it.
 - **Tamper-evident log.** Entries are hash-chained; optional seals and anchors.
   `treering verify` detects edits or truncation. **You** run sealing—not the agent.
 - **No LLM in the decision.** Risky actions (e.g. `.env`, credentials, `curl | bash`,
@@ -91,6 +92,9 @@ A suggestion shows up when the editor starts and each time the agent finishes. A
 uv tool install treering     # or: pipx install treering
 treering init                # attaches to the agents it finds; logs only, blocks nothing
 ```
+
+In **Codex**, trust the new hooks once, or they do not run: type `/hooks`, or open **Settings >
+Hooks** in the desktop app.
 
 The extension is the sidebar; the `treering` CLI does the recording. Work with your agent in the
 terminal, then open the **TreeRing** icon in the activity bar.
@@ -123,7 +127,8 @@ Keep the passphrase: it cannot be recovered, and without it the seals cannot be 
 ## Limits
 
 Early prototype; macOS, Linux and Windows. An audit tool, not a sandbox—it runs as your user. Cost is
-exact for opencode and estimated for Claude Code / Grok Build. VS Code's built-in chat does not
-expose tool-call hooks; use Claude Code, Grok Build, or opencode in the integrated terminal.
+exact for opencode, the session total your account or agent reports for Codex and Claude Code where
+there is one, and estimated otherwise (`~`). VS Code's built-in chat does not
+expose tool-call hooks; use Claude Code, Codex, Grok Build, or opencode in the integrated terminal.
 
 [Docs](https://jiwoomap.github.io/treering/) · [Source](https://github.com/jiwoomap/treering) (Apache-2.0)

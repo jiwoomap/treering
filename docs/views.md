@@ -152,7 +152,7 @@ treering sidebar            # installs into VS Code and Grok Build, whichever it
 treering sidebar --remove   # takes it out again
 ```
 
-It needs VS Code's `code` shell command (Command Palette: "Shell Command: Install 'code' command in PATH"; on macOS the app in `/Applications` is found without it). VS Code's own chat does not expose tool-call hooks, so it is not recorded: run Claude Code or opencode in the integrated terminal and the sidebar shows what they do.
+It needs VS Code's `code` shell command (Command Palette: "Shell Command: Install 'code' command in PATH"; on macOS the app in `/Applications` is found without it). VS Code's own chat does not expose tool-call hooks, so it is not recorded: run Claude Code, Codex or opencode in the integrated terminal and the sidebar shows what they do.
 
 Or install it from a marketplace like any other extension (search "TreeRing", or `code --install-extension jiwoomap.treering`). Marketplace installs update themselves.
 

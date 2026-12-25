@@ -1,13 +1,13 @@
 [project]
 name = "treering"
-version = "0.4.0"
+version = "0.5.0"
 description = "Least-knowledge security layer for LLM agents: prompt-injection isolation, provenance tags, human-in-the-loop approval, tamper-evident audit log."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 authors = [{ name = "jiwoomap", email = "jiwoomap@gmail.com" }]
 keywords = [
-    "ai-security", "llm-security", "agent-security", "ai-agents", "llm-agents",
+    "ai-security", "claude-code", "codex", "llm-security", "agent-security", "ai-agents", "llm-agents",
     "prompt-injection", "information-flow-control", "capability-based-security",
     "least-privilege", "provenance", "audit-log", "tamper-evident", "hash-chain",
     "human-in-the-loop", "ai-safety", "ai-governance", "mcp", "guardrails",

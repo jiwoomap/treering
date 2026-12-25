@@ -1,8 +1,8 @@
 {
   "name": "treering",
   "displayName": "TreeRing: AI Agent Cost Monitor",
-  "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Grok Build and opencode, as a live graph in the sidebar, with suggested fixes for the skills that waste the most. Flags risky actions; tamper-evident log on your machine.",
-  "version": "0.4.0",
+  "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Codex, Grok Build and opencode, as a live graph in the sidebar, with suggested fixes for the skills that waste the most. Flags risky actions; tamper-evident log on your machine.",
+  "version": "0.5.0",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -12,7 +12,7 @@
   "repository": { "type": "git", "url": "https://github.com/jiwoomap/treering" },
   "engines": { "vscode": "^1.85.0" },
   "categories": ["AI", "Visualization", "Other"],
-  "keywords": ["ai agent", "coding agent", "agent monitor", "agent log", "agent observability", "claude code", "claude", "grok build", "grok", "cursor", "opencode", "llm", "token usage", "llm cost", "cost tracking", "tool calls", "audit log", "audit", "security", "prompt injection", "mcp", "debugging", "reverse engineering", "observability"],
+  "keywords": ["ai agent", "coding agent", "agent monitor", "agent log", "agent observability", "claude code", "claude", "codex", "openai codex", "grok build", "grok", "cursor", "opencode", "llm", "token usage", "llm cost", "cost tracking", "tool calls", "audit log", "audit", "security", "prompt injection", "mcp", "debugging", "reverse engineering", "observability"],
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
   "contributes": {

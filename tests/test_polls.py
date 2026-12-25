@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -154,7 +155,10 @@ def test_poll_script_waits_and_prints_only_the_end(tmp_path):
         text=True,
     )
     assert done.returncode == 0
-    assert done.stdout.splitlines() == ["run 3", "[poll.sh] done after 3 runs, 0s; exit 0"]
+    # The seconds are wall time, so a slow machine or a clock tick makes them more than 0.
+    result, end = done.stdout.splitlines()
+    assert result == "run 3"
+    assert re.fullmatch(r"\[poll\.sh\] done after 3 runs, \d+s; exit 0", end)
 
     flag.unlink()
     ok = f"{step}; [ $n -ge 2 ]"

@@ -22,7 +22,7 @@ treering report            # after a few sessions
 
 Works on macOS, Linux and Windows. On Windows, attach with `treering init` (the hook line it writes runs in PowerShell and Git Bash alike); the marketplace plugins run a shell script (`treering-hook.sh`), which needs Git Bash on the PATH.
 
-Restart your agent (in Grok Build: **Developer: Reload Window**; in Codex: type `/hooks` and trust the TreeRing hooks, which do not run until you do), use it as usual, then run `treering report`, `treering graph` or `treering ui`. Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
+Restart your agent (in Grok Build: **Developer: Reload Window**; in Codex: type `/hooks`, or open Settings > Hooks in the app, and trust the TreeRing hooks, which do not run until you do), use it as usual, then run `treering report`, `treering graph` or `treering ui`. Options for each agent: [Get started](https://jiwoomap.github.io/treering/start/).
 
 **Editor sidebar**: one click, no setup. It reads the log through the CLI above.
 

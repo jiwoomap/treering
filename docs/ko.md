@@ -27,7 +27,7 @@ treering init          # 설치된 에이전트(Claude Code, Codex, Grok Build, 
 ```
 
 - **Claude Code**: `~/.claude/settings.json`에 훅 등록 (또는 `/plugin marketplace add jiwoomap/treering` → `/plugin install treering@jiwoomap-treering`). 재시작 필요.
-- **Codex**: `~/.codex/hooks.json`에 훅 등록. Codex는 새 훅을 신뢰하기 전까지 실행하지 않으므로, Codex에서 `/hooks`를 입력해 TreeRing 훅을 신뢰해야 합니다.
+- **Codex**: `~/.codex/hooks.json`에 훅 등록. Codex는 새 훅을 신뢰하기 전까지 실행하지 않으므로, Codex에서 `/hooks`를 입력해(데스크톱 앱은 **Settings > Hooks**) TreeRing 훅을 신뢰해야 합니다.
 - **Grok Build**: `~/.cursor/hooks.json` 등록 + 활동 막대 사이드바 확장 자동 설치. **Developer: Reload Window** 실행.
 - **opencode**: `~/.config/opencode/plugins/treering.ts` 설치. 재시작 필요.
 

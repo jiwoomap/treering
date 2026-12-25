@@ -33,7 +33,7 @@ treering init
 
     Hooks are written to `~/.codex/hooks.json` (or `$CODEX_HOME`). Codex does not run a new hook until you trust it, and `codex exec` skips an untrusted one without saying so:
 
-    1. Open Codex and type `/hooks`.
+    1. Open Codex and type `/hooks`, or open **Settings > Hooks** in the desktop app.
     2. Trust the TreeRing hooks. Codex asks again whenever their command changes, such as after `treering init --enforce`.
 
 === "Grok Build"

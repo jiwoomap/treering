@@ -67,7 +67,7 @@ The hook is deterministic and never consults a model (principle 4). It also neve
 }
 ```
 
-Then type `/hooks` in Codex and trust them; until then they do not run. What differs from Claude Code:
+Then type `/hooks` in Codex (**Settings > Hooks** in the desktop app) and trust them; until then they do not run. What differs from Claude Code:
 
 - **`ask` blocks.** Codex does not support `ask` from a hook: it runs the call anyway. So under `--enforce` a rule that wants a human denies the call.
 - **Results come from the transcript.** The hook input has no exit code, so TreeRing looks it up in the session's file under `~/.codex/sessions`. When it is not there, the ring leaves the result out.

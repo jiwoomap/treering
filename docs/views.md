@@ -217,7 +217,7 @@ Each request and session carries a dollar figure, shown at the end of its line i
 
 Hover over a cost chip for details. In JSON, `cost.unassigned_usd` is the portion of the session total that cannot be attributed to a recorded request.
 
-Estimates under $0.05 are not shown.
+Estimates under $0.05 are not shown, except for Codex, whose token counts are exact and only the price is looked up.
 
 The figure is what the usage would cost through an API. On a flat-rate plan it is not what you pay.
 

@@ -882,6 +882,8 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
         codex = codex_turns(session.get("run"))
         if codex:
             _apply_turns(session, codex, False)
+            for cost in (session["cost"], *(r["cost"] for r in requests)):
+                cost["counted"] = True
             return
     total, priced = 0.0, False
     spent: list[tuple[str, float]] = []
@@ -928,7 +930,9 @@ def money(cost: dict[str, Any] | None) -> str:
     if not cost:
         return ""
     usd = cost["usd"]
-    if not cost["exact"] and usd < MIN_ESTIMATE_SHOWN:
+    # Priced from the agent's own token counts, a small amount is not a guess.
+    counted = cost.get("counted") and usd > 0
+    if not cost["exact"] and not counted and usd < MIN_ESTIMATE_SHOWN:
         return ""
     if usd < 0.005:
         return "<$0.01"

@@ -186,6 +186,17 @@ def test_turns_cover_subagents_and_do_not_charge_cached_tokens_twice(tmp_path):
     assert turns[0]["usd"] == pytest.approx((600 * 3 + 400 * 0.3 + 50 * 15) / 1e6)
 
 
+def test_small_codex_costs_are_shown(tmp_path, monkeypatch):
+    monkeypatch.setenv("TREERING_CODEX_DIR", str(tmp_path / "codex"))
+    log = tmp_path / "rings.jsonl"
+    run_hook(event("UserPromptSubmit", prompt="hi"), log, module="codex")
+    later = "2099-01-01T00:00:00.000Z"
+    rollout(tmp_path / "codex", RUN, record(RUN, usage(10_000, 0, 0), later))
+    session = summarize(RingLog(log).rings(), days=0)[0]
+    assert session["requests"][0]["cost_text"] == "~$0.03"
+    assert session["cost_text"] == "~$0.03"
+
+
 def test_older_rollouts_are_counted_from_token_count_once(tmp_path):
     first, second = usage(100, 0, 5), usage(300, 100, 10)
     rollout(

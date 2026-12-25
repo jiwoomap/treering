@@ -36,7 +36,7 @@ uvx treering log rings.jsonl
 uvx treering verify rings.jsonl --key <root key printed above>
 ```
 
-Already using **Claude Code** or **opencode**? [Attach the hook](hook.md) and every tool call becomes a sealed ring.
+Already using **Claude Code**, **Codex** or **opencode**? [Attach the hook](hook.md) and every tool call becomes a sealed ring.
 
 ## How it works in one picture
 

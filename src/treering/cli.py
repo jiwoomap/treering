@@ -143,10 +143,12 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--disable", action="append", default=[], help="rule id to switch off")
     h.add_argument("--observe", action="store_true", help="log what rules would do; block nothing")
 
-    i = sub.add_parser("init", help="attach the hook to Claude Code, Grok Build and opencode")
+    i = sub.add_parser(
+        "init", help="attach the hook to Claude Code, Codex, Grok Build and opencode"
+    )
     i.add_argument(
         "--agent",
-        choices=["auto", "claude", "opencode", "grok-build", "cursor", "all"],
+        choices=["auto", "claude", "codex", "opencode", "grok-build", "cursor", "all"],
         default="auto",
         help="which agent to attach to (default: every one found on this machine)",
     )
@@ -678,13 +680,16 @@ def _init(args: argparse.Namespace) -> int:
         statusline=not args.no_statusline,
         os_notify=args.os_notify,
     )
-    agents = {"auto": init.detect_agents(home), "all": ["claude", "opencode", "grok-build"]}.get(
-        args.agent, [args.agent]
-    )
+    agents = {
+        "auto": init.detect_agents(home),
+        "all": ["claude", "codex", "opencode", "grok-build"],
+    }.get(args.agent, [args.agent])
     try:
         select_rules(args.disable)
         if not agents:
-            raise init.InitError("found no Claude Code, opencode or Grok Build; pass --agent")
+            raise init.InitError(
+                "found no Claude Code, Codex, opencode or Grok Build; pass --agent"
+            )
         lines = init.run(plan, agents, remove=args.remove)
     except (init.InitError, ValueError) as e:
         print(f"treering init: {e}", file=sys.stderr)

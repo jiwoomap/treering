@@ -13,9 +13,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from treering.codex import exit_code
 from treering.context import detect_item_from_call, detect_items_from_prompt, snapshot_context
 from treering.cost import cursor_effort, cursor_lineage, effort_from_model, opencode_lineage
-from treering.policy import Rule, evaluate
+from treering.policy import Rule, evaluate, patch_paths
 from treering.ringlog import RUN_ID, RingLog
 
 DEFAULT_LOG = Path(os.environ.get("TREERING_LOG", Path.home() / ".treering" / "rings.jsonl"))
@@ -224,6 +225,20 @@ def summarize(tool_input: Any) -> str:
     )[:SUMMARY_LIMIT]
 
 
+PATCH_JOIN = ", "
+
+
+def summarize_patch(paths: list[str]) -> str:
+    """The files a patch touches, whole paths only: `a.py, b.py, +3 more`."""
+    shown = list(paths)
+    while True:
+        rest = len(paths) - len(shown)
+        text = PATCH_JOIN.join([*shown, *([f"+{rest} more"] if rest else [])])
+        if len(text) <= SUMMARY_LIMIT or len(shown) <= 1:
+            return text[:SUMMARY_LIMIT]
+        shown.pop()
+
+
 def _lock_on_windows(lock: Any) -> bool:
     try:
         import msvcrt
@@ -296,6 +311,14 @@ def _cursor_permission(decision: str, reason: str) -> str:
     if decision == "ask":
         reason = f"{reason} (needs a human; run it yourself)"
     return json.dumps({"permission": "deny", "user_message": reason, "agent_message": reason})
+
+
+def _codex_permission(decision: str, reason: str) -> str:
+    """Codex does not support `ask` from a hook: it reports the hook as failed and runs the
+    call anyway, so a rule that wants a human has to deny."""
+    if decision == "ask":
+        reason = f"{reason} (needs a human; run it yourself)"
+    return _permission("deny", reason)
 
 
 def _child_conversation(event: dict[str, Any]) -> str | None:
@@ -432,6 +455,22 @@ def _model_effort(event: dict[str, Any], conversation_id: str) -> str:
     return ""
 
 
+_CODEX_EXIT = re.compile(r"Exit code: (-?\d+)\n")
+
+
+def _codex_succeeded(event: dict[str, Any]) -> bool | None:
+    """Codex hands the hook the output alone. A patch's output starts with its exit code; a
+    command's is only in the session transcript."""
+    response = event.get("tool_response")
+    if event.get("tool_name") == "apply_patch" and isinstance(response, str):
+        found = _CODEX_EXIT.match(response)
+        return int(found.group(1)) == 0 if found else None
+    if event.get("tool_name") == "Bash":
+        code = exit_code(event.get("transcript_path"), event.get("tool_use_id"))
+        return None if code is None else code == 0
+    return _succeeded(response)
+
+
 def _succeeded(response: Any) -> bool | None:
     if isinstance(response, str):
         try:
@@ -497,6 +536,8 @@ def run_hook(
     tool = str(event.get("tool_name", "?"))
     tool_input = event.get("tool_input", {})
     summary = summarize(tool_input)
+    if tool.lower() == "apply_patch" and (patched := patch_paths(tool_input)):
+        summary = summarize_patch(patched)
     payload: dict[str, Any] = {
         RUN_ID: event.get("session_id"),
         "module": str(event.get("agent", module)),
@@ -577,7 +618,12 @@ def run_hook(
         else:
             payload["decision"] = decision
             if reason:
-                stdout = (_cursor_permission if cursor else _permission)(decision, reason)
+                permission = _permission
+                if cursor:
+                    permission = _cursor_permission
+                elif payload["module"] == "codex":
+                    permission = _codex_permission
+                stdout = permission(decision, reason)
     elif name == "PostToolUse":
         response = event.get("tool_response")
         payload |= {
@@ -589,7 +635,8 @@ def run_hook(
             measured = read_size(tool_input, event.get("cwd"))
             if measured > payload["output_bytes"]:
                 payload |= {"output_bytes": measured, "output_measured": True}
-        ok = _succeeded(response)
+        codex = payload["module"] == "codex"
+        ok = _codex_succeeded(event) if codex else _succeeded(response)
         if ok is not None:
             payload["ok"] = ok
     elif name == "PostToolUseFailure":

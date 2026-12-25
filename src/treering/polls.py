@@ -249,10 +249,12 @@ def find_streaks(rings: list[Ring]) -> list[dict[str, Any]]:
 
 def _turn_costs(run: str | None, agent: str) -> list[dict[str, Any]]:
     """The session's model turns with what each cost, when the agent records them."""
-    from treering.cost import claude_turns, opencode_turns
+    from treering.cost import claude_turns, codex_turns, opencode_turns
 
     if agent == "claude-code":
         return [t for t in claude_turns(run)[0] if t.get("session") in (None, run)]
+    if agent == "codex":
+        return [t for t in codex_turns(run) if t.get("session") in (None, run)]
     if agent == "opencode":
         return [t for t in opencode_turns(run) if t.get("session") in (None, run)]
     return []

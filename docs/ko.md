@@ -1,11 +1,11 @@
 ---
 title: TreeRing (나이테) — 코딩 에이전트 감사 로그·시각화 및 최소 지식 보안 레이어
-description: Claude Code, Grok Build, opencode의 모든 도구 호출·요청·서브에이전트·모델·비용을 변조 방지 해시 체인 로그에 기록하고 그래프·사이드바·터미널 대시보드로 읽어주는 오픈소스 도구.
+description: Claude Code, Codex, Grok Build, opencode의 모든 도구 호출·요청·서브에이전트·모델·비용을 변조 방지 해시 체인 로그에 기록하고 그래프·사이드바·터미널 대시보드로 읽어주는 오픈소스 도구.
 ---
 
 # TreeRing (나이테)
 
-**TreeRing**은 **Claude Code**, **Grok Build**, **opencode**가 실제로 무엇을 읽고, 고치고, 실행하고, 낭비했는지 변조 방지 해시 체인 로그(`~/.treering/rings.jsonl`)에 기록하고 다시 읽어주는 오픈소스(Apache-2.0) 도구입니다.
+**TreeRing**은 **Claude Code**, **Codex**, **Grok Build**, **opencode**가 실제로 무엇을 읽고, 고치고, 실행하고, 낭비했는지 변조 방지 해시 체인 로그(`~/.treering/rings.jsonl`)에 기록하고 다시 읽어주는 오픈소스(Apache-2.0) 도구입니다.
 
 프롬프트 인젝션을 *탐지*가 아니라 *격리*로 막는 최소 지식 런타임에서 출발했으며, 오늘 바로 코딩 에이전트에 붙여 쓸 수 있는 훅·감사 로그·그래프·터미널 대시보드·사이드바를 제공합니다.
 
@@ -23,10 +23,11 @@ macOS, Linux, Windows에서 동작합니다. Windows에서는 `treering init`으
 
 ```sh
 uv tool install treering
-treering init          # 설치된 에이전트(Claude Code, Grok Build, opencode)에 자동 연결 (기본은 기록 전용)
+treering init          # 설치된 에이전트(Claude Code, Codex, Grok Build, opencode)에 자동 연결 (기본은 기록 전용)
 ```
 
 - **Claude Code**: `~/.claude/settings.json`에 훅 등록 (또는 `/plugin marketplace add jiwoomap/treering` → `/plugin install treering@jiwoomap-treering`). 재시작 필요.
+- **Codex**: `~/.codex/hooks.json`에 훅 등록. Codex는 새 훅을 신뢰하기 전까지 실행하지 않으므로, Codex에서 `/hooks`를 입력해 TreeRing 훅을 신뢰해야 합니다.
 - **Grok Build**: `~/.cursor/hooks.json` 등록 + 활동 막대 사이드바 확장 자동 설치. **Developer: Reload Window** 실행.
 - **opencode**: `~/.config/opencode/plugins/treering.ts` 설치. 재시작 필요.
 

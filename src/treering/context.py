@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,7 @@ MCP_USER_FILES = {
     "claude-code": (".claude.json",),
     "opencode": (".config/opencode/opencode.json",),
 }
+CODEX_SKILL_GLOB = "skills/*/SKILL.md"
 HARNESS_BASENAMES = frozenset({"CLAUDE.md", "AGENTS.md", ".cursorrules", "copilot-instructions.md"})
 RULE_SUFFIXES = (".mdc",)
 RULE_BASENAMES = frozenset({"RULE.md"})
@@ -141,6 +144,43 @@ def _add_file_item(
     items.append(entry)
 
 
+def _codex_mcp_item(path: Path, scope: str) -> dict[str, Any] | None:
+    try:
+        config = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    servers = config.get("mcp_servers")
+    if not isinstance(servers, dict) or not servers:
+        return None
+    names = sorted(map(str, servers))
+    return {
+        "kind": "mcp",
+        "name": f"mcp ({len(names)})",
+        "path": str(path.resolve()),
+        "sha": _text_sha(",".join(names)),
+        "scope": scope,
+        "servers": names[:12],
+    }
+
+
+def _add_codex_items(
+    items: list[dict[str, Any]], seen: set[str], root: Path | None, home: Path, use_env: bool
+) -> None:
+    """What only Codex loads: its own AGENTS.md, skills and the MCP servers in config.toml."""
+    moved = os.environ.get("CODEX_HOME") if use_env else None
+    base = Path(moved) if moved else home / ".codex"
+    _add_file_item(
+        items, seen, kind="harness", name="~/.codex/AGENTS.md", path=base / "AGENTS.md",
+        scope="user", always=True,
+    )  # fmt: skip
+    for path in sorted(base.glob(CODEX_SKILL_GLOB)):
+        _add_file_item(items, seen, kind="skill", name=path.parent.name, path=path, scope="user")
+    configs = [(base / "config.toml", "user")]
+    if root and root != home:
+        configs.insert(0, (root / ".codex" / "config.toml", "project"))
+    items.extend(item for path, scope in configs if (item := _codex_mcp_item(path, scope)))
+
+
 def snapshot_context(
     cwd: str | None,
     home: str | None = None,
@@ -228,6 +268,9 @@ def snapshot_context(
                         "servers": servers[:12],
                     }
                 )
+
+    if agent == "codex":
+        _add_codex_items(items, seen, root, home_dir, home is None)
 
     canonical = json.dumps(items, sort_keys=True, separators=(",", ":"))
     return {

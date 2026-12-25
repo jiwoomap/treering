@@ -14,6 +14,8 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from treering.codex import codex_responses
+
 BYTES_PER_TOKEN = 4
 BASE_CONTEXT_TOKENS = 20_000
 ASSUMED_PRICE_PER_MTOK = {"input": 3.0, "output": 15.0, "cache_read": 0.30}
@@ -785,6 +787,32 @@ def claude_turns(
     return turns, totals
 
 
+def codex_turns(session_id: str | None, base: Path | None = None) -> list[dict[str, Any]]:
+    """Each model response of a Codex session and its subagents, priced from its tokens."""
+    turns = []
+    for response in codex_responses(session_id, base):
+        usage, model = response["usage"], short_model(response["model"])
+        price = table_price(model) or ASSUMED_PRICE_PER_MTOK
+        sent, cached = usage["input"], usage["cached"]  # `input` counts the cached ones too
+        turns.append(
+            {
+                "ms": _ms(response["ts"]),
+                "usd": (
+                    max(sent - cached, 0) * price["input"]
+                    + cached * price["cache_read"]
+                    + usage["output"] * price["output"]
+                )
+                / 1_000_000,
+                "context": sent,
+                "model": model,
+                "effort": response["effort"],
+                "session": response["thread"],
+            }
+        )
+    turns.sort(key=lambda t: t["ms"])
+    return turns
+
+
 def _apply_turns(
     session: dict[str, Any],
     turns: list[dict[str, Any]],
@@ -849,6 +877,11 @@ def price_session(session: dict[str, Any], db: Path | None = None) -> None:
         cc_turns, totals = claude_turns(session.get("run"))
         if cc_turns or totals:
             _apply_turns(session, cc_turns, False, totals)
+            return
+    if session.get("agent") == "codex":
+        codex = codex_turns(session.get("run"))
+        if codex:
+            _apply_turns(session, codex, False)
             return
     total, priced = 0.0, False
     spent: list[tuple[str, float]] = []

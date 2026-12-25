@@ -212,6 +212,7 @@ Each request and session carries a dollar figure, shown at the end of its line i
 
 - **opencode**: TreeRing reads the cost per message from opencode. Spending before the first recorded request stays in the session total and is shown separately, not charged to that request.
 - **Grok Build**: `~` marks an estimate. TreeRing uses the main agent's `stop` token counts and that day's average billed rate for the model. Without reported tokens it estimates from context and call sizes. If that day's rate is missing, it uses the local opencode price list (models.dev) or an assumed rate, never another day's rate. The visible sidebar rechecks local usage data every minute even if the ring log hasn't changed.
+- **Codex**: estimated, marked `~`, from the token counts of each model response in `~/.codex/sessions`, subagents included, at the local opencode price list (models.dev) or an assumed rate. A ChatGPT plan is not billed per token, so read it as what the same work would cost through the API.
 - **Claude Code**: TreeRing reads the latest complete `cost-state` from the local transcript. The session total includes background models. Request amounts are estimated shares based on token usage, marked `~`. Without a current total, the session is also estimated from tokens or, if unavailable, call sizes.
 
 Hover over a cost chip for details. In JSON, `cost.unassigned_usd` is the portion of the session total that cannot be attributed to a recorded request.

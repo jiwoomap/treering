@@ -494,7 +494,9 @@ def run(plan: Plan, agents: list[str], remove: bool = False) -> list[str]:
             lines.append(
                 "          Codex runs a new hook only after you trust it: open Codex, type"
             )
-            lines.append("          `/hooks` (in the app: Settings > Hooks) and trust the treering ones")
+            lines.append(
+                "          `/hooks` (in the app: Settings > Hooks) and trust the treering ones"
+            )
         if agent in ("cursor", "grok-build") and plan.sidebar:
             lines.append(install_sidebar())
     lines.append(f"log       {plan.log_path}")

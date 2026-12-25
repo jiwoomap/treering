@@ -6,6 +6,8 @@ Reverse-engineer what your coding agent did. This plugin adds `preToolUse`,
 tamper-evident log at `~/.treering/rings.jsonl`. Nothing is blocked by default —
 it only records.
 
+`treering init` adds Claude Code, Codex and opencode to the same log.
+
 Read the record back with the [`treering`](https://github.com/jiwoomap/treering) CLI:
 
 ```sh

@@ -61,7 +61,7 @@ TreeRing is an audit tool, not a sandbox. It makes tampering, false reports and 
 
     Per request: repeated reads and commands, failure loops, large outputs, a context re-read on every turn, with a dollar figure beside it.
 
-    *Stops at:* the figure is exact only for opencode; elsewhere it is an estimate. It reports the leak, it does not stop the spending.
+    *Stops at:* the figure is exact for opencode, and for Codex and Claude Code sessions whose total they report; elsewhere it is an estimate. It reports the leak, it does not stop the spending.
 
 </div>
 

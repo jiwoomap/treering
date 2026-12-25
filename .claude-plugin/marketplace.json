@@ -8,7 +8,7 @@
     {
       "name": "treering",
       "source": "./",
-      "description": "Record every tool call in a tamper-evident log and read back what the agent did."
+      "description": "Record every tool call in a tamper-evident log and read back what the agent did. `treering init` adds Codex, Grok Build and opencode to the same log."
     }
   ]
 }

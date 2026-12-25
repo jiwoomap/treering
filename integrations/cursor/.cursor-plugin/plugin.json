@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing",
   "version": "0.5.0",
-  "description": "Reverse-engineer what your coding agent did: record every request, subagent, and tool call in a tamper-evident log and read it back with report, graph, and friction insights.",
+  "description": "Reverse-engineer what your coding agent did: record every request, subagent, and tool call in a tamper-evident log and read it back with report, graph, and friction insights. `treering init` adds Claude Code, Codex and opencode to the same log.",
   "author": {
     "name": "jiwoomap"
   },
@@ -13,7 +13,8 @@
     "audit",
     "security",
     "observability",
-    "hooks"
+    "hooks",
+    "codex"
   ],
   "logo": "assets/logo.svg"
 }

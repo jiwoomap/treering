@@ -7,7 +7,7 @@ license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 authors = [{ name = "jiwoomap", email = "jiwoomap@gmail.com" }]
 keywords = [
-    "ai-security", "llm-security", "agent-security", "ai-agents", "llm-agents",
+    "ai-security", "claude-code", "codex", "llm-security", "agent-security", "ai-agents", "llm-agents",
     "prompt-injection", "information-flow-control", "capability-based-security",
     "least-privilege", "provenance", "audit-log", "tamper-evident", "hash-chain",
     "human-in-the-loop", "ai-safety", "ai-governance", "mcp", "guardrails",

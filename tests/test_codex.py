@@ -92,6 +92,24 @@ def test_command_result_comes_from_the_transcript(tmp_path, code, ok):
     assert last(log)["ok"] is ok
 
 
+@pytest.mark.parametrize("sign", [{"turn_id": "t1"}, {"transcript_path": "/s/rollout-1.jsonl"}])
+def test_codex_running_a_claude_code_hook_is_still_codex(tmp_path, sign):
+    log = tmp_path / "rings.jsonl"
+    call = {k: v for k, v in tool("PreToolUse", "git push").items() if k != "turn_id"} | sign
+    result = run_hook(call, log, ask=["push"])
+    out = json.loads(result.stdout)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny"
+    run_hook(call, log, module="codex")  # both hooks attached: recorded once
+    assert [r.payload["module"] for r in RingLog(log).rings()] == ["codex"]
+
+
+def test_app_generated_prompt_is_not_the_persons(tmp_path):
+    log = tmp_path / "rings.jsonl"
+    text = "This is an app-generated request for a suggested next user message."
+    run_hook(event("UserPromptSubmit", prompt=text), log, module="codex")
+    assert last(log)["prompt_from"] == "notification"
+
+
 def test_unknown_result_stays_unknown(tmp_path):
     log = tmp_path / "rings.jsonl"
     run_hook(tool("PostToolUse", "make", tool_response=""), log, module="codex")

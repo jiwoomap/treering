@@ -196,6 +196,10 @@ def clean_prompt(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+# The Codex app asks the model for a suggested next message in a session of its own.
+CODEX_APP_PROMPT = "This is an app-generated request"
+
+
 def prompt_source(text: str) -> str:
     """Who a raw prompt came from: "person", "relay" (another agent's note) or
     "notification" (a harness event). Read it before `clean_prompt` takes the wrapper off."""
@@ -206,7 +210,7 @@ def prompt_source(text: str) -> str:
         return "person" if human and not _tag_values(body, "note") else "relay"
     if body.startswith(("<agent-message", "<cross-session-message")):
         return "relay"
-    if body.startswith("<task-notification"):
+    if body.startswith(("<task-notification", CODEX_APP_PROMPT)):
         return "notification"
     if body.startswith("<wake") and "<message" in body:
         trigger = re.search(r'<message\b[^>]*\btrigger="true"[^>]*>', body)
@@ -311,6 +315,13 @@ def _cursor_permission(decision: str, reason: str) -> str:
     if decision == "ask":
         reason = f"{reason} (needs a human; run it yourself)"
     return json.dumps({"permission": "deny", "user_message": reason, "agent_message": reason})
+
+
+def _is_codex(event: dict[str, Any]) -> bool:
+    """Codex can also run hooks written for Claude Code, such as an imported plugin's, which
+    do not say `--module codex`. Its events have a `turn_id`; Claude Code's do not."""
+    transcript = str(event.get("transcript_path") or "").replace("\\", "/")
+    return bool(event.get("turn_id")) or transcript.rsplit("/", 1)[-1].startswith("rollout-")
 
 
 def _codex_permission(decision: str, reason: str) -> str:
@@ -532,6 +543,8 @@ def run_hook(
     cursor = event.get("hook_event_name") in CURSOR_EVENTS
     if cursor:
         event = _from_cursor(event)
+    elif module == "claude-code" and _is_codex(event):
+        module = "codex"
     name = str(event.get("hook_event_name", ""))
     tool = str(event.get("tool_name", "?"))
     tool_input = event.get("tool_input", {})

@@ -2,7 +2,7 @@
 
 The extension is versioned together with the `treering` package.
 
-## Unreleased
+## 0.5.1
 
 - **A damaged log no longer stops the hook.** A last line cut short by an interrupted write is marked and skipped, and recording goes on; `treering verify` reports it. A sealed log also recovers when the hook was stopped between writing a ring and its key. With `--enforce`, a deny or ask now stands even when the log cannot be written.
 - **`--deny` and `--ask` see the whole command**, not only its first 200 characters.

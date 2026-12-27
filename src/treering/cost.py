@@ -810,14 +810,31 @@ def _allocate_claude_cost(turns: list[dict[str, Any]], totals: ClaudeTotals) -> 
 def claude_turns(
     session_id: str | None, base: Path | None = None
 ) -> tuple[list[dict[str, Any]], ClaudeTotals | None]:
-    """Separate estimated turn shares from the latest complete session totals."""
+    """Separate estimated turn shares from the latest complete session totals. Subagents have
+    transcripts of their own, in `<session>/subagents/agent-<id>.jsonl`."""
     path = _claude_transcript(session_id, base)
     if path is None:
         return [], None
+    by_id, cost_state = _transcript_turns(path, session_id, session_id)
+    for sub in sorted((path.with_suffix("") / "subagents").glob("*.jsonl")):
+        found, _ = _transcript_turns(sub, session_id, sub.stem.removeprefix("agent-"))
+        by_id = found | by_id  # a forked subagent's file may repeat its parent's responses
+
+    turns = sorted(by_id.values(), key=lambda t: t["ms"])
+    totals = _claude_totals(cost_state, turns)
+    if totals:
+        _allocate_claude_cost(turns, totals)
+    return turns, totals
+
+
+def _transcript_turns(
+    path: Path, session_id: str | None, owner: str | None
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """One transcript's model responses by message id, and the totals it ends with."""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return [], None
+        return {}, {}
 
     by_id: dict[str, dict[str, Any]] = {}
     cost_state: dict[str, Any] = {}
@@ -863,14 +880,9 @@ def claude_turns(
             "usd": est,
             "context": inp + read + write,
             "model": model,
-            "session": session_id,
+            "session": owner,
         }
-
-    turns = sorted(by_id.values(), key=lambda t: t["ms"])
-    totals = _claude_totals(cost_state, turns)
-    if totals:
-        _allocate_claude_cost(turns, totals)
-    return turns, totals
+    return by_id, cost_state
 
 
 def codex_turns(session_id: str | None, base: Path | None = None) -> list[dict[str, Any]]:

@@ -15,6 +15,8 @@ GENESIS = "0" * 64
 TS = "ts"
 RUN_ID = "run_id"
 KEY_SUFFIX = ".key"
+# Ends a line an interrupted write cut short. The log may be append-only, so the cut line stays.
+TORN_MARK = "<torn>"
 
 
 def _canonical(payload: dict[str, Any]) -> str:
@@ -149,17 +151,29 @@ class RingLog:
         self._rings: list[Ring] = []
         self._key = key
         self._key_path: Path | None = None
+        self._line_end = ""  # what the file's last line still needs before the next ring
+        self.torn = 0  # lines an interrupted write cut short; they never became rings
         if self._path:
             self._load()
             key_path = key_file_for(self._path)
             if key_path.exists():
                 seq, stored = _read_key_file(key_path)
+                if self._key_is_one_behind(seq, stored):
+                    seq, stored = seq + 1, _ratchet(stored)
                 if seq != len(self._rings):
                     raise ValueError(
                         f"{self._path} has {len(self._rings)} rings but {key_path} expects "
                         f"ring {seq}: log and key file are out of step"
                     )
                 self._key, self._key_path = stored, key_path
+
+    def _key_is_one_behind(self, seq: int, key: bytes) -> bool:
+        """The writer was stopped after it wrote a ring and before it moved the key on. The
+        ring's seal proves it: only the key still in the file could have made it."""
+        if len(self._rings) != seq + 1:
+            return False
+        last = self._rings[-1]
+        return last.seal is not None and hmac.compare_digest(last.seal, _seal(key, last.hash))
 
     def append(self, **payload: Any) -> Ring:
         payload.setdefault(TS, now_iso())
@@ -170,7 +184,8 @@ class RingLog:
         self._rings.append(ring)
         if self._path:
             with open(self._path, "a", encoding="utf-8") as f:
-                f.write(_canonical(asdict(ring)) + "\n")
+                f.write(self._line_end + _canonical(asdict(ring)) + "\n")
+            self._line_end = ""
         if self._key is not None:
             self._key = _ratchet(self._key)
             if self._key_path:
@@ -242,11 +257,20 @@ class RingLog:
         assert self._path is not None
         if not self._path.exists():
             return
-        with open(self._path, encoding="utf-8") as f:
+        with open(self._path, encoding="utf-8", errors="replace") as f:
             for n, line in enumerate(f, 1):
                 if not line.strip():
                     continue
+                if line.endswith(TORN_MARK + "\n"):
+                    self.torn += 1
+                    continue
+                whole = line.endswith("\n")
                 try:
                     self._rings.append(Ring(**json.loads(line)))
+                    self._line_end = "" if whole else "\n"
                 except (ValueError, TypeError) as e:
+                    if not whole:  # only the last line can lack its newline
+                        self.torn += 1
+                        self._line_end = TORN_MARK + "\n"
+                        continue
                     raise ValueError(f"{self._path}: line {n} is not a valid ring") from e

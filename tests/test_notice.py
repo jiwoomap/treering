@@ -135,7 +135,10 @@ def test_init_wraps_the_existing_statusline_and_remove_restores_it(tmp_path):
     assert any(line.startswith("notice") for line in lines)
     settings = json.loads(path.read_text())
     stop = [h["command"] for g in settings["hooks"]["Stop"] for h in g["hooks"]]
-    assert [shlex.split(c) for c in stop] == [[*FAKE, "notice", "--log", _log_arg(p)]]
+    assert [shlex.split(c) for c in stop] == [
+        [*FAKE, "hook", "--log", _log_arg(p)],
+        [*FAKE, "notice", "--log", _log_arg(p)],
+    ]
     line = settings["statusLine"]
     assert line["padding"] == 0
     assert "statusline" in line["command"] and "my status.sh" in line["command"]
@@ -145,7 +148,7 @@ def test_init_wraps_the_existing_statusline_and_remove_restores_it(tmp_path):
 
     init.run(p, ["claude"])  # again: no second notice, no wrapping of our own line
     settings = json.loads(path.read_text())
-    assert len(settings["hooks"]["Stop"]) == 1
+    assert len(settings["hooks"]["Stop"]) == 2
     assert settings["statusLine"]["command"].count("statusline") == 1
     assert "my status.sh" in settings["statusLine"]["command"]
 
@@ -176,17 +179,19 @@ def test_init_without_a_statusline_and_with_os_notify(tmp_path):
         "--log",
         _log_arg(p),
     ]
-    stop = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
+    stop = settings["hooks"]["Stop"][-1]["hooks"][0]["command"]
     assert shlex.split(stop)[-1] == "--os"
     init.run(p, ["claude"], remove=True)
     assert "statusLine" not in json.loads(p.claude_settings.read_text())
 
 
-def test_init_opt_outs_touch_nothing(tmp_path):
+def test_init_opt_outs_leave_only_the_log_hook(tmp_path):
     p = _plan(tmp_path, notice=False, statusline=False)
     init.run(p, ["claude"])
     settings = json.loads(p.claude_settings.read_text())
-    assert "Stop" not in settings["hooks"] and "statusLine" not in settings
+    stop = [h["command"] for g in settings["hooks"]["Stop"] for h in g["hooks"]]
+    assert len(stop) == 1 and "notice" not in shlex.split(stop[0])
+    assert "statusLine" not in settings
 
 
 def test_real_cli_statusline_is_fast_enough(log):

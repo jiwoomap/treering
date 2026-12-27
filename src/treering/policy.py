@@ -12,6 +12,7 @@ import posixpath
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from itertools import takewhile
 from typing import Any
 
 SHELL_TOOLS = frozenset({"bash", "powershell", "monitor", "shell"})
@@ -43,8 +44,12 @@ TMP_ROOTS = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
 
 _TOKEN_SPLIT = re.compile(r"[\s=<>|;&()'\"`]+")
 _RM_ROOT = re.compile(
-    r"\brm\s+(?:-{1,2}[\w-]*\s+)*[\"']?(?:/|~|\$HOME|\$\{HOME\})/?\*?[\"']?(?=\s|$|[;&|])"
+    r"\brm\s+(?:-{1,2}[\w-]*\s+)*[\"']?(?:/|~|\$HOME|\$\{HOME\})[\"']?/?\*?[\"']?"
+    r"(?=\s|$|[;&|])"
 )
+_ROOT_OR_HOME = re.compile(r"[\"']?(?:/|~|\$HOME|\$\{HOME\})[\"']?/?\*?[\"']?")
+_RECURSIVE = re.compile(r"-[a-zA-Z]*[rR][a-zA-Z]*|--recursive")
+_COMMAND_END = re.compile(r"[;&|\n]")
 _DISK_WIPE = re.compile(
     r"\bmkfs(?:\.\w+)?\b"
     r"|\bdd\b[^|;&]*\bof=/dev/(?!null\b|zero\b|stdout\b|stderr\b)"
@@ -180,6 +185,19 @@ def _is_home_secret(path: str, home: str) -> bool:
     return any(_under(path, _fold(posixpath.join(home, rel), windows)) for rel in HOME_SECRETS)
 
 
+def _rm_among_paths(command: str) -> bool:
+    """A recursive rm that names / or home after other paths: `rm -rf build /`."""
+    for part in _COMMAND_END.split(command):
+        words = part.split()
+        start = next((i for i, w in enumerate(words) if posixpath.basename(w) == "rm"), None)
+        if start is None:
+            continue
+        args = list(takewhile(lambda w: not w.startswith("#"), words[start + 1 :]))
+        if any(map(_RECURSIVE.fullmatch, args)) and any(map(_ROOT_OR_HOME.fullmatch, args)):
+            return True
+    return False
+
+
 def _outside_workspace(call: Call) -> bool:
     if not call.cwd:
         return False
@@ -214,7 +232,11 @@ DEFAULT_RULES: tuple[Rule, ...] = (
         "recursive delete of / or the home directory",
         lambda c: (
             c.kind == "shell"
-            and bool(_RM_ROOT.search(c.command) or _RM_ROOT_WINDOWS.search(c.command))
+            and bool(
+                _RM_ROOT.search(c.command)
+                or _rm_among_paths(c.command)
+                or _RM_ROOT_WINDOWS.search(c.command)
+            )
         ),
     ),
     Rule(

@@ -69,6 +69,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/treering-hook.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

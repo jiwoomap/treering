@@ -20,7 +20,7 @@ from treering.sidebar import find_cursor_cli, install_sidebar, remove_sidebar
 INSTALL_HINT = "uv tool install treering"
 EPHEMERAL_MARKERS = ("/archive-v", "/builds-v", "/.cache/uv/", "/uv/cache/")
 TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
-HOOK_EVENTS = (*TOOL_EVENTS, "UserPromptSubmit", "SubagentStart", "SubagentStop")
+HOOK_EVENTS = (*TOOL_EVENTS, "UserPromptSubmit", "SubagentStart", "SubagentStop", "Stop")
 # Codex reads the same three-level shape as Claude Code but has no PostToolUseFailure: a
 # failed command arrives as a PostToolUse.
 CODEX_HOOK_EVENTS = (
@@ -183,10 +183,11 @@ def _read_settings(path: Path) -> dict[str, Any]:
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     backup = path.with_name(path.name + ".treering-bak")
     if path.exists() and not backup.exists():
         shutil.copy2(path, backup)
+    path = path.resolve()  # a settings file linked from a dotfiles folder stays a link
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)

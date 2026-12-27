@@ -7,6 +7,7 @@ import posixpath
 import re
 import shlex
 from collections import Counter, defaultdict, deque
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -106,26 +107,14 @@ def with_stored_requests(rings: list[Ring]) -> list[Ring]:
                         raw = matched
                 new_summary = clean_prompt(raw)[:STORED_PROMPT_LIMIT]
                 if new_summary != summary:
-                    ring = Ring(
-                        ring.seq,
-                        ring.hash,
-                        ring.prev_hash,
-                        ring.payload | {"summary": new_summary},
-                        ring.seal,
-                    )
+                    ring = replace(ring, payload=ring.payload | {"summary": new_summary})
                     changed = True
             elif ring.action.startswith(("tool:", "result:")) and summary.lstrip().startswith(
                 ("{", "[")
             ):
                 new_summary = clean_tool_summary(summary)
                 if new_summary != summary:
-                    ring = Ring(
-                        ring.seq,
-                        ring.hash,
-                        ring.prev_hash,
-                        ring.payload | {"summary": new_summary},
-                        ring.seal,
-                    )
+                    ring = replace(ring, payload=ring.payload | {"summary": new_summary})
                     changed = True
         cleaned.append(ring)
 

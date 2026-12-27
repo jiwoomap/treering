@@ -32,7 +32,8 @@ To wire it by hand: `~/.claude/settings.json` (all projects) or `.claude/setting
 {
   "hooks": {
     "PreToolUse":  [{ "matcher": ".*", "hooks": [{ "type": "command", "command": "treering hook --deny 'rm -rf' --ask 'git push'", "timeout": 10 }] }],
-    "PostToolUse": [{ "matcher": ".*", "hooks": [{ "type": "command", "command": "treering hook", "timeout": 10 }] }]
+    "PostToolUse": [{ "matcher": ".*", "hooks": [{ "type": "command", "command": "treering hook", "timeout": 10 }] }],
+    "Stop":        [{ "hooks": [{ "type": "command", "command": "treering hook", "timeout": 10 }] }]
   }
 }
 ```
@@ -46,9 +47,9 @@ treering anchor ~/.treering/rings.jsonl --to ~/Dropbox/anchors.jsonl   # somewhe
 treering verify ~/.treering/rings.jsonl --key <root> --anchors ~/Dropbox/anchors.jsonl
 ```
 
-What each ring records: the session id (as `run_id`), tool name, a short summary (the command, file path, URL…), a SHA-256 of the full input, the decision, and for `PostToolUse` a hash of the output. Full inputs and outputs are **not** stored — the hash is enough to prove later what was passed, without leaking it into the log. `--deny` / `--ask` are plain regexes over the summary; without them the hook is observe-only, which is the recommended first week. Parallel tool calls are serialised with a file lock so the seal ratchet never skips.
+What each ring records: the session id (as `run_id`), tool name, a short summary (the command, file path, URL…), a SHA-256 of the full input, the decision, and for `PostToolUse` a hash of the output. Full inputs and outputs are **not** stored — the hash is enough to prove later what was passed, without leaking it into the log. `--deny` / `--ask` are plain regexes over the whole command (or file path, URL…), not only the part the ring keeps; without them the hook is observe-only, which is the recommended first week. Parallel tool calls are serialised with a file lock so the seal ratchet never skips.
 
-The hook is deterministic and never consults a model (principle 4). It also never blocks the agent on its own failure: if it cannot write the log it prints to stderr and exits 1, which Claude Code treats as a warning, not a denial.
+The hook is deterministic and never consults a model (principle 4). It also never blocks the agent on its own failure: if it cannot write the log it prints to stderr and exits 1, which Claude Code treats as a warning, not a denial. A rule's own deny or ask still stands when the log cannot be written. A last line cut short by an interrupted write is marked, skipped and reported by `treering verify`; recording goes on after it.
 
 ## Codex
 

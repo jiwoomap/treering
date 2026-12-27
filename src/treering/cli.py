@@ -38,12 +38,18 @@ def _keygen(log_path: str) -> int:
 
 
 def _verify(args: argparse.Namespace) -> int:
+    if not Path(args.path).exists():
+        print(f"treering verify: no ring log at {args.path}", file=sys.stderr)
+        return 1
     log = RingLog(args.path)
     bad = False
 
     ok, at = log.verify()
     bad |= not ok
     print(f"chain    {f'intact ({len(log)} rings)' if ok else f'TAMPERED at ring {at}'}")
+    if log.torn:
+        lines = "line" if log.torn == 1 else "lines"
+        print(f"torn     {log.torn} {lines} cut short by an interrupted write, not counted")
 
     root = None
     if args.key:
@@ -528,7 +534,7 @@ def _suggest(args: argparse.Namespace) -> int:
         print(_hook_text(found, script=False, settings=False), end="")
         return 0
     if found["kind"] == "poll":
-        script = path.parent / "poll.sh"
+        script = path.parent / Path(found["script_target"]).name
         print(f"wrote {path} and {script}; the agent can use it as /{found['name']}")
         return 0
     updated = found["kind"] == "fix" or found.get("status") == "update"

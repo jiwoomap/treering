@@ -25,6 +25,9 @@ def bash(command):
         ("Bash", {"command": "rm -rf /"}, "rm-root", "deny"),
         ("Bash", {"command": "sudo rm -rf ~"}, "rm-root", "deny"),
         ("Bash", {"command": "rm -rf $HOME/ && echo done"}, "rm-root", "deny"),
+        ("Bash", {"command": 'rm -rf "$HOME"/'}, "rm-root", "deny"),
+        ("Bash", {"command": "rm -rf build /"}, "rm-root", "deny"),
+        ("Bash", {"command": "rm build ~ --recursive"}, "rm-root", "deny"),
         ("Bash", {"command": "dd if=/dev/zero of=/dev/disk2 bs=1m"}, "disk-wipe", "deny"),
         ("Bash", {"command": "mkfs.ext4 /dev/sdb1"}, "disk-wipe", "deny"),
         ("Read", {"file_path": "/home/u/.ssh/id_ed25519"}, "ssh-key", "deny"),
@@ -204,3 +207,12 @@ def test_user_regex_and_pack_combine(tmp_path):
 def test_no_pack_means_no_rules(tmp_path):
     result = run_hook(_event("Bash", {"command": "rm -rf /"}), tmp_path / "r.jsonl")
     assert result.stdout is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["rm -rf build ~/x", "rm -rf build\nls /", "rm -rf build # not /", "rm -rf build; ls /"],
+)
+def test_rm_of_other_paths_is_not_rm_root(command):
+    found = bash(command)
+    assert found is None or found.rule != "rm-root"

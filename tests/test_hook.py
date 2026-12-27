@@ -151,3 +151,65 @@ def test_prompt_source_says_who_wrote_it():
         ("what does <relay> mean here?", "person"),
     ]:
         assert prompt_source(text) == source, text
+
+
+def test_deny_and_ask_match_past_the_stored_summary(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    long = "echo " + "x" * 300 + "; terraform destroy"
+    assert '"deny"' in run_hook(_pre(long), log_path, deny=["terraform destroy"]).stdout
+    assert '"ask"' in run_hook(_pre(long), log_path, ask=["terraform destroy"]).stdout
+    assert all(len(r.payload["summary"]) == 200 for r in RingLog(log_path).rings())
+
+
+def test_recording_goes_on_after_a_line_cut_short(tmp_path, capsys):
+    log_path = tmp_path / "rings.jsonl"
+    root = generate_root_key()
+    init_key_file(log_path, root)
+    run_hook(_pre("ls"), log_path)
+    whole = log_path.read_bytes()
+    with open(log_path, "ab") as f:
+        f.write(whole[: len(whole) // 2])
+    before = log_path.read_bytes()
+    run_hook(_pre("pwd"), log_path)
+    run_hook(_pre("date"), log_path)
+    assert log_path.read_bytes().startswith(before)  # only appended: the log may be protected
+    log = RingLog(log_path)
+    assert [r.payload["summary"] for r in log.rings()] == ["ls", "pwd", "date"]
+    assert log.torn == 1 and log.verify() == (True, None)
+    assert log.verify_seals(root) == (True, None)
+    assert main(["verify", str(log_path), "--key", root.hex()]) == 0
+    assert "torn     1 line cut short" in capsys.readouterr().out
+
+
+def test_a_last_line_without_its_newline_is_kept(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    run_hook(_pre("ls"), log_path)
+    log_path.write_bytes(log_path.read_bytes().rstrip(b"\n"))
+    run_hook(_pre("pwd"), log_path)
+    log = RingLog(log_path)
+    assert len(log) == 2 and log.torn == 0 and log.verify() == (True, None)
+
+
+def test_a_hook_stopped_before_it_moved_the_key_on_does_not_stop_the_next(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    root = generate_root_key()
+    key = init_key_file(log_path, root)
+    run_hook(_pre("ls"), log_path)
+    old = key.read_bytes()
+    run_hook(_pre("pwd"), log_path)
+    key.write_bytes(old)
+    run_hook(_pre("date"), log_path)
+    log = RingLog(log_path)
+    assert len(log) == 3 and log.verify_seals(root) == (True, None)
+
+
+def test_a_deny_stands_when_the_log_cannot_be_written(tmp_path, monkeypatch, capsys):
+    log_path = tmp_path / "rings.jsonl"
+    log_path.write_text("not a ring\n")
+    argv = ["hook", "--log", str(log_path), "--policy", "default"]
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_pre("rm -rf ~"))))
+    assert main(argv) == 0
+    done = capsys.readouterr()
+    assert '"deny"' in done.out and "not recorded" in done.err
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_pre("ls"))))
+    assert main(argv) == 1

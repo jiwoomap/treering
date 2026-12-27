@@ -186,3 +186,9 @@ def test_runtime_rings_are_sealed_when_log_has_key(tmp_path):
     rt, *_ = build(CLEAN_NOTES, FakeReader(), approve=False, log=RingLog(path))
     rt.run(QUERY)
     assert RingLog(path).verify_seals(root) == (True, None)
+
+
+def test_cli_verify_says_when_there_is_no_log(tmp_path, capsys):
+    assert main(["verify", str(tmp_path / "nope.jsonl")]) == 1
+    done = capsys.readouterr()
+    assert "no ring log at" in done.err and "intact" not in done.out

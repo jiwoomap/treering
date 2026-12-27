@@ -253,3 +253,17 @@ def test_uvx_cache_on_windows_is_refused(monkeypatch):
     monkeypatch.setattr(init.os.path, "abspath", lambda p: p)
     with pytest.raises(init.InitError, match="throwaway cache"):
         init.find_executable()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
+def test_a_linked_settings_file_stays_a_link(tmp_path):
+    real = tmp_path / "dotfiles" / "settings.json"
+    real.parent.mkdir()
+    real.write_text('{"model": "opus"}')
+    link = tmp_path / "home" / ".claude" / "settings.json"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(real)
+    init.install_claude(link, ["treering", "hook"], ["treering", "hook"])
+    assert link.is_symlink()
+    settings = json.loads(real.read_text())
+    assert settings["model"] == "opus" and "Stop" in settings["hooks"]

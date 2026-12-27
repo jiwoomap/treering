@@ -219,14 +219,19 @@ def prompt_source(text: str) -> str:
     return "person"
 
 
-def summarize(tool_input: Any) -> str:
+def main_text(tool_input: Any) -> str:
+    """What a call is about, uncut: its command, file path, URL, ..."""
     if isinstance(tool_input, dict):
         for k in SUMMARY_KEYS:
             if k in tool_input and tool_input[k]:
-                return str(tool_input[k])[:SUMMARY_LIMIT]
+                return str(tool_input[k])
     return json.dumps(
         tool_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
-    )[:SUMMARY_LIMIT]
+    )
+
+
+def summarize(tool_input: Any) -> str:
+    return main_text(tool_input)[:SUMMARY_LIMIT]
 
 
 PATCH_JOIN = ", "
@@ -289,12 +294,12 @@ def _locked(log_path: Path):
         lock.close()
 
 
-def _decide(summary: str, deny: list[str], ask: list[str]) -> tuple[str, str | None]:
+def _decide(text: str, deny: list[str], ask: list[str]) -> tuple[str, str | None]:
     for pat in deny:
-        if re.search(pat, summary):
+        if re.search(pat, text):
             return "deny", f"treering: matched deny rule /{pat}/"
     for pat in ask:
-        if re.search(pat, summary):
+        if re.search(pat, text):
             return "ask", f"treering: matched ask rule /{pat}/"
     return "allow", None
 
@@ -548,9 +553,11 @@ def run_hook(
     name = str(event.get("hook_event_name", ""))
     tool = str(event.get("tool_name", "?"))
     tool_input = event.get("tool_input", {})
-    summary = summarize(tool_input)
+    text = main_text(tool_input)
+    summary = text[:SUMMARY_LIMIT]
     if tool.lower() == "apply_patch" and (patched := patch_paths(tool_input)):
         summary = summarize_patch(patched)
+        text = PATCH_JOIN.join(patched)
     payload: dict[str, Any] = {
         RUN_ID: event.get("session_id"),
         "module": str(event.get("agent", module)),
@@ -607,7 +614,7 @@ def run_hook(
 
     stdout = None
     if name == "PreToolUse":
-        decision, reason = _decide(summary, deny or [], ask or [])
+        decision, reason = _decide(text, deny or [], ask or [])
         payload["action"] = f"tool:{tool}"
         ref = detect_item_from_call(tool, tool_input, event.get("cwd"))
         if ref:
@@ -679,30 +686,36 @@ def run_hook(
             label = f"{event['agent_type']}: {task}" if task else str(event["agent_type"])
             payload["summary"] = label[:SUMMARY_LIMIT]
 
-    with _locked(log_path):
-        log = RingLog(log_path)
-        if cursor and not payload.get("child_run"):
-            _adopt_by_parent(log, payload)
-        if name in ("UserPromptSubmit", "PreToolUse"):
-            last_sha = _last_bundle_sha(log, payload.get(RUN_ID))
-            if name == "UserPromptSubmit" or last_sha is None:
-                snap = snapshot_context(
-                    event.get("cwd"),
-                    home=home,
-                    agent=payload["module"],
-                    observe=observe,
-                    rules_count=len(rules),
-                )
-                if snap["items"] and snap["bundle_sha"] != last_sha:
-                    payload["context"] = snap
-                if name == "UserPromptSubmit":
-                    prompt_refs = detect_items_from_prompt(
-                        str(event.get("prompt", "")), snap["items"]
+    try:
+        with _locked(log_path):
+            log = RingLog(log_path)
+            if cursor and not payload.get("child_run"):
+                _adopt_by_parent(log, payload)
+            if name in ("UserPromptSubmit", "PreToolUse"):
+                last_sha = _last_bundle_sha(log, payload.get(RUN_ID))
+                if name == "UserPromptSubmit" or last_sha is None:
+                    snap = snapshot_context(
+                        event.get("cwd"),
+                        home=home,
+                        agent=payload["module"],
+                        observe=observe,
+                        rules_count=len(rules),
                     )
-                    if prompt_refs:
-                        payload["prompt_refs"] = prompt_refs
-        if not _already_recorded(log, payload):
-            log.append(**payload)
+                    if snap["items"] and snap["bundle_sha"] != last_sha:
+                        payload["context"] = snap
+                    if name == "UserPromptSubmit":
+                        prompt_refs = detect_items_from_prompt(
+                            str(event.get("prompt", "")), snap["items"]
+                        )
+                        if prompt_refs:
+                            payload["prompt_refs"] = prompt_refs
+            if not _already_recorded(log, payload):
+                log.append(**payload)
+    except Exception as e:
+        # A log that cannot be written must not undo a rule's deny or ask.
+        if name != "PreToolUse" or not stdout:
+            raise
+        print(f"treering hook: not recorded: {e}", file=sys.stderr)
     return HookResult(stdout, 0)
 
 

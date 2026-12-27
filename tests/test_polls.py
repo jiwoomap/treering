@@ -193,7 +193,7 @@ def _status_request(log_path, session, n, prompt="check the status again"):
     _call(log_path, session, f"{session}-q{n}", "Bash", sqs)
 
 
-def test_a_check_asked_for_again_becomes_a_saved_script(tmp_path):
+def test_a_check_asked_for_again_becomes_a_saved_script(tmp_path, capsys):
     log_path = tmp_path / "rings.jsonl"
     for n in range(3):
         _status_request(log_path, "s1", n)
@@ -213,6 +213,12 @@ def test_a_check_asked_for_again_becomes_a_saved_script(tmp_path):
     assert '"check the status again"' in s["draft"]
     path = accept(s, to=str(tmp_path / "skills"))
     assert os.access(path.parent / "check.sh", os.X_OK)
+    capsys.readouterr()
+    assert (
+        cli.main(["suggest", str(log_path), "--accept", s["id"], "--to", str(tmp_path / "b")]) == 0
+    )
+    out = capsys.readouterr().out
+    assert "check.sh" in out and "poll.sh" not in out
 
 
 def test_checks_in_two_requests_are_not_enough(tmp_path):

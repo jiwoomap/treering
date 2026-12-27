@@ -2,6 +2,15 @@
 
 The extension is versioned together with the `treering` package.
 
+## Unreleased
+
+- **A damaged log no longer stops the hook.** A last line cut short by an interrupted write is marked and skipped, and recording goes on; `treering verify` reports it. A sealed log also recovers when the hook was stopped between writing a ring and its key. With `--enforce`, a deny or ask now stands even when the log cannot be written.
+- **`--deny` and `--ask` see the whole command**, not only its first 200 characters.
+- **Suggestions refresh when Claude Code stops.** Its hooks now record the end of a turn, as the other agents' do. Run `treering init` again to add the new hook; the plugin has it already.
+- Claude Code cost estimates include subagents, whose usage is in transcripts of their own.
+- `treering init` keeps a `settings.json` that is a symbolic link a link.
+- The default rules also stop `rm -rf "$HOME"/` and `rm -rf build /`. `treering verify` says when there is no log at the path you gave. Rings with a cleaned-up summary show their own hash, and accepting a check skill names `check.sh`.
+
 ## 0.5.0
 
 - **Codex sessions.** `treering init` now attaches to OpenAI Codex, CLI and desktop app, through `~/.codex/hooks.json`. Prompts, commands with their results, patches (listed by file) and subagents land in the same log. Codex does not run a new hook until you trust it: type `/hooks` in Codex, or open **Settings > Hooks** in the desktop app.

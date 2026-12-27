@@ -839,3 +839,20 @@ def test_effort_is_captured_from_state_and_shown_in_insights(tmp_path, monkeypat
     (session,) = insights_data(rings, days=0, newest_first=False)
     assert session["requests"][0]["effort"] == "medium"
     assert "gemini-4-neon · medium" in render_insights(rings, days=0, newest_first=False)
+
+
+def test_claude_estimate_counts_subagent_transcripts(tmp_path):
+    def line(mid, tokens):
+        usage = {"input_tokens": tokens, "output_tokens": 10}
+        message = {"id": mid, "model": "claude-opus-4-8", "usage": usage}
+        at = "2026-12-01T10:00:00Z"
+        return json.dumps({"type": "assistant", "timestamp": at, "message": message}) + "\n"
+
+    project = tmp_path / "projects" / "app"
+    (project / "s1" / "subagents").mkdir(parents=True)
+    (project / "s1.jsonl").write_text(line("m1", 1000))
+    # A forked subagent repeats a response of its parent; it counts once, for the parent.
+    (project / "s1" / "subagents" / "agent-a1.jsonl").write_text(line("m1", 1000) + line("m2", 9))
+    turns, totals = cost.claude_turns("s1", tmp_path)
+    assert totals is None
+    assert sorted((t["session"], t["context"]) for t in turns) == [("a1", 9), ("s1", 1000)]

@@ -4,7 +4,7 @@ from treering import cli, init
 from treering.hook import run_hook
 from treering.policy import DEFAULT_RULES
 from treering.ringlog import RingLog
-from treering.summary import render_summary, summarize
+from treering.summary import render_summary, summarize, with_stored_requests
 
 HOME = "/home/u"
 CWD = "/home/u/app"
@@ -251,3 +251,14 @@ def test_session_span_adds_dates_when_not_today_or_across_midnight():
     assert session_span(late.isoformat(), early.isoformat(), "–") == (
         f"{late.month}/{late.day} 23:40–{early.month}/{early.day} 00:20"
     )
+
+
+def test_a_cleaned_ring_keeps_its_own_hash(tmp_path):
+    log = RingLog(tmp_path / "rings.jsonl")
+    log.append(run_id="s", module="claude-code", action="prompt", summary="hi")
+    ring = log.append(
+        run_id="s", module="claude-code", action="tool:Send", summary='{"message":"done"}'
+    )
+    cleaned = with_stored_requests(log.rings())[1]
+    assert cleaned.payload["summary"] == "done"
+    assert (cleaned.hash, cleaned.prev_hash) == (ring.hash, ring.prev_hash)

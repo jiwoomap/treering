@@ -2,9 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
-## Unreleased
+## 0.5.2
 
 - **The hook stays fast as the log grows.** Each call used to read the whole log; it now reads only the end of it, and takes the same time at 300,000 rings as at 1,000. The log's format, its hash chain and its seals are unchanged. A line damaged or removed in the middle of the log no longer stops recording; `treering verify` still reports it.
+- **The suggestion line under Claude Code's answer no longer gets lost in a big log.** `treering notice` read and analysed everything and could run past its 10-second limit. It now reads only the last 30 days, at most the latest 50,000 rings, and does not repeat work. `treering suggest` and the sidebar still look at every ring of the 30 days, and are faster too.
 
 ## 0.5.1
 

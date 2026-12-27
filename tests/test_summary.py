@@ -1,6 +1,6 @@
 import json
 
-from treering import cli, init
+from treering import cli, init, summary
 from treering.hook import run_hook
 from treering.policy import DEFAULT_RULES
 from treering.ringlog import RingLog
@@ -262,3 +262,12 @@ def test_a_cleaned_ring_keeps_its_own_hash(tmp_path):
     cleaned = with_stored_requests(log.rings())[1]
     assert cleaned.payload["summary"] == "done"
     assert (cleaned.hash, cleaned.prev_hash) == (ring.hash, ring.prev_hash)
+
+
+def test_a_session_is_looked_through_for_its_agent_only_once(tmp_path, monkeypatch):
+    looked = []
+    find = summary.session_agent
+    monkeypatch.setattr(summary, "session_agent", lambda rings: looked.append(1) or find(rings))
+    rings = RingLog(_log(tmp_path)).rings()
+    summarize(rings, days=0)
+    assert len(rings) > 1 and len(looked) == len({r.run_id for r in rings})

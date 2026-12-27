@@ -119,3 +119,19 @@ def test_recent_can_pass_over_rings_without_a_text(tmp_path):
     tail = LogTail(path)
     assert [r.action for r in tail.recent(5, '"child_run"')] == ["marked"]
     assert list(tail.recent(1, '"child_run"')) == []  # n counts the rings passed over too
+
+
+def test_rings_since_a_time_reads_no_further_back(tmp_path, monkeypatch):
+    path = tmp_path / "rings.jsonl"
+    log = RingLog(path)
+    for day in range(1, 29):
+        log.append(action=f"d{day}", ts=f"2026-12-{day:02}T00:00:00+00:00")
+    with open(path, "a") as f:
+        f.write('{"cut')
+    parsed = []
+    parse = ringlog._parse
+    monkeypatch.setattr(ringlog, "_parse", lambda line: parsed.append(line) or parse(line))
+    found = ringlog.rings_since(path, "2026-12-26")
+    assert [r.action for r in found] == ["d26", "d27", "d28"]
+    assert len(parsed) == 5  # the cut line, the three rings and the one before them
+    assert [r.action for r in ringlog.rings_since(path, "2026-12-26", most=2)] == ["d27", "d28"]

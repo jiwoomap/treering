@@ -325,6 +325,24 @@ def _parse(line: bytes) -> Ring:
     return Ring(**json.loads(line.decode("utf-8", errors="replace")))
 
 
+def rings_since(path: str | Path, ts: str, most: int = 0) -> list[Ring]:
+    """The rings from the time `ts` on, or the last `most` of them, oldest first. It reads from
+    the end of the log and passes over lines that are no ring: this is for looking at recent
+    work, not for verifying."""
+    out: list[Ring] = []
+    for line in _lines_from_end(Path(path)):
+        try:
+            ring = _parse(line)
+        except (ValueError, TypeError):
+            continue
+        if ring.ts < ts:
+            break
+        out.append(ring)
+        if len(out) == most:
+            break
+    return out[::-1]
+
+
 class LogTail(_Writer):
     """The end of a log file: enough to add a ring, at a cost that does not grow with the log.
 

@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import uuid
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +18,7 @@ RUN_ID = "run_id"
 KEY_SUFFIX = ".key"
 # Ends a line an interrupted write cut short. The log may be append-only, so the cut line stays.
 TORN_MARK = "<torn>"
+TAIL_BLOCK = 1 << 16
 
 
 def _canonical(payload: dict[str, Any]) -> str:
@@ -29,6 +31,10 @@ def _digest(prev_hash: str, payload: dict[str, Any]) -> str:
 
 def _seal(key: bytes, ring_hash: str) -> str:
     return hmac.new(key, ring_hash.encode(), "sha256").hexdigest()
+
+
+def _sealed_with(key: bytes, ring: Ring) -> bool:
+    return ring.seal is not None and hmac.compare_digest(ring.seal, _seal(key, ring.hash))
 
 
 def _ratchet(key: bytes) -> bytes:
@@ -145,52 +151,76 @@ def append_anchor(path: str | Path, anchor: Anchor) -> None:
         f.write(json.dumps(asdict(anchor), sort_keys=True) + "\n")
 
 
-class RingLog:
-    def __init__(self, path: str | Path | None = None, *, key: bytes | None = None):
-        self._path = Path(path) if path else None
-        self._rings: list[Ring] = []
+class _Writer:
+    """What it takes to add a ring: the ring before it, the key of the moment, the file."""
+
+    def __init__(self, path: Path | None, key: bytes | None = None):
+        self._path = path
         self._key = key
         self._key_path: Path | None = None
         self._line_end = ""  # what the file's last line still needs before the next ring
-        self.torn = 0  # lines an interrupted write cut short; they never became rings
-        if self._path:
-            self._load()
-            key_path = key_file_for(self._path)
-            if key_path.exists():
-                seq, stored = _read_key_file(key_path)
-                if self._key_is_one_behind(seq, stored):
-                    seq, stored = seq + 1, _ratchet(stored)
-                if seq != len(self._rings):
-                    raise ValueError(
-                        f"{self._path} has {len(self._rings)} rings but {key_path} expects "
-                        f"ring {seq}: log and key file are out of step"
-                    )
-                self._key, self._key_path = stored, key_path
 
-    def _key_is_one_behind(self, seq: int, key: bytes) -> bool:
-        """The writer was stopped after it wrote a ring and before it moved the key on. The
-        ring's seal proves it: only the key still in the file could have made it."""
-        if len(self._rings) != seq + 1:
-            return False
-        last = self._rings[-1]
-        return last.seal is not None and hmac.compare_digest(last.seal, _seal(key, last.hash))
+    def _head(self) -> tuple[int, Ring | None]:
+        """The next ring's number and the ring it follows."""
+        raise NotImplementedError
+
+    def _grew(self, ring: Ring, line: str) -> None:
+        raise NotImplementedError
+
+    def _take_key(self) -> None:
+        assert self._path is not None
+        key_path = key_file_for(self._path)
+        if not key_path.exists():
+            return
+        count, last = self._head()
+        seq, stored = _read_key_file(key_path)
+        if count == seq + 1 and last is not None and _sealed_with(stored, last):
+            # The writer was stopped after it wrote a ring and before it moved the key on. The
+            # ring's seal proves it: only the key still in the file could have made it.
+            seq, stored = seq + 1, _ratchet(stored)
+        if seq != count:
+            raise ValueError(
+                f"{self._path} has {count} rings but {key_path} expects "
+                f"ring {seq}: log and key file are out of step"
+            )
+        self._key, self._key_path = stored, key_path
 
     def append(self, **payload: Any) -> Ring:
         payload.setdefault(TS, now_iso())
-        prev = self._rings[-1].hash if self._rings else GENESIS
+        seq, last = self._head()
+        prev = last.hash if last else GENESIS
         ring_hash = _digest(prev, payload)
         seal = _seal(self._key, ring_hash) if self._key is not None else None
-        ring = Ring(len(self._rings), prev, ring_hash, payload, seal)
-        self._rings.append(ring)
+        ring = Ring(seq, prev, ring_hash, payload, seal)
+        line = _canonical(asdict(ring))
+        self._grew(ring, line)
         if self._path:
             with open(self._path, "a", encoding="utf-8") as f:
-                f.write(self._line_end + _canonical(asdict(ring)) + "\n")
+                f.write(self._line_end + line + "\n")
             self._line_end = ""
         if self._key is not None:
             self._key = _ratchet(self._key)
             if self._key_path:
-                _write_key_file(self._key_path, len(self._rings), self._key)
+                _write_key_file(self._key_path, seq + 1, self._key)
         return ring
+
+
+class RingLog(_Writer):
+    """The whole log in memory: for reading and verifying it."""
+
+    def __init__(self, path: str | Path | None = None, *, key: bytes | None = None):
+        super().__init__(Path(path) if path else None, key)
+        self._rings: list[Ring] = []
+        self.torn = 0  # lines an interrupted write cut short; they never became rings
+        if self._path:
+            self._load()
+            self._take_key()
+
+    def _head(self) -> tuple[int, Ring | None]:
+        return len(self._rings), self._rings[-1] if self._rings else None
+
+    def _grew(self, ring: Ring, line: str) -> None:
+        self._rings.append(ring)
 
     def verify(self) -> tuple[bool, int | None]:
         prev = GENESIS
@@ -203,7 +233,7 @@ class RingLog:
     def verify_seals(self, root_key: bytes) -> tuple[bool, int | None]:
         key = root_key
         for ring in self._rings:
-            if ring.seal is None or not hmac.compare_digest(ring.seal, _seal(key, ring.hash)):
+            if not _sealed_with(key, ring):
                 return False, ring.seq
             key = _ratchet(key)
         return True, None
@@ -274,3 +304,87 @@ class RingLog:
                         self._line_end = TORN_MARK + "\n"
                         continue
                     raise ValueError(f"{self._path}: line {n} is not a valid ring") from e
+
+
+def _lines_from_end(path: Path) -> Iterator[bytes]:
+    """The file's lines, last one first, without their newlines. The first one is whatever
+    follows the last newline: empty when the file ends as it should."""
+    with open(path, "rb") as f:
+        pos = f.seek(0, os.SEEK_END)
+        rest = b""
+        while pos:
+            step = min(TAIL_BLOCK, pos)
+            pos -= step
+            f.seek(pos)
+            rest, *lines = (f.read(step) + rest).split(b"\n")
+            yield from reversed(lines)
+        yield rest
+
+
+def _parse(line: bytes) -> Ring:
+    return Ring(**json.loads(line.decode("utf-8", errors="replace")))
+
+
+class LogTail(_Writer):
+    """The end of a log file: enough to add a ring, at a cost that does not grow with the log.
+
+    It reads backwards from the end and only as far as it is asked to look, so it does not
+    notice damage further up. That is `RingLog.verify`'s job.
+    """
+
+    def __init__(self, path: str | Path):
+        self._file = Path(path)
+        super().__init__(self._file)
+        self._older = _lines_from_end(self._file) if self._file.exists() else iter(())
+        self._seen: list[bytes] = []  # ring lines read so far, newest first
+        self._last = self._find_last()
+        self._take_key()
+
+    def _head(self) -> tuple[int, Ring | None]:
+        return (self._last.seq + 1, self._last) if self._last else (0, None)
+
+    def _grew(self, ring: Ring, line: str) -> None:
+        self._last = ring
+        self._seen.insert(0, line.encode())
+
+    def _find_last(self) -> Ring | None:
+        cut = next(self._older, b"")  # not empty: the last line lacks its newline
+        if cut.strip():
+            try:
+                ring = _parse(cut)
+            except (ValueError, TypeError):
+                self._line_end = TORN_MARK + "\n"
+            else:
+                self._line_end = "\n"
+                self._seen.append(cut)
+                return ring
+        line = self._next_line()
+        if line is None:
+            return None
+        try:
+            return _parse(line)
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"{self._file}: the last line is not a valid ring") from e
+
+    def _next_line(self) -> bytes | None:
+        for raw in self._older:
+            line = raw.strip()
+            if line and not line.endswith(TORN_MARK.encode()):
+                self._seen.append(line)
+                return line
+        return None
+
+    def recent(self, n: int, *having: str) -> Iterator[Ring]:
+        """The last `n` rings, newest first. With `having`, only those whose line holds one of
+        these texts; the others are passed over without being parsed."""
+        wanted = [text.encode() for text in having]
+        for i in range(n):
+            line = self._seen[i] if i < len(self._seen) else self._next_line()
+            if line is None:
+                return
+            if wanted and not any(text in line for text in wanted):
+                continue
+            try:
+                yield _parse(line)
+            except (ValueError, TypeError):
+                continue

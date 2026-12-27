@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## Unreleased
+
+- **The hook stays fast as the log grows.** Each call used to read the whole log; it now reads only the end of it, and takes the same time at 300,000 rings as at 1,000. The log's format, its hash chain and its seals are unchanged. A line damaged or removed in the middle of the log no longer stops recording; `treering verify` still reports it.
+
 ## 0.5.1
 
 - **A damaged log no longer stops the hook.** A last line cut short by an interrupted write is marked and skipped, and recording goes on; `treering verify` reports it. A sealed log also recovers when the hook was stopped between writing a ring and its key. With `--enforce`, a deny or ask now stands even when the log cannot be written.

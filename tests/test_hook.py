@@ -3,6 +3,8 @@ import itertools
 import json
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from treering.cli import main
 from treering.hook import clean_prompt, clean_tool_summary, prompt_source, run_hook, summarize
 from treering.ringlog import RingLog, generate_root_key, init_key_file
@@ -213,3 +215,28 @@ def test_a_deny_stands_when_the_log_cannot_be_written(tmp_path, monkeypatch, cap
     assert '"deny"' in done.out and "not recorded" in done.err
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_pre("ls"))))
     assert main(argv) == 1
+
+
+def test_damage_further_up_is_left_to_verify(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    root = generate_root_key()
+    init_key_file(log_path, root)
+    for command in ("ls", "pwd", "date"):
+        run_hook(_pre(command), log_path)
+    lines = log_path.read_bytes().splitlines(keepends=True)
+    log_path.write_bytes(lines[0] + lines[2])
+    run_hook(_pre("whoami"), log_path)  # still recorded
+    assert len(log_path.read_bytes().splitlines()) == 3
+    assert main(["verify", str(log_path), "--key", root.hex()]) == 1
+
+
+def test_a_sealed_log_cut_at_the_end_stops_the_hook(tmp_path):
+    log_path = tmp_path / "rings.jsonl"
+    init_key_file(log_path, generate_root_key())
+    for command in ("ls", "pwd", "date"):
+        run_hook(_pre(command), log_path)
+    lines = log_path.read_bytes().splitlines(keepends=True)
+    for left in (lines[:1], []):
+        log_path.write_bytes(b"".join(left))
+        with pytest.raises(ValueError, match="out of step"):
+            run_hook(_pre("whoami"), log_path)

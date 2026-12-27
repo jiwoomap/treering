@@ -17,7 +17,7 @@ from treering.codex import exit_code
 from treering.context import detect_item_from_call, detect_items_from_prompt, snapshot_context
 from treering.cost import cursor_effort, cursor_lineage, effort_from_model, opencode_lineage
 from treering.policy import Rule, evaluate, patch_paths
-from treering.ringlog import RUN_ID, RingLog
+from treering.ringlog import RUN_ID, LogTail
 
 DEFAULT_LOG = Path(os.environ.get("TREERING_LOG", Path.home() / ".treering" / "rings.jsonl"))
 SUMMARY_KEYS = (
@@ -343,10 +343,11 @@ def _child_conversation(event: dict[str, Any]) -> str | None:
     return str(child) if child and parent and child != parent else None
 
 
-def _adopt_by_parent(log: RingLog, payload: dict[str, Any]) -> None:
+def _adopt_by_parent(log: LogTail, payload: dict[str, Any]) -> None:
     run_id = payload.get(RUN_ID)
     agent_id = payload.get("agent_id")
-    for ring in reversed(log.rings()[-ADOPTION_WINDOW:]):
+    having = ('"child_run"', '"agent_id"') if run_id else ()
+    for ring in log.recent(ADOPTION_WINDOW, *having):
         if ring.payload.get("child_run") == run_id or (
             agent_id and ring.payload.get("agent_id") == agent_id and ring.run_id != run_id
         ):
@@ -503,10 +504,10 @@ def _succeeded(response: Any) -> bool | None:
     return None
 
 
-def _last_bundle_sha(log: RingLog, run_id: Any) -> str | None:
+def _last_bundle_sha(log: LogTail, run_id: Any) -> str | None:
     if not run_id:
         return None
-    for ring in reversed(log.rings()[-ADOPTION_WINDOW:]):
+    for ring in log.recent(ADOPTION_WINDOW, '"bundle_sha"'):
         if ring.run_id != run_id:
             continue
         ctx = ring.payload.get("context")
@@ -515,20 +516,19 @@ def _last_bundle_sha(log: RingLog, run_id: Any) -> str | None:
     return None
 
 
-def _already_recorded(log: RingLog, payload: dict[str, Any]) -> bool:
-    recent = log.rings()[-DEDUPE_WINDOW:]
-    same = [r for r in recent if r.action == payload["action"] and r.run_id == payload.get(RUN_ID)]
+def _already_recorded(log: LogTail, payload: dict[str, Any]) -> bool:
     use_id = payload.get("tool_use_id")
     if use_id:
         action = payload["action"].lower()
         return any(
-            r.payload.get("tool_use_id") == use_id and r.action.lower() == action for r in recent
+            r.payload.get("tool_use_id") == use_id and r.action.lower() == action
+            for r in log.recent(DEDUPE_WINDOW)
         )
     if payload["action"].startswith(("tool:", "result:")):
         return False
-    if not recent or recent[-1] not in same:
+    last = next(log.recent(1), None)
+    if last is None or last.action != payload["action"] or last.run_id != payload.get(RUN_ID):
         return False
-    last = recent[-1]
     if last.payload.get("summary") != payload.get("summary"):
         return False
     age = datetime.now(UTC) - datetime.fromisoformat(last.ts)
@@ -688,7 +688,7 @@ def run_hook(
 
     try:
         with _locked(log_path):
-            log = RingLog(log_path)
+            log = LogTail(log_path)
             if cursor and not payload.get("child_run"):
                 _adopt_by_parent(log, payload)
             if name in ("UserPromptSubmit", "PreToolUse"):

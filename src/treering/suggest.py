@@ -15,6 +15,7 @@ import posixpath
 import re
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,8 @@ _SLUG_BAD = re.compile(r"[^a-z0-9-]+")
 
 def _split_top(command: str, chain: bool) -> list[str]:
     """Split outside quotes: on `&&` and `;` when chain, else on single `|` (not `||`)."""
+    if not ("&&" in command or ";" in command if chain else "|" in command):
+        return [command.strip()] if command.strip() else []
     parts: list[str] = []
     buf: list[str] = []
     quote = ""
@@ -145,14 +148,19 @@ def is_noise(step: str) -> bool:
 
 def steps_of(command: str) -> list[str]:
     """The workflow steps in one shell call; empty for heredocs, scripts and pure look-arounds."""
+    return list(_steps_of(command))
+
+
+@lru_cache(maxsize=1 << 16)  # each kind of suggestion asks for the steps of the same calls
+def _steps_of(command: str) -> tuple[str, ...]:
     if "\n" in command.strip() or "<<" in command:
-        return []
+        return ()
     parts = split_chain(command)
     if any(_head(p.split()) in CONTROL for p in parts):
-        return []
+        return ()
     if len(command) >= SHELL_SUMMARY_LIMIT and parts:
         parts = parts[:-1]  # the stored command was cut: its last part is not whole
-    return [s for s in (normalize(p) for p in parts) if not is_noise(s)]
+    return tuple(s for s in (normalize(p) for p in parts) if not is_noise(s))
 
 
 def _tool_words(step: str) -> list[str]:
@@ -291,21 +299,19 @@ def find_sequences(
         reverse=True,
     )
     kept: list[dict[str, Any]] = []
+    covered: list[tuple[set[str | None], set[str]]] = []  # sessions and steps of each kept one
     for cand in candidates:
         runs = set(cand["sessions"])
         steps = set(cand["steps"])
         # The same habit seen through a shorter or shifted window: the kept one covers it.
         # A longer sequence seen in fewer sessions is a habit that grew, and stays.
         if any(
-            set(k["sessions"]) >= runs
-            and (
-                steps <= set(k["steps"])
-                or (len(k["sessions"]) == len(runs) and steps & set(k["steps"]))
-            )
-            for k in kept
+            k_runs >= runs and (steps <= k_steps or (len(k_runs) == len(runs) and steps & k_steps))
+            for k_runs, k_steps in covered
         ):
             continue
         kept.append(cand)
+        covered.append((runs, steps))
     return kept, len(sessions)
 
 

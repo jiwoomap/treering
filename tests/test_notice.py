@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from treering import cli, init, notice
-from treering.suggest import dismiss, state_file
+from treering.history import suggest_rings
+from treering.suggest import dismiss, state_file, suggest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "docs" / "media"))
@@ -46,6 +47,22 @@ def test_notice_speaks_once_to_the_person_only(log, monkeypatch, capsys):
 
     saved = json.loads(state_file(log).read_text())
     assert saved["open"] and set(saved["open"]) <= set(saved["notified"])
+
+
+def test_notice_finds_what_suggest_finds_without_reading_the_old_log(log, monkeypatch):
+    recent = log.read_bytes()
+    old = b"".join(
+        b'{"hash":"","payload":{"action":"a","ts":"2020-01-01T00:00:00+00:00"},'
+        b'"prev_hash":"","seal":null,"seq":%d}\n' % n
+        for n in range(500)
+    )
+    log.write_bytes(old + recent)
+    everything = suggest(suggest_rings(log)[0], limit=0)["suggestions"]
+    looked_at = suggest_rings(log, 30)[0]
+    assert len(looked_at) == len(recent.splitlines())
+    notice.notice(log)
+    saved = json.loads(state_file(log).read_text())
+    assert everything and saved["open"] == [s["id"] for s in everything]
 
 
 def test_notice_is_silent_and_exits_0_without_a_log(tmp_path, monkeypatch, capsys):

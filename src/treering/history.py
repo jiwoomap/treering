@@ -33,7 +33,7 @@ from treering.cost import (
 )
 from treering.cost import opencode_db as _opencode_db
 from treering.hook import SUMMARY_LIMIT, _byte_size, _sha, clean_prompt, prompt_source, summarize
-from treering.ringlog import Ring, RingLog
+from treering.ringlog import Ring, RingLog, rings_since
 
 DEFAULT_DAYS = 30
 AGENTS = ("claude", "opencode", "grok-build")
@@ -544,10 +544,16 @@ def history_rings(log_path: str | Path, rings: list[Ring] | None = None) -> list
     return out
 
 
-def suggest_rings(log_path: str | Path) -> tuple[list[Ring], int]:
+def suggest_rings(log_path: str | Path, days: int = 0, most: int = 0) -> tuple[list[Ring], int]:
     """What `suggest` reads: the imported history first, then the ring log; and the number
-    of imported sessions in it."""
-    rings = _log_rings(log_path)
+    of imported sessions in it. With `days`, older rings of the log are not read, nor any
+    before its last `most`: enough to find the suggestions, not to number a skill's versions."""
+    if days and Path(log_path).is_file():
+        # A day to spare, in case the clock was once set back.
+        since = datetime.now(UTC) - timedelta(days=days + 1)
+        rings = rings_since(log_path, since.isoformat(), most)
+    else:
+        rings = _log_rings(log_path)
     earlier = history_rings(log_path, rings)
     return earlier + rings, len({r.run_id for r in earlier})
 

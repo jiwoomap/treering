@@ -534,16 +534,15 @@ def summarize(
 
     sessions: dict[str | None, dict[str, Any]] = {}
     for ring in rings:
-        session = sessions.setdefault(
-            ring.run_id,
-            {
+        session = sessions.get(ring.run_id)
+        if session is None:  # session_agent looks at the whole session: once is enough
+            session = sessions[ring.run_id] = {
                 "agent": session_agent(by_run_rings[ring.run_id]),
                 "run": ring.run_id,
                 "start": ring.ts,
                 "model": "",
                 "requests": [],
-            },
-        )
+            }
         session["end"] = ring.ts
         if ring.payload.get("model"):
             session["model"] = str(ring.payload["model"])

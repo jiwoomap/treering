@@ -23,6 +23,9 @@ from pathlib import Path
 from typing import Any
 
 NOTIFIED_KEEP = 500
+# The person waits while this runs and the hook is stopped after 10 seconds, so a busy month is
+# looked at from its latest rings back. `treering suggest` looks at all of it.
+MOST_RINGS = 50_000
 WRAP_TIMEOUT = 5.0
 TITLE = "TreeRing"
 
@@ -91,12 +94,12 @@ def os_notify(text: str) -> bool:
 def notice(log: Path, use_os: bool = False) -> str | None:
     """Refresh the cached suggestions; return the line to show, or None when nothing is new."""
     from treering.history import suggest_rings
-    from treering.suggest import state_file, suggest
+    from treering.suggest import DEFAULT_DAYS, state_file, suggest
 
     state = state_file(log)
     if not log.is_file() or is_off(state):
         return None
-    data = suggest(suggest_rings(log)[0], limit=0, state=state)
+    data = suggest(suggest_rings(log, DEFAULT_DAYS, MOST_RINGS)[0], limit=0, state=state)
     shown = data["suggestions"]
     saved = load_state(state)
     told = [str(x) for x in saved.get("notified", [])]

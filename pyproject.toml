@@ -1,6 +1,6 @@
 [project]
 name = "treering"
-version = "0.5.2"
+version = "0.6.0"
 description = "Least-knowledge security layer for LLM agents: prompt-injection isolation, provenance tags, human-in-the-loop approval, tamper-evident audit log."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -29,7 +29,9 @@ classifiers = [
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
-    "windows-curses>=2.3; sys_platform == 'win32'",
+    # No wheel for 3.15 yet. Without the bound, installers there fall back to treering 0.1.1, the
+    # last release that did not need it. `treering ui` shows `treering watch` where it is missing.
+    "windows-curses>=2.3; sys_platform == 'win32' and python_version < '3.15'",
 ]
 
 [project.urls]

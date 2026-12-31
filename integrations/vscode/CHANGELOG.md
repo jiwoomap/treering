@@ -2,6 +2,12 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.6.0
+
+- **Set up from the sidebar.** The extension only shows the log; the `treering` program records it. When the program or its hook is missing, the extension now says so and offers **Set Up**: one press installs `treering` (and `uv` if needed) and attaches it to your agents. Before, the views only said "No sessions yet".
+- `treering init` works on Windows when started by its full path, before its folder is on the PATH.
+- On Windows with Python 3.15, installing `treering` gave version 0.1.1, because `windows-curses` has no build for 3.15. It is now left out there, and `treering ui` shows the plain live feed.
+
 ## 0.5.2
 
 - **The hook stays fast as the log grows.** Each call used to read the whole log; it now reads only the end of it, and takes the same time at 300,000 rings as at 1,000. The log's format, its hash chain and its seals are unchanged. A line damaged or removed in the middle of the log no longer stops recording; `treering verify` still reports it.

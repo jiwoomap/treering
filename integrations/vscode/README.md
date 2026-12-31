@@ -88,6 +88,11 @@ A suggestion shows up when the editor starts and each time the agent finishes. A
 
 ## Get started
 
+Install the extension and press **Set Up** when it asks. It installs the `treering` program (with
+[uv](https://docs.astral.sh/uv/), which it also installs if you do not have it) and runs
+`treering init`. Then reload the window and restart your agents. Nothing is installed before you
+press it; the command **TreeRing: Set Up** does the same later. By hand:
+
 ```sh
 uv tool install treering     # or: pipx install treering
 treering init                # attaches to the agents it finds; logs only, blocks nothing

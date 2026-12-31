@@ -91,3 +91,47 @@ jobs:
           line="$(uv run python -c "import json,os;print(json.load(open(os.path.join(os.environ['USERPROFILE'],'.claude','settings.json')))['hooks']['PostToolUse'][0]['hooks'][0]['command'])")"
           echo "running: $line"
           eval "$line" < event.json
+      - name: The sidebar's Set Up installs uv and treering and attaches the hook
+        if: matrix.python == '3.12'
+        shell: pwsh
+        run: |
+          # As on a computer that has only the extension: no uv and no treering on the PATH.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;" + (Split-Path (Get-Command node).Source)
+          Remove-Item Env:UV_* -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.cursor" | Out-Null
+          node -e @'
+          const setup = require('./integrations/vscode/setup.js');
+          if (setup.findUv() || setup.find('treering')) throw new Error('uv or treering is already here');
+          setup.setUp({ log: console.log, progress: console.log }).then((done) => {
+            console.log(done);
+            const left = setup.missing('no-such-log');
+            if (!done.ok || left) { console.error('still missing:', left); process.exit(1); }
+          });
+          '@
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Content "$env:USERPROFILE\.cursor\hooks.json"
+
+  macos-setup:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The sidebar's Set Up installs uv and treering and attaches the hook
+        run: |
+          # As on a Mac that has only the extension, opened from the Dock: a bare PATH, a new home.
+          node="$(command -v node)"
+          export HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          mkdir -p "$HOME/.cursor"
+          "$node" -e '
+          const setup = require("./integrations/vscode/setup.js");
+          console.log("uv before:", setup.findUv());
+          if (setup.find("treering")) throw new Error("treering is already here");
+          setup.setUp({ log: console.log, progress: console.log }).then((done) => {
+            const left = setup.missing("no-such-log");
+            if (!done.ok || left) { console.error(done, "still missing:", left); process.exit(1); }
+          });
+          '
+          cat "$HOME/.cursor/hooks.json"
+          # The hook line it wrote records a call, and the sidebar's own command then shows it.
+          line="$(plutil -extract hooks.preToolUse.0.command raw "$HOME/.cursor/hooks.json")"
+          echo '{"conversation_id":"c1","generation_id":"g1","hook_event_name":"preToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/a.txt"}}' | eval "$line"
+          "$HOME/.local/bin/treering" graph --json | grep a.txt

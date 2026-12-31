@@ -2,7 +2,7 @@
   "name": "treering",
   "displayName": "TreeRing: AI Agent Cost Monitor",
   "description": "See what your AI coding agent actually did: every tool call, file read, command, cost and token waste from Claude Code, Codex, Grok Build and opencode, as a live graph in the sidebar, with suggested fixes for the skills that waste the most. Flags risky actions; tamper-evident log on your machine.",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "publisher": "jiwoomap",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -32,11 +32,18 @@
     "viewsWelcome": [
       {
         "view": "treering.live",
+        "when": "treering.needsSetup",
+        "contents": "Nothing is recorded yet. Install the treering program and attach it to your agents.\n[Set up TreeRing](command:treering.setup)"
+      },
+      {
+        "view": "treering.live",
+        "when": "!treering.needsSetup",
         "contents": "No tool calls recorded yet.\nAttach the hook with `treering init` in a terminal, then work with your agent.\n[Open dashboard in terminal](command:treering.openDashboard)"
       },
       { "view": "treering.flagged", "contents": "Nothing flagged." }
     ],
     "commands": [
+      { "command": "treering.setup", "title": "TreeRing: Set Up (install and attach to agents)" },
       { "command": "treering.refresh", "title": "TreeRing: Refresh", "icon": "$(refresh)" },
       {
         "command": "treering.suggestionsOff",

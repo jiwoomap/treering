@@ -78,7 +78,7 @@ fi
 FAKE_UV = """#!/bin/sh
 echo "uv $*" >> "$HOME/ran"
 case "$*" in
-  "tool install treering")
+  "tool install treering>=0.5.2")
     [ -z "$UV_FAILS" ] || { echo "error: no network" >&2; exit 2; }
     mkdir -p "$HOME/.local/bin"
     cp "$HOME/fake-treering" "$HOME/.local/bin/treering" ;;
@@ -123,7 +123,7 @@ def test_set_up_installs_the_program_and_attaches_it(home):
     _script(home / ".local" / "bin" / "uv", FAKE_UV)
     out = _run(home, "Set Up")
     assert _ran(home) == [
-        "uv tool install treering",
+        "uv tool install treering>=0.5.2",
         "uv tool dir --bin",
         "uv tool update-shell",
         "treering init --no-sidebar",
@@ -158,7 +158,7 @@ def test_a_failed_install_says_why_and_attaches_nothing(home):
     _script(home / ".local" / "bin" / "uv", FAKE_UV)
     out = _run(home, "Set Up", UV_FAILS="1")
     assert out["error"] == ["TreeRing setup stopped: could not install treering: error: no network"]
-    assert _ran(home) == ["uv tool install treering"]
+    assert _ran(home) == ["uv tool install treering>=0.5.2"]
 
 
 def test_a_working_setup_is_left_alone(home):

@@ -8,6 +8,10 @@ const path = require("path");
 
 const IS_WINDOWS = process.platform === "win32";
 const STEP_TIMEOUT_MS = 10 * 60 * 1000; // uv may have to download Python too
+// Never an older release that happens to resolve: the views read what this one writes.
+const PACKAGE = "treering>=0.5.2";
+// The full-screen dashboard needs windows-curses, which has no build for later versions.
+const PYTHON = IS_WINDOWS ? ["--python", ">=3.11,<3.15"] : [];
 const UV_DOCS = "https://docs.astral.sh/uv/getting-started/installation/";
 
 function exeName(name) {
@@ -121,7 +125,7 @@ async function setUp({ log, progress, customLog }) {
       if (!uv) return { ok: false, why: `could not install uv (${done.why || "not found afterwards"}). See ${UV_DOCS}` };
     }
     progress("installing treering");
-    const installed = await run(uv, ["tool", "install", "treering"], log);
+    const installed = await run(uv, ["tool", "install", ...PYTHON, PACKAGE], log);
     if (!installed.ok) return { ok: false, why: `could not install treering: ${installed.why}` };
     const bin = await run(uv, ["tool", "dir", "--bin"], log);
     const placed = bin.ok ? path.join(bin.out.trim(), exeName("treering")) : "";

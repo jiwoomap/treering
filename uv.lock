@@ -745,7 +745,7 @@ source = { editable = "." }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
-    { name = "windows-curses", marker = "sys_platform == 'win32'" },
+    { name = "windows-curses", marker = "python_full_version < '3.15' and sys_platform == 'win32'" },
 ]
 
 [package.dev-dependencies]
@@ -762,7 +762,7 @@ docs = [
 requires-dist = [
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "windows-curses", marker = "sys_platform == 'win32'", specifier = ">=2.3" },
+    { name = "windows-curses", marker = "python_full_version < '3.15' and sys_platform == 'win32'", specifier = ">=2.3" },
 ]
 
 [package.metadata.requires-dev]

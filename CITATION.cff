@@ -14,7 +14,7 @@ authors:
   - name: "jiwoomap"
     email: "jiwoomap@gmail.com"
 version: 0.6.0
-date-released: 2026-12-27
+date-released: 2026-12-31
 license: Apache-2.0
 repository-code: "https://github.com/jiwoomap/treering"
 url: "https://github.com/jiwoomap/treering"

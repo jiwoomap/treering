@@ -77,6 +77,12 @@ function uvInstaller() {
   ];
 }
 
+// Windows PowerShell cannot load its own modules with the module path of PowerShell 7, which an
+// editor started from a PowerShell 7 terminal inherits. Without the variable it uses its own.
+function withoutModulePath() {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PSMODULEPATH"));
+}
+
 function withPath(dir) {
   const env = { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") || "PATH";
@@ -96,7 +102,7 @@ function run(command, args, log, env = process.env) {
       if (err.trim()) log(err.trimEnd());
       if (error && !err.trim()) log(error.message);
       const lines = err.trim().split("\n");
-      resolve({ ok: !error, out, why: lines[lines.length - 1] || (error ? error.message : "") });
+      resolve({ ok: !error, out, why: lines[lines.length - 1] || (error ? error.message.split("\n")[0] : "") });
     });
     if (child.stdin) child.stdin.end();
   });
@@ -110,7 +116,7 @@ async function setUp({ log, progress, customLog }) {
     if (!uv) {
       progress("installing uv");
       const [command, args] = uvInstaller();
-      const done = await run(command, args, log);
+      const done = await run(command, args, log, withoutModulePath());
       uv = findUv();
       if (!uv) return { ok: false, why: `could not install uv (${done.why || "not found afterwards"}). See ${UV_DOCS}` };
     }

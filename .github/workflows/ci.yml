@@ -131,4 +131,7 @@ jobs:
           });
           '
           cat "$HOME/.cursor/hooks.json"
-          "$HOME/.local/bin/treering" graph --json
+          # The hook line it wrote records a call, and the sidebar's own command then shows it.
+          line="$(plutil -extract hooks.postToolUse.0.command raw "$HOME/.cursor/hooks.json")"
+          echo '{"conversation_id":"c1","generation_id":"g1","hook_event_name":"postToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/a.txt"},"tool_output":"{}"}' | eval "$line"
+          "$HOME/.local/bin/treering" graph --json | grep a.txt

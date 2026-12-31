@@ -39,8 +39,9 @@ jobs:
   windows:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.11", "3.12"]
+        python: ["3.11", "3.12", "3.15"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -50,8 +51,11 @@ jobs:
       - run: uv run pytest -q
       - run: uv run treering demo
       - run: uv run treering demo --hook
-      - name: The full-screen dashboard's curses loads
-        run: uv run python -c "import curses, treering.tui"
+      - name: The full-screen dashboard draws and takes keys in a real console
+        shell: pwsh
+        run: |
+          $py = uv run python -c "import sys; print(sys.executable)"
+          uv run --no-project --python 3.12 --with pywinpty --with pyte python -I .github/scripts/windows_ui.py $py
       - name: Hooks written by treering init run in PowerShell
         shell: pwsh
         run: |

@@ -661,7 +661,7 @@ def _ui(args: argparse.Namespace) -> int:
         run(path)
     except ImportError:
         print(
-            "treering ui needs curses (on Windows: pip install windows-curses);"
+            "treering ui could not open a full screen in this terminal;"
             " showing `treering watch` instead",
             file=sys.stderr,
         )

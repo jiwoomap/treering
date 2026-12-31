@@ -2,6 +2,10 @@
 
 The extension is versioned together with the `treering` package.
 
+## 0.6.1
+
+- **`treering ui` is full screen on Windows with Python 3.15.** `windows-curses` has no build for 3.15, so it showed the plain live feed there. TreeRing now draws the dashboard on the Windows console itself where curses is missing, with the same colors, keys and mouse. **Set Up** no longer needs an older Python.
+
 ## 0.6.0
 
 - **Set up from the sidebar.** The extension only shows the log; the `treering` program records it. When the program or its hook is missing, the extension now says so and offers **Set Up**: one press installs `treering` (and `uv` if needed) and attaches it to your agents. Before, the views only said "No sessions yet".

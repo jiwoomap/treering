@@ -1335,12 +1335,23 @@ def _file_stamp(path: Path) -> tuple[int, int] | None:
         return None
 
 
-def run(path: Path, poll: float = 0.5) -> None:
-    import curses
+def _curses() -> Any:
+    try:
+        import curses
+    except ImportError:
+        if sys.platform != "win32":
+            raise
+        from treering import winterm
 
+        return winterm
+    return curses
+
+
+def run(path: Path, poll: float = 0.5) -> None:
+    curses = _curses()
     locale.setlocale(locale.LC_ALL, "")
 
-    def loop(screen: curses.window) -> None:
+    def loop(screen: Any) -> None:
         curses.curs_set(0)
         screen.keypad(True)
         try:

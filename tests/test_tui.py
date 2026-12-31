@@ -156,4 +156,4 @@ def test_ui_without_curses_falls_back_to_the_live_feed(tmp_path, monkeypatch, ca
     log = tmp_path / "rings.jsonl"
     assert cli.main(["ui", str(log)]) == 0
     assert followed == [(log, False, 10)]
-    assert "windows-curses" in capsys.readouterr().err
+    assert "could not open a full screen" in capsys.readouterr().err

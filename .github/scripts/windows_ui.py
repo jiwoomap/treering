@@ -47,16 +47,16 @@ def pump():
 threading.Thread(target=pump, daemon=True).start()
 
 
-def wait_for(what, *texts):
+def wait_for(what, *texts, gone="\0"):
     until = time.monotonic() + 20
     while time.monotonic() < until:
         shown = "\n".join(screen.display)
-        if all(text in shown for text in texts):
+        if all(text in shown for text in texts) and gone not in shown:
             print(f"--- {what}\n{shown.rstrip()}\n", flush=True)
             return
         time.sleep(0.2)
     print("\n".join(screen.display))
-    sys.exit(f"{what}: did not see {texts}")
+    sys.exit(f"{what}: did not see {texts}, or still saw {gone!r}")
 
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -67,9 +67,7 @@ if len(colours) < 4:
 ui.write("4")
 wait_for("the Live tab, by key", "LIVE STREAM")
 ui.write("\x1b[D")
-wait_for("the tab to its left, by arrow key", "Flagged")
-if "LIVE STREAM" in "\n".join(screen.display):
-    sys.exit("the arrow key did not change the tab")
+wait_for("the tab to its left, by arrow key", "Flagged", gone="LIVE STREAM")
 ui.write("q")
 until = time.monotonic() + 10
 while ui.isalive() and time.monotonic() < until:

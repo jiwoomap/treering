@@ -94,12 +94,22 @@ function withPath(dir) {
   return env;
 }
 
+// execFile throws, instead of calling back, for a program that is still being written.
+function start(command, args, options, done) {
+  try {
+    return execFile(command, args, options, done);
+  } catch (error) {
+    done(error, "", "");
+    return null;
+  }
+}
+
 function run(command, args, log, env = process.env) {
   log(`> ${command} ${args.join(" ")}`);
   return new Promise((resolve) => {
     // Run from the home folder: an open project's files must not steer the install.
     const options = { cwd: os.homedir(), env, timeout: STEP_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024, windowsHide: true };
-    const child = execFile(command, args, options, (error, stdout, stderr) => {
+    const child = start(command, args, options, (error, stdout, stderr) => {
       const out = String(stdout || "");
       const err = String(stderr || "");
       if (out.trim()) log(out.trimEnd());
@@ -108,7 +118,7 @@ function run(command, args, log, env = process.env) {
       const lines = err.trim().split("\n");
       resolve({ ok: !error, out, why: lines[lines.length - 1] || (error ? error.message.split("\n")[0] : "") });
     });
-    if (child.stdin) child.stdin.end();
+    if (child && child.stdin) child.stdin.end();
   });
 }
 
@@ -141,4 +151,4 @@ async function setUp({ log, progress, customLog }) {
   return { ok: true, out: done.out };
 }
 
-module.exports = { find, findUv, isAttached, missing, setUp };
+module.exports = { find, findUv, isAttached, missing, setUp, start };

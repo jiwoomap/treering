@@ -1,4 +1,3 @@
-const { execFile } = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
@@ -117,7 +116,7 @@ function runTreeringAction(args) {
     new Promise((resolve) => {
       if (!candidates.length) return resolve(last || { ok: false, out: "", err: "treering not found" });
       const [command, prefix] = candidates[0];
-      execFile(command, [...prefix, ...args], { timeout: 30000 }, (error, stdout, stderr) => {
+      setup.start(command, [...prefix, ...args], { timeout: 30000 }, (error, stdout, stderr) => {
         if (error && error.code === "ENOENT") return resolve(attempt(candidates.slice(1), last));
         resolve({ ok: !error, out: String(stdout || ""), err: String(stderr || "") });
       });
@@ -146,7 +145,7 @@ function runTreering(args) {
     new Promise((resolve) => {
       if (!candidates.length) return resolve(null);
       const [command, prefix] = candidates[0];
-      execFile(
+      setup.start(
         command,
         [...prefix, ...args],
         { timeout: 15000, maxBuffer: EXEC_MAX_BUFFER, env: CHILD_ENV },

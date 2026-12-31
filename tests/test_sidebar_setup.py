@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -101,9 +102,9 @@ def home(tmp_path):
     return home
 
 
-def _run(home, answer="", **extra):
+def _run(home, answer="", harness=HARNESS, **extra):
     script = home / "harness.js"
-    script.write_text(HARNESS)
+    script.write_text(harness)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "EXT": str(EXT), "ANSWER": answer, **extra}
     done = subprocess.run(
         [shutil.which("node"), str(script)], capture_output=True, text=True, env=env, timeout=60
@@ -166,3 +167,26 @@ def test_a_working_setup_is_left_alone(home):
     (home / ".cursor" / "hooks.json").write_text('{"command": "treering hook"}')
     out = _run(home)
     assert out["info"] == [] and "command:treering.setup" not in out["after"]
+
+
+BUSY = r"""
+const fs = require("fs");
+const Module = require("module");
+const load = Module._load;
+Module._load = function (request, ...rest) {
+  return request === "vscode" ? { EventEmitter: class {} } : load.call(this, request, ...rest);
+};
+const ext = require(process.env.EXT + "/extension.js");
+const program = process.env.HOME + "/.local/bin/treering";
+const open = fs.openSync(program, "r+");  // as while uv is still writing it
+ext.loadGraph("log").then((sessions) => {
+  fs.closeSync(open);
+  console.log(JSON.stringify({ sessions }));
+});
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux refuses to start an open file")
+def test_a_view_that_reads_during_the_install_waits_for_the_next_refresh(home):
+    _script(home / ".local" / "bin" / "treering", FAKE_TREERING)
+    assert _run(home, harness=BUSY) == {"sessions": None}

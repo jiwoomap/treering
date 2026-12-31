@@ -2,7 +2,7 @@
 
 The extension is versioned together with the `treering` package.
 
-## Unreleased
+## 0.6.0
 
 - **Set up from the sidebar.** The extension only shows the log; the `treering` program records it. When the program or its hook is missing, the extension now says so and offers **Set Up**: one press installs `treering` (and `uv` if needed) and attaches it to your agents. Before, the views only said "No sessions yet".
 - `treering init` works on Windows when started by its full path, before its folder is on the PATH.

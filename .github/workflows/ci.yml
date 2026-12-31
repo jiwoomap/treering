@@ -110,3 +110,25 @@ jobs:
           '@
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-Content "$env:USERPROFILE\.cursor\hooks.json"
+
+  macos-setup:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The sidebar's Set Up installs uv and treering and attaches the hook
+        run: |
+          # As on a Mac that has only the extension, opened from the Dock: a bare PATH, a new home.
+          node="$(command -v node)"
+          export HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          mkdir -p "$HOME/.cursor"
+          "$node" -e '
+          const setup = require("./integrations/vscode/setup.js");
+          console.log("uv before:", setup.findUv());
+          if (setup.find("treering")) throw new Error("treering is already here");
+          setup.setUp({ log: console.log, progress: console.log }).then((done) => {
+            const left = setup.missing("no-such-log");
+            if (!done.ok || left) { console.error(done, "still missing:", left); process.exit(1); }
+          });
+          '
+          cat "$HOME/.cursor/hooks.json"
+          "$HOME/.local/bin/treering" graph --json

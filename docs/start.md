@@ -14,6 +14,8 @@ uv tool install treering
 treering init
 ```
 
+Or install the [sidebar extension](https://marketplace.visualstudio.com/items?itemName=jiwoomap.treering) and press **Set Up** when it asks: it runs both commands for you, and installs `uv` first if you do not have it.
+
 `treering init` finds the agents on this machine and attaches to each. It only records: nothing is blocked unless you ask for it. It also reads the sessions the agents already kept (the last 30 days) so that `treering suggest` has habits to find on day one; they stay in a file of their own, apart from the log.
 
 === "Claude Code"

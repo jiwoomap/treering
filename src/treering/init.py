@@ -99,7 +99,9 @@ def find_executable() -> list[str]:
     found = shutil.which("treering")
     if not found:
         argv0 = Path(sys.argv[0])
-        found = str(argv0) if argv0.name.startswith("treering") and argv0.exists() else None
+        # uv's launcher drops `.exe` from argv[0] on Windows.
+        names = [argv0, argv0.with_name(argv0.name + ".exe")]
+        found = next((str(p) for p in names if p.name.startswith("treering") and p.exists()), None)
     if not found:
         raise InitError(f"`treering` is not on PATH. Install it first:\n  {INSTALL_HINT}")
     path = os.path.abspath(found)

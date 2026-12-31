@@ -6,6 +6,7 @@ const path = require("path");
 const vscode = require("vscode");
 const { readCalls, countStops } = require("./rings");
 const S = require("./suggestions");
+const setup = require("./setup");
 
 const POLL_MS = 1000;
 const COST_REFRESH_MS = 60000;
@@ -63,6 +64,19 @@ class CallsProvider {
 }
 
 const BIG_OUTPUT_BYTES = 50000;
+
+// What setup.missing() last found; the empty views offer the setup while it is set.
+let setupNeeded = null;
+const VIEW_OPTIONS = { enableScripts: true, enableCommandUris: ["treering.setup"] };
+
+function emptyHtml(more = "") {
+  if (!setupNeeded) return `<p class="empty">No sessions yet.${more}</p>`;
+  const why =
+    setupNeeded === "install"
+      ? "Nothing is recorded yet: this sidebar needs the <code>treering</code> program, which is not installed."
+      : "Nothing is recorded yet: <code>treering</code> is installed but not attached to an agent.";
+  return `<p class="empty">${why}</p><p class="empty"><a href="command:treering.setup">Set up TreeRing</a></p>`;
+}
 
 function plural(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -482,7 +496,7 @@ function graphHtml(sessions, nonce) {
     const harness = harnessStrip(session.context);
     return `<details class="sess" data-id="${escapeHtml(session.run)}"${open}>${title}${breakdown}${harness}${rows.join("")}</details>`;
   });
-  const body = blocks.length ? LEGEND + blocks.join("") : '<p class="empty">No sessions yet.</p>';
+  const body = blocks.length ? LEGEND + blocks.join("") : emptyHtml();
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';${nonce ? ` script-src 'nonce-${nonce}';` : ""}">
 <style>
@@ -725,7 +739,7 @@ function insightsHtml(payload, nonce) {
     return `<details class="sess" data-id="ins:${escapeHtml(session.run)}"${open}>${title}${harness}${reqs.join("")}</details>`;
   });
   const vBlock = versionsSection(versions);
-  const body = blocks.length ? INSIGHTS_LEGEND + vBlock + blocks.join("") : '<p class="empty">No sessions yet.</p>';
+  const body = blocks.length ? INSIGHTS_LEGEND + vBlock + blocks.join("") : emptyHtml();
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';${nonce ? ` script-src 'nonce-${nonce}';` : ""}">
 <style>
@@ -792,7 +806,7 @@ class InsightsViewProvider {
 
   resolveWebviewView(view) {
     this.view = view;
-    view.webview.options = { enableScripts: true };
+    view.webview.options = VIEW_OPTIONS;
     view.webview.onDidReceiveMessage((msg) => {
       if (msg && msg.type === "openFile") openLocalFile(msg.path);
     });
@@ -813,7 +827,7 @@ class GraphViewProvider {
 
   resolveWebviewView(view) {
     this.view = view;
-    view.webview.options = { enableScripts: true };
+    view.webview.options = VIEW_OPTIONS;
     view.webview.onDidReceiveMessage((msg) => {
       if (msg && msg.type === "openFile") openLocalFile(msg.path);
     });
@@ -944,7 +958,7 @@ function filesHtml(sessions, nonce) {
   });
   const body = blocks.length
     ? blocks.join("")
-    : '<p class="empty">No sessions yet. Each session lists the files the agent read and edited, most read first, counted across all its requests.</p>';
+    : emptyHtml(" Each session lists the files the agent read and edited, most read first, counted across all its requests.");
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';${nonce ? ` script-src 'nonce-${nonce}';` : ""}">
 <style>
@@ -1005,7 +1019,7 @@ class FilesViewProvider {
 
   resolveWebviewView(view) {
     this.view = view;
-    view.webview.options = { enableScripts: true };
+    view.webview.options = VIEW_OPTIONS;
     view.webview.onDidReceiveMessage((msg) => {
       if (msg && msg.type === "openFile") openLocalFile(msg.path);
     });
@@ -1214,6 +1228,60 @@ function activate(context) {
   const liveView = vscode.window.createTreeView("treering.live", { treeDataProvider: live });
   const flaggedView = vscode.window.createTreeView("treering.flagged", { treeDataProvider: flagged });
 
+  let settingUp = false;
+  const checkSetup = () => {
+    const before = setupNeeded;
+    setupNeeded = setup.missing(logPath());
+    if (setupNeeded === before) return;
+    vscode.commands.executeCommand("setContext", "treering.needsSetup", !!setupNeeded);
+    graph.update(graph.sessions);
+    insights.update(insights.payload);
+    files.update(files.sessions);
+  };
+  const runSetup = async () => {
+    if (settingUp) return;
+    settingUp = true;
+    const output = vscode.window.createOutputChannel("TreeRing");
+    try {
+      const done = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: "TreeRing" },
+        (progress) =>
+          setup.setUp({
+            log: (line) => output.appendLine(line),
+            progress: (message) => progress.report({ message }),
+            customLog: vscode.workspace.getConfiguration("treering").inspect("logPath")?.globalValue,
+          }),
+      );
+      checkSetup();
+      if (!done.ok) {
+        const pick = await vscode.window.showErrorMessage(`TreeRing setup stopped: ${done.why}`, "Show Log");
+        if (pick === "Show Log") output.show();
+        return;
+      }
+      refresh(true);
+      const codex = /^codex\s/m.test(done.out) ? " In Codex, also type /hooks and trust the TreeRing hooks." : "";
+      const pick = await vscode.window.showInformationMessage(
+        `TreeRing is set up. Reload this window and restart your agents; what they do from then on is recorded.${codex}`,
+        "Reload Window",
+        "Show Log",
+      );
+      if (pick === "Reload Window") vscode.commands.executeCommand("workbench.action.reloadWindow");
+      if (pick === "Show Log") output.show();
+    } finally {
+      settingUp = false;
+    }
+  };
+  const offerSetup = async () => {
+    if (!setupNeeded || context.globalState.get("treering.setup.declined", false)) return;
+    const text =
+      setupNeeded === "install"
+        ? "TreeRing needs its own program to record your agents. Set Up installs `treering` (and `uv`, from astral.sh, if you do not have it) and attaches it to the agents on this computer, as `treering init` does. It only records."
+        : "TreeRing is not attached to an agent yet. Set Up attaches it to the agents on this computer, as `treering init` does. It only records.";
+    const pick = await vscode.window.showInformationMessage(text, "Set Up", "Don't Ask Again");
+    if (pick === "Set Up") await runSetup();
+    if (pick === "Don't Ask Again") context.globalState.update("treering.setup.declined", true);
+  };
+
   let lastStamp = null;
   const refresh = (force = false) => {
     const file = logPath();
@@ -1235,6 +1303,7 @@ function activate(context) {
       return;
     }
     lastStamp = stamp;
+    checkSetup();
     const calls = readCalls(file);
     live.update(calls);
     flagged.update(calls);
@@ -1247,6 +1316,7 @@ function activate(context) {
   };
 
   refresh(true);
+  offerSetup();
   const timer = setInterval(refresh, POLL_MS);
   context.subscriptions.push(
     graphRegistration,
@@ -1261,6 +1331,7 @@ function activate(context) {
       refresh(true);
       refreshSuggestions(logPath(), false);
     }),
+    vscode.commands.registerCommand("treering.setup", runSetup),
     // The on/off switch in the Suggestions title bar; kept next to the log, so the terminal
     // notice and the status line follow it too.
     vscode.commands.registerCommand("treering.suggestionsOff", () => switchSuggestions(false)),

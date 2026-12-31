@@ -255,6 +255,13 @@ def test_uvx_cache_on_windows_is_refused(monkeypatch):
         init.find_executable()
 
 
+def test_uv_launcher_without_exe_in_argv0_is_found(monkeypatch, tmp_path):
+    (tmp_path / "treering.exe").write_text("")
+    monkeypatch.setattr(init.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(init.sys, "argv", [str(tmp_path / "treering")])
+    assert init.find_executable() == [str(tmp_path / "treering.exe")]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
 def test_a_linked_settings_file_stays_a_link(tmp_path):
     real = tmp_path / "dotfiles" / "settings.json"

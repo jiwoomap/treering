@@ -32,11 +32,18 @@
     "viewsWelcome": [
       {
         "view": "treering.live",
+        "when": "treering.needsSetup",
+        "contents": "Nothing is recorded yet. Install the treering program and attach it to your agents.\n[Set up TreeRing](command:treering.setup)"
+      },
+      {
+        "view": "treering.live",
+        "when": "!treering.needsSetup",
         "contents": "No tool calls recorded yet.\nAttach the hook with `treering init` in a terminal, then work with your agent.\n[Open dashboard in terminal](command:treering.openDashboard)"
       },
       { "view": "treering.flagged", "contents": "Nothing flagged." }
     ],
     "commands": [
+      { "command": "treering.setup", "title": "TreeRing: Set Up (install and attach to agents)" },
       { "command": "treering.refresh", "title": "TreeRing: Refresh", "icon": "$(refresh)" },
       {
         "command": "treering.suggestionsOff",
